@@ -27,8 +27,8 @@ function productPrompt(product) {
     product.description ? `${product.description}.` : '',
     benefits ? `Key qualities: ${benefits}.` : '',
     brief.tone ? `Brand feel: ${brief.tone}.` : '',
-    'One product centred on a warm neutral background, soft daylight from the side, gentle contact shadow, shallow depth of field.',
-    'Photorealistic e-commerce still life: no people, no hands, no text, no logos, no lettering on the packaging.',
+    'One product centred on a warm seamless neutral backdrop, soft daylight from the side, gentle contact shadow, shallow depth of field, shot on a 50mm lens.',
+    'Photorealistic e-commerce still life. The packaging is plain and unbranded: no label text, no letters, no numbers, no logos, no writing of any kind anywhere in the frame. No people, no hands.',
   ]
     .filter(Boolean)
     .join(' ');
