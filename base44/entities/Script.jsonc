@@ -1,0 +1,65 @@
+{
+  "name": "Script",
+  "type": "object",
+  "properties": {
+    "project_id": {
+      "type": "string",
+      "title": "Project"
+    },
+    "hook": {
+      "type": "string",
+      "title": "Hook"
+    },
+    "alt_hook": {
+      "type": "string",
+      "title": "Alternative hook"
+    },
+    "body": {
+      "type": "string",
+      "title": "Body"
+    },
+    "cta": {
+      "type": "string",
+      "title": "Call to action"
+    },
+    "scenes": {
+      "type": "array",
+      "title": "Scenes",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "talking_head",
+              "broll",
+              "text_card"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "duration_s": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "selected": {
+      "type": "boolean",
+      "default": true,
+      "title": "Selected"
+    }
+  },
+  "required": [
+    "hook",
+    "body",
+    "cta"
+  ],
+  "rls": {
+    "read": {},
+    "create": {},
+    "update": {},
+    "delete": {}
+  }
+}

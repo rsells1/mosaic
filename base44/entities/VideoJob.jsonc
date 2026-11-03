@@ -1,0 +1,81 @@
+{
+  "name": "VideoJob",
+  "type": "object",
+  "properties": {
+    "project_id": {
+      "type": "string",
+      "title": "Project"
+    },
+    "script_id": {
+      "type": "string",
+      "title": "Script"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "writing",
+        "voicing",
+        "rendering_creator",
+        "rendering_broll",
+        "assembling",
+        "uploading",
+        "complete",
+        "failed"
+      ],
+      "enumColors": [
+        "gray",
+        "yellow",
+        "yellow",
+        "yellow",
+        "yellow",
+        "yellow",
+        "yellow",
+        "green",
+        "red"
+      ],
+      "default": "queued",
+      "title": "Status"
+    },
+    "progress": {
+      "type": "number",
+      "default": 0,
+      "title": "Progress"
+    },
+    "current_step_label": {
+      "type": "string",
+      "title": "Current step"
+    },
+    "video_url": {
+      "type": "string",
+      "title": "Video URL"
+    },
+    "thumbnail_url": {
+      "type": "string",
+      "title": "Thumbnail"
+    },
+    "duration_s": {
+      "type": "number",
+      "title": "Duration (seconds)"
+    },
+    "error_message": {
+      "type": "string",
+      "title": "Error"
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Started at"
+    }
+  },
+  "required": [
+    "project_id",
+    "status"
+  ],
+  "rls": {
+    "read": {},
+    "create": {},
+    "update": {},
+    "delete": {}
+  }
+}

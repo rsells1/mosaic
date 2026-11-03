@@ -1,0 +1,63 @@
+import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
+import { CREDITS_PER_VIDEO, getBalance } from '../../shared/credits.ts';
+
+export default async function (req) {
+  try {
+    const data = await req.json().catch(() => ({}));
+    const projectId = data.project_id;
+    const scriptIds = Array.isArray(data.script_ids) ? data.script_ids.slice(0, 3) : [];
+    if (!projectId || scriptIds.length === 0) {
+      return Response.json({ error: 'Pick at least one script.' }, { status: 400 });
+    }
+
+    const base44 = createClientFromRequest(req);
+    const db = base44.asServiceRole.entities;
+
+    const project = await db.Project
+      .get(projectId)
+      .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
+    if (!project) return Response.json({ error: 'Project not found.' }, { status: 404 });
+
+    const scriptPage = await db.Script.filter({ id: { $in: scriptIds } }, { limit: 3 });
+    const scripts = Array.isArray(scriptPage) ? scriptPage : scriptPage.items || [];
+    if (scripts.length === 0) {
+      return Response.json({ error: 'Pick at least one script.' }, { status: 400 });
+    }
+
+    const cost = scripts.length * CREDITS_PER_VIDEO;
+    const balance = await getBalance(base44.asServiceRole);
+    if (balance < cost) {
+      return Response.json(
+        { error: `You need ${cost} credits for ${scripts.length} videos.`, balance },
+        { status: 400 }
+      );
+    }
+
+    const now = Date.now();
+    const jobs = await db.VideoJob.bulkCreate(
+      scripts.map((script, index) => ({
+        project_id: projectId,
+        script_id: script.id,
+        status: 'queued',
+        progress: 0,
+        current_step_label: 'Queued',
+        started_at: new Date(now + index * 1500).toISOString(),
+      }))
+    );
+
+    await db.CreditLedger.bulkCreate(
+      jobs.map((job) => ({
+        delta: -CREDITS_PER_VIDEO,
+        reason: 'reserve',
+        job_id: job.id,
+        note: 'Reserved for one video',
+      }))
+    );
+
+    await db.Project.update(projectId, { status: 'generating' });
+
+    return Response.json({ jobs, balance: balance - cost });
+  } catch (error) {
+    return Response.json({ error: error.message }, { status: 500 });
+  }
+}

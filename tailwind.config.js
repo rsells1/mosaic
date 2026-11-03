@@ -8,9 +8,38 @@ module.exports = {
   		borderRadius: {
   			lg: 'var(--radius)',
   			md: 'calc(var(--radius) - 2px)',
-  			sm: 'calc(var(--radius) - 4px)'
+  			sm: 'calc(var(--radius) - 4px)',
+  			chip: '6px',
+  			btn: '10px',
+  			card: '16px',
+  			panel: '24px'
+  		},
+  		boxShadow: {
+  			hover: '0 1px 2px rgba(18,18,24,.06), 0 8px 24px rgba(18,18,24,.06)',
+  			overlay: '0 16px 48px rgba(18,18,24,.16)'
   		},
   		colors: {
+  			canvas: 'var(--bg)',
+  			raised: 'var(--bg-raised)',
+  			ink: {
+  				DEFAULT: 'var(--ink)',
+  				muted: 'var(--ink-muted)'
+  			},
+  			line: 'var(--line)',
+  			brand: {
+  				DEFAULT: 'var(--brand)',
+  				hover: 'var(--brand-hover)',
+  				soft: 'var(--brand-soft)'
+  			},
+  			link: 'var(--link)',
+  			coral: {
+  				DEFAULT: 'var(--coral)',
+  				soft: 'var(--coral-soft)'
+  			},
+  			success: 'var(--success)',
+  			danger: 'var(--danger)',
+  			tint: 'var(--tint)',
+  			'tint-strong': 'var(--tint-strong)',
   			background: 'hsl(var(--background))',
   			foreground: 'hsl(var(--foreground))',
   			card: {
@@ -63,32 +92,35 @@ module.exports = {
   			}
   		},
   		fontFamily: {
-  			heading: ['var(--font-heading)'],
-  			body: ['var(--font-body)'],
-  			display: ['var(--font-display)'],
-  			mono: ['var(--font-mono)']
+  			sans: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+  			heading: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+  			body: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+  			display: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+  			mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
   		},
   		keyframes: {
   			'accordion-down': {
-  				from: {
-  					height: '0'
-  				},
-  				to: {
-  					height: 'var(--radix-accordion-content-height)'
-  				}
+  				from: { height: '0' },
+  				to: { height: 'var(--radix-accordion-content-height)' }
   			},
   			'accordion-up': {
-  				from: {
-  					height: 'var(--radix-accordion-content-height)'
-  				},
-  				to: {
-  					height: '0'
-  				}
+  				from: { height: 'var(--radix-accordion-content-height)' },
+  				to: { height: '0' }
+  			},
+  			'fade-up': {
+  				from: { opacity: '0', transform: 'translateY(8px)' },
+  				to: { opacity: '1', transform: 'translateY(0)' }
+  			},
+  			'fade-in': {
+  				from: { opacity: '0' },
+  				to: { opacity: '1' }
   			}
   		},
   		animation: {
   			'accordion-down': 'accordion-down 0.2s ease-out',
-  			'accordion-up': 'accordion-up 0.2s ease-out'
+  			'accordion-up': 'accordion-up 0.2s ease-out',
+  			'fade-up': 'fade-up 0.4s cubic-bezier(0.16, 1, 0.3, 1) both',
+  			'fade-in': 'fade-in 0.3s ease-out both'
   		}
   	}
   },

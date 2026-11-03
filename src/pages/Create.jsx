@@ -1,0 +1,73 @@
+import { useState } from 'react';
+import { base44 } from '@/api/base44Client';
+import Stepper from '@/components/Stepper';
+import StepProduct from '@/components/create/StepProduct';
+import StepStyle from '@/components/create/StepStyle';
+import StepVideos from '@/components/create/StepVideos';
+
+export default function Create() {
+  const [step, setStep] = useState(1);
+  const [product, setProduct] = useState(null);
+  const [format, setFormat] = useState('problem_solution');
+  const [creatorId, setCreatorId] = useState('');
+  const [project, setProject] = useState(null);
+  const [scripts, setScripts] = useState([]);
+
+  const updateScript = (id, patch, commit) => {
+    const current = scripts.find((script) => script.id === id);
+    if (!current) return;
+    const next = { ...current, ...patch };
+    setScripts((prev) => prev.map((script) => (script.id === id ? next : script)));
+    if (commit) {
+      import('@/api/base44Client').then(({ base44 }) =>
+        base44.entities.Script.update(id, {
+          hook: next.hook,
+          alt_hook: next.alt_hook,
+          body: next.body,
+          cta: next.cta,
+          selected: Boolean(next.selected),
+        }).catch(() => {})
+      );
+    }
+  };
+
+  const activeStep = !product ? 1 : step;
+
+  return (
+    <div className="mx-auto max-w-[920px]">
+      <Stepper step={activeStep} />
+      <div className="mt-6 rounded-panel border border-line bg-raised p-5 md:p-8 lg:p-10">
+        {activeStep === 1 ? (
+          <StepProduct
+            product={product}
+            onProduct={setProduct}
+            onNext={() => setStep(2)}
+          />
+        ) : null}
+
+        {activeStep === 2 ? (
+          <StepStyle
+            product={product}
+            format={format}
+            creatorId={creatorId}
+            onSelect={(patch) => {
+              if (patch.format) setFormat(patch.format);
+              if (patch.creatorId) setCreatorId(patch.creatorId);
+            }}
+            project={project}
+            scripts={scripts}
+            onScriptsReady={(nextProject, nextScripts) => {
+              setProject(nextProject);
+              setScripts(nextScripts || []);
+            }}
+            onScriptsChange={updateScript}
+            onNext={() => setStep(3)}
+            onBack={() => setStep(1)}
+          />
+        ) : null}
+
+        {activeStep === 3 && project ? <StepVideos project={project} /> : null}
+      </div>
+    </div>
+  );
+}

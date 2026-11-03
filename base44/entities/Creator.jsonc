@@ -1,0 +1,41 @@
+{
+  "name": "Creator",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Name"
+    },
+    "tagline": {
+      "type": "string",
+      "title": "Tagline"
+    },
+    "avatar_image": {
+      "type": "string",
+      "title": "Avatar"
+    },
+    "preview_video_url": {
+      "type": "string",
+      "title": "Preview video"
+    },
+    "voice_style": {
+      "type": "string",
+      "title": "Voice style"
+    },
+    "active": {
+      "type": "boolean",
+      "default": true,
+      "title": "Active"
+    }
+  },
+  "required": [
+    "name",
+    "voice_style"
+  ],
+  "rls": {
+    "read": {},
+    "create": {},
+    "update": {},
+    "delete": {}
+  }
+}

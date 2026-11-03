@@ -1,0 +1,69 @@
+{
+  "name": "Project",
+  "type": "object",
+  "properties": {
+    "product_id": {
+      "type": "string",
+      "title": "Product"
+    },
+    "name": {
+      "type": "string",
+      "title": "Name"
+    },
+    "format": {
+      "type": "string",
+      "enum": [
+        "problem_solution",
+        "unboxing",
+        "testimonial_style",
+        "three_reasons",
+        "green_screen"
+      ],
+      "enumColors": [
+        "blue",
+        "purple",
+        "pink",
+        "yellow",
+        "green"
+      ],
+      "title": "Format"
+    },
+    "creator_id": {
+      "type": "string",
+      "title": "Creator"
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "default": "9:16",
+      "title": "Aspect ratio"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "generating",
+        "complete",
+        "failed"
+      ],
+      "enumColors": [
+        "gray",
+        "yellow",
+        "green",
+        "red"
+      ],
+      "default": "draft",
+      "title": "Status"
+    }
+  },
+  "required": [
+    "name",
+    "format",
+    "status"
+  ],
+  "rls": {
+    "read": {},
+    "create": {},
+    "update": {},
+    "delete": {}
+  }
+}

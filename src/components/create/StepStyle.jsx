@@ -1,0 +1,172 @@
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Loader2 } from 'lucide-react';
+import { errorMessage, fetchCreators, invoke } from '@/lib/api';
+import { CREDITS_PER_VIDEO, FORMATS } from '@/lib/formats';
+import Btn from '@/components/Btn';
+import FormatDiagram from '@/components/format/FormatDiagram';
+import CreatorTile from '@/components/create/CreatorTile';
+import ScriptCard from '@/components/create/ScriptCard';
+import ErrorLine from '@/components/create/ErrorLine';
+
+export default function StepStyle({
+  product,
+  format,
+  creatorId,
+  onSelect,
+  project,
+  scripts,
+  onScriptsReady,
+  onScriptsChange,
+  onNext,
+  onBack,
+}) {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { data: creators = [] } = useQuery({ queryKey: ['creators'], queryFn: fetchCreators });
+
+  useEffect(() => {
+    if (!creatorId && creators.length > 0) onSelect({ creatorId: creators[0].id });
+  }, [creatorId, creators, onSelect]);
+
+  const selected = scripts.filter((script) => script.selected);
+  const cost = selected.length * CREDITS_PER_VIDEO;
+
+  const write = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const result = await invoke('writeScripts', {
+        product_id: product.id,
+        format,
+        creator_id: creatorId,
+      });
+      onScriptsReady(result.project, result.scripts);
+    } catch (err) {
+      setError(errorMessage(err, 'The scripts did not come back. Try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const generate = async () => {
+    if (selected.length === 0) {
+      setError('Pick at least one script.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await invoke('startVideoJobs', {
+        project_id: project.id,
+        script_ids: selected.map((script) => script.id),
+      });
+      queryClient.invalidateQueries({ queryKey: ['account'] });
+      onNext();
+    } catch (err) {
+      setError(errorMessage(err, 'Those videos could not start. Try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-9">
+      <header>
+        <h2 className="t-h2 text-ink">Pick a style and a creator</h2>
+        <p className="mt-2 t-body-sm text-ink-muted">
+          One format, one AI creator. We write three scripts from your brief.
+        </p>
+      </header>
+
+      <section>
+        <p className="t-label text-ink">Format</p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {FORMATS.map((item) => {
+            const active = item.id === format;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelect({ format: item.id })}
+                aria-pressed={active}
+                className={`flex items-start gap-3 rounded-card border p-4 text-left transition-colors ${
+                  active
+                    ? 'border-transparent bg-brand-soft ring-2 ring-brand'
+                    : 'border-line bg-raised hover:bg-tint'
+                }`}
+              >
+                <FormatDiagram id={item.id} />
+                <span>
+                  <span className="block t-label text-ink">{item.name}</span>
+                  <span className="mt-1 block t-caption text-ink-muted">{item.desc}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section>
+        <p className="t-label text-ink">AI creator</p>
+        <div className="no-scrollbar mt-3 flex gap-3 overflow-x-auto pb-2">
+          {creators.map((creator) => (
+            <CreatorTile
+              key={creator.id}
+              creator={creator}
+              selected={creator.id === creatorId}
+              onSelect={(id) => onSelect({ creatorId: id })}
+            />
+          ))}
+        </div>
+      </section>
+
+      {scripts.length > 0 ? (
+        <section className="space-y-3">
+          <p className="t-label text-ink">Scripts</p>
+          <div className="grid gap-3 lg:grid-cols-3">
+            {scripts.map((script, index) => (
+              <ScriptCard
+                key={script.id}
+                script={script}
+                index={index}
+                disabled={busy}
+                onChange={(patch, commit) => onScriptsChange(script.id, patch, commit)}
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {busy ? (
+        <div className="flex items-center gap-3 rounded-card border border-line bg-canvas p-4">
+          <Loader2 size={20} strokeWidth={1.75} className="animate-spin text-brand" />
+          <div>
+            <p className="t-label text-ink">
+              {scripts.length > 0 ? 'Starting your videos…' : 'Writing your scripts…'}
+            </p>
+            <p className="t-body-sm text-ink-muted">About 20 seconds.</p>
+          </div>
+        </div>
+      ) : null}
+
+      <ErrorLine text={error} />
+
+      <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+        <Btn variant="quiet" onClick={onBack} disabled={busy}>
+          Back
+        </Btn>
+        {scripts.length === 0 ? (
+          <Btn onClick={write} disabled={busy || !product?.id || !creatorId}>
+            Write scripts
+          </Btn>
+        ) : (
+          <Btn onClick={generate} disabled={busy || selected.length === 0}>
+            Generate videos · {cost} credits
+          </Btn>
+        )}
+      </div>
+    </div>
+  );
+}

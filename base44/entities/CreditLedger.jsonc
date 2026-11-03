@@ -1,0 +1,46 @@
+{
+  "name": "CreditLedger",
+  "type": "object",
+  "properties": {
+    "delta": {
+      "type": "number",
+      "title": "Change"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "purchase",
+        "reserve",
+        "charge",
+        "refund",
+        "grant"
+      ],
+      "enumColors": [
+        "blue",
+        "gray",
+        "gray",
+        "green",
+        "purple"
+      ],
+      "title": "Reason"
+    },
+    "job_id": {
+      "type": "string",
+      "title": "Video job"
+    },
+    "note": {
+      "type": "string",
+      "title": "Note"
+    }
+  },
+  "required": [
+    "delta",
+    "reason"
+  ],
+  "rls": {
+    "read": {},
+    "create": false,
+    "update": false,
+    "delete": false
+  }
+}
