@@ -1,6 +1,6 @@
 import { MODELS, DEFAULT_TALK_QUALITY } from './models.ts';
 import { falRun, falPoll, storeFile } from './fal.ts';
-import { generateAdStill } from './imagery.ts';
+import { generateUgcFrame } from './imagery.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -51,7 +51,7 @@ export function brollScenes(script) {
 }
 
 const PHASE = {
-  still: { status: 'rendering_still', progress: 10, label: 'Designing the ad still', next: 'voice' },
+  still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'voice' },
   voice: { status: 'voicing', progress: 26, label: 'Voicing the script', next: 'creator' },
   creator: { status: 'rendering_creator', progress: 50, label: 'Rendering the AI creator', next: 'broll' },
   broll: { status: 'rendering_broll', progress: 74, label: 'Rendering b-roll', next: 'assemble' },
@@ -76,6 +76,9 @@ export async function advanceRender({ client, db, job, script, creator, product,
     });
   };
 
+  const talkPrompt =
+    'The creator talks straight into the camera, holding the product up: natural speech rhythm, subtle head movement, real blinks, small hand gestures, steady handheld selfie framing. No camera moves, no cuts, no scene change.';
+
   const budget = () => Math.max(2000, deadline - Date.now());
   const spend = (amount) => {
     render.cost_usd = round(render.cost_usd + (amount || 0));
@@ -85,38 +88,88 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
   // Imagery layer first: the still is ready in seconds and carries the ad
   // while the video renders underneath it.
+  // Photo first: one vertical frame of the creator holding the product. It
+  // becomes the picture layer of the ad and the first frame the video model
+  // animates, so the clip grows out of that photo instead of out of text.
   if (render.step === 'still') {
     if (job.image_url) {
+      render.frame_url = render.frame_url || job.image_url;
       render.step = 'voice';
       return save('voice');
     }
 
     const name = `${job.id}-ad`;
+    let portrait = creator?.avatar_image || render.frame_portrait || '';
 
-    let still;
+    if (!portrait) {
+      const look =
+        creator?.look ||
+        `A friendly content creator who talks about ${product?.title || 'everyday products'}`;
+
+      let made;
+      if (render.pending?.kind === 'portrait') {
+        const polled = await falPoll(render.pending.request, budget());
+        if (polled.pending) {
+          render.pending = { kind: 'portrait', request: polled.pending };
+          return save('still');
+        }
+        made = {
+          url: await storeFile(client, polled.url, `${job.id}-portrait`),
+          cost_usd: MODELS.portrait.usd_per_image,
+        };
+      } else {
+        made = await generatePortrait(client, look, `${job.id}-portrait`, budget());
+      }
+
+      if (made.pending) {
+        render.pending = { kind: 'portrait', request: made.pending };
+        return save('still');
+      }
+
+      portrait = made.url;
+      render.frame_portrait = portrait;
+      render.pending = null;
+      spend(made.cost_usd);
+      if (creator?.id) {
+        await db.Creator.update(creator.id, { avatar_image: portrait }).catch(() => {});
+      }
+      return save('still');
+    }
+
+    let frame;
     if (render.pending?.kind === 'still') {
       const polled = await falPoll(render.pending.request, budget());
       if (polled.pending) {
         render.pending = { kind: 'still', request: polled.pending };
         return save('still');
       }
-      still = {
+      frame = {
         url: await storeFile(client, polled.url, name),
         cost_usd: MODELS.still.usd_per_image,
       };
     } else {
-      still = await generateAdStill({ client, product, script, brand, name, waitMs: budget() });
-      if (still.pending) {
-        render.pending = { kind: 'still', request: still.pending };
+      frame = await generateUgcFrame({
+        client,
+        creator,
+        portrait,
+        product,
+        script,
+        brand,
+        name,
+        waitMs: budget(),
+      });
+      if (frame.pending) {
+        render.pending = { kind: 'still', request: frame.pending };
         return save('still');
       }
     }
 
-    const stillUrl = still.url || '';
+    const frameUrl = frame.url || '';
     render.pending = null;
-    spend(still.cost_usd);
-    render.image_url = stillUrl;
-    await db.VideoJob.update(job.id, { image_url: stillUrl }).catch(() => {});
+    spend(frame.cost_usd);
+    render.frame_url = frameUrl;
+    render.image_url = frameUrl;
+    await db.VideoJob.update(job.id, { image_url: frameUrl }).catch(() => {});
     render.step = 'voice';
     return save('voice');
   }
@@ -166,22 +219,8 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return save('broll');
     }
 
-    let portrait = creator?.avatar_image || '';
-    if (!portrait) {
-      const look =
-        creator?.look ||
-        `A friendly content creator who talks about ${product?.title || 'everyday products'}`;
-      const made = await generatePortrait(client, look, `${job.id}-portrait`, budget());
-      if (made.pending) {
-        render.pending = { kind: 'portrait', request: made.pending };
-        return save('creator');
-      }
-      portrait = made.url;
-      spend(made.cost_usd);
-      if (creator?.id) {
-        await db.Creator.update(creator.id, { avatar_image: portrait }).catch(() => {});
-      }
-    }
+    const frame = render.frame_url || job.image_url || creator?.avatar_image || '';
+    if (!frame) throw new Error('That ad has no photo to animate.');
 
     const quality = job.quality === 'high' ? 'high' : DEFAULT_TALK_QUALITY;
     const tier = quality === 'high' ? MODELS.talking.high : MODELS.talking.standard;
@@ -193,13 +232,13 @@ export async function advanceRender({ client, db, job, script, creator, product,
           ? await falPoll(render.pending.request, budget())
           : await falRun(
               tier.id,
-              { image_url: portrait, audio_url: render.voice_url, prompt: '.' },
+              { image_url: frame, audio_url: render.voice_url, prompt: talkPrompt },
               budget()
             );
     } catch (error) {
       clip = await falRun(
         MODELS.talking.fallback.id,
-        { image_url: portrait, audio_url: render.voice_url },
+        { image_url: frame, audio_url: render.voice_url, prompt: talkPrompt },
         budget()
       );
       render.talking_model = MODELS.talking.fallback.id;
@@ -229,7 +268,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return save('assemble');
     }
 
-    const wanted = Math.min(scenes.length, photos.length, 2);
+    const wanted = Math.min(scenes.length, photos.length, 1);
     if (clips.length >= wanted) {
       render.step = 'assemble';
       return save('assemble');
@@ -238,7 +277,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
     const index = clips.length;
     const scene = scenes[index];
     const photo = photos[index % photos.length];
-    const prompt = `${product?.title || 'The product'}: ${scene.text}. Vertical 9:16 product b-roll, natural handheld phone camera, warm daylight, shallow depth of field, photorealistic, no on-screen text, no logos.`;
+    const prompt = `${product?.title || 'The product'}: ${scene.text}. Vertical 9:16 product b-roll, one slow smooth push in on the product, natural handheld phone camera, warm window daylight, shallow depth of field, photorealistic, packaging and label unchanged, no cuts, no on-screen text, no logos.`;
 
     let clip;
     try {
