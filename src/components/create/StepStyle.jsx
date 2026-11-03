@@ -106,7 +106,8 @@ export default function StepStyle({
       <header>
         <h2 className="t-h2 text-ink">Pick a style and a creator</h2>
         <p className="mt-2 t-body-sm text-ink-muted">
-          One format, one AI creator. We write three scripts from your brief.
+          One format, one AI creator. We write four scripts from your brief, and each one becomes a
+          still and a vertical video.
         </p>
       </header>
 
@@ -185,7 +186,7 @@ export default function StepStyle({
       {scripts.length > 0 ? (
         <section className="space-y-3">
           <p className="t-label text-ink">Scripts</p>
-          <div className="grid gap-3 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2">
             {scripts.map((script, index) => (
               <ScriptCard
                 key={script.id}

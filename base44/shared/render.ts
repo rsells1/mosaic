@@ -91,24 +91,28 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return save('voice');
     }
 
-    const still =
-      render.pending?.kind === 'still'
-        ? await falPoll(render.pending.request, budget())
-        : await generateAdStill({
-            client,
-            product,
-            script,
-            brand,
-            name: `${job.id}-ad`,
-            waitMs: budget(),
-          });
+    const name = `${job.id}-ad`;
 
-    if (still.pending) {
-      render.pending = { kind: 'still', request: still.pending };
-      return save('still');
+    let still;
+    if (render.pending?.kind === 'still') {
+      const polled = await falPoll(render.pending.request, budget());
+      if (polled.pending) {
+        render.pending = { kind: 'still', request: polled.pending };
+        return save('still');
+      }
+      still = {
+        url: await storeFile(client, polled.url, name),
+        cost_usd: MODELS.still.usd_per_image,
+      };
+    } else {
+      still = await generateAdStill({ client, product, script, brand, name, waitMs: budget() });
+      if (still.pending) {
+        render.pending = { kind: 'still', request: still.pending };
+        return save('still');
+      }
     }
 
-    const stillUrl = still.url || (still.data ? '' : '');
+    const stillUrl = still.url || '';
     render.pending = null;
     spend(still.cost_usd);
     render.image_url = stillUrl;

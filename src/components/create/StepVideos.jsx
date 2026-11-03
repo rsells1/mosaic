@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Switch } from '@/components/ui/switch';
-import { invoke } from '@/lib/api';
+import { base44 } from '@/api/base44Client';
+import { invoke, listOf } from '@/lib/api';
 import Btn from '@/components/Btn';
 import JobTile from '@/components/create/JobTile';
 import VideoPlayerDialog from '@/components/VideoPlayerDialog';
@@ -20,6 +21,13 @@ export default function StepVideos({ project }) {
       const jobs = query.state.data?.jobs || [];
       return jobs.some((job) => job.status !== 'complete' && job.status !== 'failed') ? 2000 : false;
     },
+  });
+
+  const { data: scripts = [] } = useQuery({
+    queryKey: ['scripts', project.id],
+    queryFn: async () =>
+      listOf(await base44.entities.Script.filter({ project_id: project.id }, { limit: 10 })),
+    enabled: Boolean(project?.id),
   });
 
   const jobs = data?.jobs || [];
@@ -45,22 +53,29 @@ export default function StepVideos({ project }) {
     refetch();
   };
 
+  const headlineFor = (job) =>
+    scripts.find((script) => script.id === job.script_id)?.hook || '';
+
   return (
     <div className="space-y-8">
       <header>
-        <h2 className="t-h2 text-ink">Your videos are rendering</h2>
+        <h2 className="t-h2 text-ink">
+          {allDone ? `Your ${jobs.length} ads are ready` : `Your ${jobs.length || 4} ads are rendering`}
+        </h2>
         <p className="mt-2 t-body-sm text-ink-muted">
-          About a minute. You can leave this page — rendering keeps going.
+          Each ad comes as a still and a video, both 9:16. Stills land first, the videos follow. You
+          can leave this page — rendering keeps going.
         </p>
       </header>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
         {jobs.map((job, index) => (
           <JobTile
             key={job.id}
             job={job}
             index={index}
-            onPlay={() => setPlayer(job.video_url)}
+            headline={headlineFor(job)}
+            onPlay={job.status === 'complete' ? () => setPlayer(job.video_url) : undefined}
             onRetry={() => retry(job.id)}
           />
         ))}

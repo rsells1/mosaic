@@ -5,7 +5,7 @@ export default async function (req) {
   try {
     const data = await req.json().catch(() => ({}));
     const projectId = data.project_id;
-    const scriptIds = Array.isArray(data.script_ids) ? data.script_ids.slice(0, 3) : [];
+    const scriptIds = Array.isArray(data.script_ids) ? data.script_ids.slice(0, 4) : [];
     if (!projectId || scriptIds.length === 0) {
       return Response.json({ error: 'Pick at least one script.' }, { status: 400 });
     }
@@ -18,7 +18,7 @@ export default async function (req) {
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
     if (!project) return Response.json({ error: 'Project not found.' }, { status: 404 });
 
-    const scriptPage = await db.Script.filter({ id: { $in: scriptIds } }, { limit: 3 });
+    const scriptPage = await db.Script.filter({ id: { $in: scriptIds } }, { limit: 4 });
     const scripts = Array.isArray(scriptPage) ? scriptPage : scriptPage.items || [];
     if (scripts.length === 0) {
       return Response.json({ error: 'Pick at least one script.' }, { status: 400 });

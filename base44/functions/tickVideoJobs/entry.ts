@@ -36,6 +36,9 @@ export default async function (req) {
       const creator = project?.creator_id
         ? await db.Creator.get(project.creator_id).catch(() => null)
         : null;
+      const brand = product?.brand_id
+        ? await db.Brand.get(product.brand_id).catch(() => null)
+        : null;
 
       for (const job of active) {
         if (deadline - Date.now() < 4000) break;
@@ -54,6 +57,7 @@ export default async function (req) {
             script: scriptById.get(job.script_id),
             creator,
             product,
+            brand,
             deadline,
           });
         } catch (error) {

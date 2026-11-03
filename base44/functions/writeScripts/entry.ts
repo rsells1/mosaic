@@ -143,7 +143,7 @@ RULES
 - Never invent awards, reviews, certifications, ingredients or statistics.
 - Hooks are under 12 words. alt_hook is a different angle on the same script, also under 12 words.
 - Scene types: talking_head (creator on camera), broll (product footage), text_card (on-screen caption).
-- Write 3 scripts with genuinely different angles. The first scene is always the hook.
+- Write 4 scripts with genuinely different angles. The first scene is always the hook.
 - Do not put emoji or hashtags in the copy.`;
 
     const result = parseResult(
@@ -153,7 +153,7 @@ RULES
       })
     );
 
-    const drafts = (Array.isArray(result.scripts) ? result.scripts : []).slice(0, 3);
+    const drafts = (Array.isArray(result.scripts) ? result.scripts : []).slice(0, 4);
     if (drafts.length === 0) {
       return Response.json({ error: 'The scripts did not come back. Try again.' }, { status: 502 });
     }
