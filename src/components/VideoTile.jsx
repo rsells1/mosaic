@@ -7,6 +7,7 @@ export default function VideoTile({
   alt = '',
   caption,
   onClick,
+  showPlay = false,
   className,
   children,
   rounded = 'rounded-card',
@@ -30,7 +31,7 @@ export default function VideoTile({
           className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]"
         />
       ) : null}
-      {onClick ? (
+      {onClick || showPlay ? (
         <span
           className={cn(
             'absolute inset-0 grid place-items-center text-white',
