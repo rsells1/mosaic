@@ -1,0 +1,25 @@
+{
+  "name": "CreatorFavorite",
+  "type": "object",
+  "properties": {
+    "creator_id": {
+      "type": "string",
+      "title": "Creator"
+    }
+  },
+  "required": [
+    "creator_id"
+  ],
+  "rls": {
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "create": {},
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

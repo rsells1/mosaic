@@ -13,7 +13,7 @@
     "look": {
       "type": "string",
       "title": "Look",
-      "description": "Who the AI creator looks like, used to generate portraits"
+      "description": "Detailed description of who this AI creator looks like, used to generate the portrait"
     },
     "avatar_image": {
       "type": "string",
@@ -27,6 +27,80 @@
       "type": "string",
       "title": "Voice style"
     },
+    "voice_id": {
+      "type": "string",
+      "title": "Voice id",
+      "description": "Fixed fal elevenlabs voice for this creator"
+    },
+    "voice_sample_url": {
+      "type": "string",
+      "title": "Voice sample",
+      "description": "Cached 5 second talking sample"
+    },
+    "niche_tags": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Niches"
+    },
+    "age_range": {
+      "type": "string",
+      "enum": [
+        "20s",
+        "30s",
+        "40s",
+        "50s",
+        "60s"
+      ],
+      "enumColors": [
+        "blue",
+        "green",
+        "yellow",
+        "purple",
+        "pink"
+      ],
+      "title": "Age range"
+    },
+    "gender": {
+      "type": "string",
+      "enum": [
+        "woman",
+        "man",
+        "nonbinary"
+      ],
+      "enumColors": [
+        "pink",
+        "blue",
+        "purple"
+      ],
+      "title": "Gender"
+    },
+    "vibe": {
+      "type": "string",
+      "enum": [
+        "calm",
+        "energetic",
+        "funny",
+        "expert",
+        "bestie"
+      ],
+      "enumColors": [
+        "blue",
+        "yellow",
+        "pink",
+        "purple",
+        "green"
+      ],
+      "title": "Vibe"
+    },
+    "recommended_formats": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Recommended formats"
+    },
     "active": {
       "type": "boolean",
       "default": true,
@@ -39,8 +113,20 @@
   ],
   "rls": {
     "read": {},
-    "create": {},
-    "update": {},
-    "delete": {}
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
   }
 }

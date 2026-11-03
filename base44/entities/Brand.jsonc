@@ -1,0 +1,115 @@
+{
+  "name": "Brand",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Brand name"
+    },
+    "website_url": {
+      "type": "string",
+      "title": "Website"
+    },
+    "logo_url": {
+      "type": "string",
+      "title": "Logo"
+    },
+    "palette": {
+      "type": "array",
+      "title": "Colour palette",
+      "items": {
+        "type": "object",
+        "properties": {
+          "hex": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "fonts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Fonts"
+    },
+    "tone": {
+      "type": "string",
+      "title": "Tone of voice"
+    },
+    "tagline": {
+      "type": "string",
+      "title": "Tagline"
+    },
+    "audience": {
+      "type": "string",
+      "title": "Target audience"
+    },
+    "key_claims": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Key claims allowed"
+    },
+    "words_to_avoid": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Words to avoid"
+    },
+    "products": {
+      "type": "array",
+      "title": "Products",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "price": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "scan_status": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "failed"
+      ],
+      "enumColors": [
+        "green",
+        "red"
+      ],
+      "default": "ready",
+      "title": "Scan status"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "rls": {
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "create": {},
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

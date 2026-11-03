@@ -12,7 +12,11 @@ export default function ProductPhoto({ product, images, onImages }) {
     setBusy(true);
     setError('');
     try {
-      const result = await invoke('generateAiImage', { kind: 'product', id: product.id });
+      const result = await invoke('generateAiImage', {
+        kind: 'product',
+        id: product.id,
+        force: true,
+      });
       onImages(result?.product?.images || [result.url]);
     } catch (err) {
       setError(errorMessage(err, 'That photo did not come back. Try again.'));

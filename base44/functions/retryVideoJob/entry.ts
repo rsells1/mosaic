@@ -32,6 +32,8 @@ export default async function (req) {
       current_step_label: 'Queued',
       error_message: '',
       started_at: new Date().toISOString(),
+      render: {},
+      cost_usd: 0,
     });
 
     await db.CreditLedger.create({

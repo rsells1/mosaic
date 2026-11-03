@@ -102,7 +102,24 @@ export default async function (req) {
 
     const brief = product.brief || {};
 
+    const brand = product.brand_id
+      ? await db.Brand.get(product.brand_id).catch(() => null)
+      : null;
+    const brandBlock = brand
+      ? `BRAND KIT
+Brand: ${brand.name || ''}
+Tagline: ${brand.tagline || 'none'}
+Tone of voice: ${brand.tone || 'plain-spoken'}
+Audience: ${brand.audience || 'not stated'}
+Claims allowed: ${(brand.key_claims || []).join('; ') || 'only what the product brief states'}
+Words to never use: ${(brand.words_to_avoid || []).join('; ') || 'none'}
+
+`
+      : '';
+
     const prompt = `You write short vertical ad scripts for a synthetic AI creator. Return JSON only.
+
+${brandBlock}
 
 PRODUCT
 Name: ${product.title || 'Unknown'}

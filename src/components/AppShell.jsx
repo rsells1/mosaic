@@ -23,12 +23,27 @@ export default function AppShell() {
           <Link to="/projects" aria-label="Mosaic projects" className="shrink-0">
             <Logo />
           </Link>
-          <nav className="ml-1 flex items-center gap-1 md:ml-4">
+          <nav className="no-scrollbar ml-1 flex flex-1 items-center gap-0.5 overflow-x-auto md:ml-4">
             <NavLink to="/projects" className={navClass}>
               Projects
             </NavLink>
             <NavLink to="/create" className={navClass}>
               Create
+            </NavLink>
+            <NavLink to="/creators" className={navClass}>
+              Creators
+            </NavLink>
+            <NavLink to="/brand-kits" className={navClass}>
+              Brand kits
+            </NavLink>
+            <NavLink to="/library" className={navClass}>
+              Library
+            </NavLink>
+            <NavLink to="/script-editor" className={navClass}>
+              Scripts
+            </NavLink>
+            <NavLink to="/billing" className={navClass}>
+              Billing
             </NavLink>
           </nav>
           <div className="ml-auto flex items-center gap-1.5">

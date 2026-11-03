@@ -1,6 +1,9 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { advanceJob, sceneDuration } from '../../shared/pipeline.ts';
+import { advanceRender } from '../../shared/render.ts';
 import { getBalance } from '../../shared/credits.ts';
+
+const BUDGET_MS = 26000;
+const LOCK_MS = 30000;
 
 export default async function (req) {
   try {
@@ -9,39 +12,82 @@ export default async function (req) {
     if (!projectId) return Response.json({ error: 'project_id is required.' }, { status: 400 });
 
     const base44 = createClientFromRequest(req);
-    const db = base44.asServiceRole.entities;
+    const client = base44.asServiceRole;
+    const db = client.entities;
+    const deadline = Date.now() + BUDGET_MS;
 
     const jobPage = await db.VideoJob.filter({ project_id: projectId }, { sort: 'created_date', limit: 20 });
     const jobs = Array.isArray(jobPage) ? jobPage : jobPage.items || [];
 
-    const scriptPage = await db.Script.filter({ project_id: projectId }, { limit: 20 });
-    const scripts = Array.isArray(scriptPage) ? scriptPage : scriptPage.items || [];
-    const durations = new Map(
-      scripts.map((script) => [script.id, Math.round(sceneDuration(script.scenes))])
-    );
+    const active = jobs.filter((job) => job.status !== 'complete' && job.status !== 'failed');
 
-    const changes = [];
-    jobs.forEach((job) => {
-      if (job.status === 'complete' || job.status === 'failed') return;
-      const next = advanceJob(job, durations.get(job.script_id));
-      if (next) changes.push({ id: job.id, ...next });
-    });
+    if (active.length > 0) {
+      const scriptIds = active.map((job) => job.script_id).filter(Boolean);
+      const scripts = scriptIds.length
+        ? (await db.Script.filter({ id: { $in: scriptIds } }, { limit: 20 }))
+        : { items: [] };
+      const scriptList = Array.isArray(scripts) ? scripts : scripts.items || [];
+      const scriptById = new Map(scriptList.map((script) => [script.id, script]));
 
-    const updated = changes.length ? await db.VideoJob.bulkUpdate(changes) : [];
-    const byId = new Map(jobs.map((job) => [job.id, job]));
-    (Array.isArray(updated) ? updated : []).forEach((job) => byId.set(job.id, job));
-    const finalJobs = Array.from(byId.values()).sort(
-      (a, b) => new Date(a.created_date) - new Date(b.created_date)
-    );
+      const project = await db.Project.get(projectId).catch(() => null);
+      const product = project?.product_id
+        ? await db.Product.get(project.product_id).catch(() => null)
+        : null;
+      const creator = project?.creator_id
+        ? await db.Creator.get(project.creator_id).catch(() => null)
+        : null;
+
+      for (const job of active) {
+        if (deadline - Date.now() < 4000) break;
+
+        const lockedAt = Number(job.render?.locked_at || 0);
+        if (Date.now() - lockedAt < LOCK_MS) continue;
+
+        const base = { ...(job.render || {}), locked_at: Date.now() };
+        await db.VideoJob.update(job.id, { render: base }).catch(() => {});
+
+        try {
+          await advanceRender({
+            client,
+            db,
+            job: { ...job, render: base },
+            script: scriptById.get(job.script_id),
+            creator,
+            product,
+            deadline,
+          });
+        } catch (error) {
+          await db.VideoJob
+            .update(job.id, {
+              status: 'failed',
+              error_message: String(error.message || 'That render failed.').slice(0, 240),
+              render: { ...base, locked_at: 0 },
+            })
+            .catch(() => {});
+          continue;
+        }
+
+        // Release the lock so the next poll can run the following step.
+        const latest = await db.VideoJob.get(job.id).catch(() => null);
+        if (latest && latest.status !== 'complete' && latest.status !== 'failed') {
+          await db.VideoJob
+            .update(job.id, { render: { ...(latest.render || {}), locked_at: 0 } })
+            .catch(() => {});
+        }
+      }
+    }
+
+    const refreshed = await db.VideoJob.filter({ project_id: projectId }, { sort: 'created_date', limit: 20 });
+    const finalJobs = Array.isArray(refreshed) ? refreshed : refreshed.items || [];
 
     let project = await db.Project
       .get(projectId)
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
 
     if (project && finalJobs.length > 0) {
-      const active = finalJobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
+      const running = finalJobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
       const anyComplete = finalJobs.some((job) => job.status === 'complete');
-      const desired = active ? 'generating' : anyComplete ? 'complete' : 'failed';
+      const desired = running ? 'generating' : anyComplete ? 'complete' : 'failed';
       if (project.status !== desired) {
         project = await db.Project.update(projectId, { status: desired });
       }

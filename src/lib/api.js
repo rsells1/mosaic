@@ -11,6 +11,27 @@ export function errorMessage(error, fallback) {
   return error?.response?.data?.error || error?.message || fallback;
 }
 
-export async function fetchCreators() {
-  return listOf(await base44.entities.Creator.filter({ active: true }, { sort: 'name', limit: 20 }));
+export async function fetchCreators({ limit = 200 } = {}) {
+  return listOf(await base44.entities.Creator.filter({ active: true }, { sort: 'name', limit }));
+}
+
+export async function fetchFavorites() {
+  const rows = listOf(
+    await base44.entities.CreatorFavorite.list({ sort: '-created_date', limit: 200 })
+  );
+  return rows.map((row) => row.creator_id).filter(Boolean);
+}
+
+export async function toggleFavorite(creatorId, isFavorite) {
+  if (isFavorite) {
+    const rows = listOf(await base44.entities.CreatorFavorite.filter({ creator_id: creatorId }));
+    await Promise.all(rows.map((row) => base44.entities.CreatorFavorite.delete(row.id)));
+    return false;
+  }
+  await base44.entities.CreatorFavorite.create({ creator_id: creatorId });
+  return true;
+}
+
+export async function fetchBrands() {
+  return listOf(await base44.entities.Brand.list({ sort: '-created_date', limit: 50 }));
 }

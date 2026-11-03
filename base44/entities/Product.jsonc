@@ -61,15 +61,25 @@
       ],
       "default": "pending",
       "title": "Brief status"
+    },
+    "brand_id": {
+      "type": "string",
+      "title": "Brand kit"
     }
   },
   "required": [
     "brief_status"
   ],
   "rls": {
-    "read": {},
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
     "create": {},
-    "update": {},
-    "delete": {}
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
   }
 }

@@ -66,6 +66,29 @@
       "type": "string",
       "format": "date-time",
       "title": "Started at"
+    },
+    "cost_usd": {
+      "type": "number",
+      "default": 0,
+      "title": "Render cost (USD)"
+    },
+    "quality": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "high"
+      ],
+      "enumColors": [
+        "green",
+        "purple"
+      ],
+      "default": "standard",
+      "title": "Creator clip quality"
+    },
+    "render": {
+      "type": "object",
+      "title": "Render state",
+      "description": "Machine state for the render steps: voice, creator clip, b-roll, assembly"
     }
   },
   "required": [
@@ -73,9 +96,15 @@
     "status"
   ],
   "rls": {
-    "read": {},
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
     "create": {},
-    "update": {},
-    "delete": {}
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
   }
 }

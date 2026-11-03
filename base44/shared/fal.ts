@@ -1,6 +1,6 @@
 import { secrets } from 'base44:runtime';
 
-const IMAGE_MODEL_URL = 'https://fal.run/fal-ai/flux/dev';
+const QUEUE = 'https://queue.fal.run';
 
 function falKey() {
   try {
@@ -10,36 +10,115 @@ function falKey() {
   }
 }
 
-// One image per call on fal's synchronous endpoint, which returns the hosted URL.
-export async function falImage(prompt, imageSize) {
+async function call(url, init = {}) {
   const key = falKey();
-  if (!key) throw new Error('Image generation is not connected yet.');
+  if (!key) throw new Error('Image and video rendering is not connected yet.');
 
-  const res = await fetch(IMAGE_MODEL_URL, {
-    method: 'POST',
+  const res = await fetch(url, {
+    ...init,
     headers: {
       Authorization: `Key ${key}`,
-      'Content-Type': 'application/json',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
-    body: JSON.stringify({
-      prompt,
-      image_size: imageSize,
-      num_images: 1,
-      num_inference_steps: 28,
-      enable_safety_checker: true,
-      output_format: 'jpeg',
-    }),
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(25000),
   });
 
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
-    const detail = Array.isArray(data?.detail) ? data.detail[0]?.msg : data?.detail;
-    throw new Error(detail || 'That image did not come back. Try again.');
+    const detail = Array.isArray(data?.detail)
+      ? data.detail[0]?.msg
+      : data?.detail || data?.error;
+    const error = new Error(detail || `That render did not start (${res.status}).`);
+    error.status = res.status;
+    throw error;
   }
 
-  const url = data?.images?.[0]?.url;
-  if (!url) throw new Error('That image did not come back. Try again.');
-  return url;
+  return data;
+}
+
+export async function falSubmit(model, input) {
+  return call(`${QUEUE}/${model}`, { method: 'POST', body: JSON.stringify(input) });
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function fileUrl(data) {
+  return (
+    data?.video?.url ||
+    data?.audio?.url ||
+    data?.images?.[0]?.url ||
+    data?.output?.url ||
+    data?.url ||
+    ''
+  );
+}
+
+// Polls one queued fal request. Returns {done:false} when the tick's time
+// budget runs out — the request id is kept on the job and polled next tick.
+export async function falPoll(request, waitMs = 20000) {
+  const until = Date.now() + waitMs;
+
+  while (Date.now() < until) {
+    const status = await call(request.status_url);
+
+    if (status?.status === 'COMPLETED') {
+      const data = await call(request.response_url || status.response_url);
+      return { done: true, data, url: fileUrl(data) };
+    }
+
+    if (status?.status === 'FAILED') {
+      throw new Error(status?.error || 'That render failed. Try again.');
+    }
+
+    await sleep(2500);
+  }
+
+  // Out of time, not out of luck: the caller keeps the request and polls again.
+  return { pending: request };
+}
+
+// Submit + poll. Either {url} when finished, or {pending} with the fal request
+// to resume on the next tick. Falls back to the secondary model when the first
+// one refuses the job.
+export async function falRun(model, input, waitMs = 20000, fallbackModel = '') {
+  const request = await falSubmit(model, input);
+  const polled = await falPoll(request, waitMs);
+  if (!polled.done) return { pending: request };
+  if (polled.url) return { url: polled.url, data: polled.data };
+
+  if (!fallbackModel) throw new Error('That render came back empty. Try again.');
+  const retry = await falSubmit(fallbackModel, input);
+  const second = await falPoll(retry, waitMs);
+  if (!second.done) return { pending: retry };
+  if (!second.url) throw new Error('That render came back empty. Try again.');
+  return { url: second.url, data: second.data };
+}
+
+// Copies a rendered file into Base44 storage so the output outlives the
+// provider URL. Falls back to the provider URL if the copy fails.
+export async function storeFile(client, url, name) {
+  if (!url) return '';
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) return url;
+
+    const blob = await res.blob();
+    const type = blob.type || 'application/octet-stream';
+    const ext = type.includes('mp4')
+      ? 'mp4'
+      : type.includes('mpeg') || type.includes('mp3')
+        ? 'mp3'
+        : type.includes('png')
+          ? 'png'
+          : type.includes('webp')
+            ? 'webp'
+            : 'jpg';
+
+    const file = new File([blob], `${name}-${Date.now()}.${ext}`, { type });
+    const stored = await client.integrations.Core.UploadPublicFile({ file });
+    return stored?.file_url || url;
+  } catch (error) {
+    return url;
+  }
 }

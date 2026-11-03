@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2, Sparkles } from 'lucide-react';
-import { errorMessage, fetchCreators, invoke } from '@/lib/api';
+import { errorMessage, fetchCreators, fetchFavorites, invoke } from '@/lib/api';
 import { CREDITS_PER_VIDEO, FORMATS } from '@/lib/formats';
 import Btn from '@/components/Btn';
 import FormatDiagram from '@/components/format/FormatDiagram';
@@ -13,6 +14,7 @@ export default function StepStyle({
   product,
   format,
   creatorId,
+  accent,
   onSelect,
   project,
   scripts,
@@ -26,11 +28,23 @@ export default function StepStyle({
   const [lookBusy, setLookBusy] = useState(false);
   const [error, setError] = useState('');
   const { data: creators = [] } = useQuery({ queryKey: ['creators'], queryFn: fetchCreators });
+  const { data: favorites = [] } = useQuery({
+    queryKey: ['creator-favorites'],
+    queryFn: fetchFavorites,
+  });
+
+  // Favorites first, everyone else after — the full library lives on /creators.
+  const ordered = useMemo(() => {
+    const favs = creators.filter((item) => favorites.includes(item.id));
+    const rest = creators.filter((item) => !favorites.includes(item.id));
+    return [...favs, ...rest];
+  }, [creators, favorites]);
+
   const selectedCreator = creators.find((item) => item.id === creatorId);
 
   useEffect(() => {
-    if (!creatorId && creators.length > 0) onSelect({ creatorId: creators[0].id });
-  }, [creatorId, creators, onSelect]);
+    if (!creatorId && ordered.length > 0) onSelect({ creatorId: ordered[0].id });
+  }, [creatorId, ordered, onSelect]);
 
   const newLook = async () => {
     if (!creatorId) return;
@@ -127,7 +141,7 @@ export default function StepStyle({
       <section>
         <p className="t-label text-ink">AI creator</p>
         <div className="no-scrollbar mt-3 flex gap-3 overflow-x-auto pb-2">
-          {creators.map((creator) => (
+          {ordered.map((creator) => (
             <CreatorTile
               key={creator.id}
               creator={creator}
@@ -135,6 +149,14 @@ export default function StepStyle({
               onSelect={(id) => onSelect({ creatorId: id })}
             />
           ))}
+        </div>
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <p className="t-caption text-ink-muted">
+            {favorites.length > 0 ? 'Favorites first.' : 'Your favorites will show first.'}
+          </p>
+          <Link to="/creators" className="t-caption text-link underline-offset-2 hover:underline">
+            Browse all {creators.length} creators
+          </Link>
         </div>
 
         {selectedCreator ? (
@@ -169,6 +191,7 @@ export default function StepStyle({
                 key={script.id}
                 script={script}
                 index={index}
+                accent={accent}
                 disabled={busy}
                 onChange={(patch, commit) => onScriptsChange(script.id, patch, commit)}
               />

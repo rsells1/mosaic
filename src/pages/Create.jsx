@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import Stepper from '@/components/Stepper';
 import StepProduct from '@/components/create/StepProduct';
@@ -9,7 +10,9 @@ export default function Create() {
   const [step, setStep] = useState(1);
   const [product, setProduct] = useState(null);
   const [format, setFormat] = useState('problem_solution');
-  const [creatorId, setCreatorId] = useState('');
+  const [creatorId, setCreatorId] = useState(
+    () => new URLSearchParams(window.location.search).get('creator') || ''
+  );
   const [project, setProject] = useState(null);
   const [scripts, setScripts] = useState([]);
 
@@ -31,6 +34,13 @@ export default function Create() {
     }
   };
 
+  const { data: brand } = useQuery({
+    queryKey: ['brand', product?.brand_id],
+    queryFn: () => base44.entities.Brand.get(product.brand_id),
+    enabled: Boolean(product?.brand_id),
+  });
+  const accent = brand?.palette?.[0]?.hex || '';
+
   const activeStep = !product ? 1 : step;
 
   return (
@@ -50,6 +60,7 @@ export default function Create() {
             product={product}
             format={format}
             creatorId={creatorId}
+            accent={accent}
             onSelect={(patch) => {
               if (patch.format) setFormat(patch.format);
               if (patch.creatorId) setCreatorId(patch.creatorId);

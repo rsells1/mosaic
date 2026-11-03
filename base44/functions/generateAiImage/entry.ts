@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { falImage } from '../../shared/fal.ts';
+import { MODELS } from '../../shared/models.ts';
+import { generatePortrait } from '../../shared/render.ts';
 
 const KINDS = ['creator', 'product'];
 
@@ -8,11 +9,11 @@ function creatorPrompt(creator) {
     creator.look ||
     `A friendly content creator who makes videos about ${creator.tagline || 'everyday products'}`;
   return [
-    'Vertical selfie-style portrait photograph of an AI content creator, shot on a phone front camera at home.',
+    'Vertical 9:16 selfie-style portrait photograph of an AI content creator, shot on a phone front camera at home.',
     `Subject: ${look}.`,
     creator.tagline ? `They make videos about: ${creator.tagline}.` : '',
     creator.voice_style ? `Their on-camera energy: ${creator.voice_style}` : '',
-    'Natural window light, uncluttered domestic background, realistic skin texture, relaxed expression, looking at the camera.',
+    'Natural window light, simple domestic background, realistic skin texture, relaxed friendly expression, looking at the camera, chest-up framing.',
     'No text, no logos, no watermarks, nothing with lettering in frame. Photorealistic, candid, not a studio headshot.',
   ]
     .filter(Boolean)
@@ -45,7 +46,8 @@ export default async function (req) {
     }
 
     const base44 = createClientFromRequest(req);
-    const db = base44.asServiceRole.entities;
+    const client = base44.asServiceRole;
+    const db = client.entities;
 
     if (kind === 'creator') {
       const creator = await db.Creator
@@ -53,9 +55,13 @@ export default async function (req) {
         .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
       if (!creator) return Response.json({ error: 'Creator not found.' }, { status: 404 });
 
-      const url = await falImage(creatorPrompt(creator), 'portrait_16_9');
-      const record = await db.Creator.update(id, { avatar_image: url });
-      return Response.json({ url, creator: record });
+      const made = await generatePortrait(client, creatorPrompt(creator), `${creator.id}-avatar`, 25000);
+      if (made.pending) {
+        return Response.json({ error: 'That portrait is still rendering. Try again.' }, { status: 409 });
+      }
+
+      const record = await db.Creator.update(id, { avatar_image: made.url });
+      return Response.json({ url: made.url, cost_usd: made.cost_usd, creator: record });
     }
 
     const product = await db.Product
@@ -63,13 +69,27 @@ export default async function (req) {
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
     if (!product) return Response.json({ error: 'Product not found.' }, { status: 404 });
 
-    const url = await falImage(productPrompt(product), 'square_hd');
     const existing = Array.isArray(product.images) ? product.images : [];
+    const realPhoto = existing.find((item) => item && !String(item).includes('fal.media'));
+    if (realPhoto && !data.force) {
+      return Response.json({ url: realPhoto, used_existing: true, product });
+    }
+
+    const made = await generatePortrait(client, productPrompt(product), `${product.id}-photo`, 25000);
+    if (made.pending) {
+      return Response.json({ error: 'That photo is still rendering. Try again.' }, { status: 409 });
+    }
 
     const record = await db.Product.update(id, {
-      images: [url, ...existing].slice(0, 6),
+      images: [made.url, ...existing].slice(0, 6),
     });
-    return Response.json({ url, product: record });
+
+    return Response.json({
+      url: made.url,
+      cost_usd: made.cost_usd,
+      model: MODELS.portrait.id,
+      product: record,
+    });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }

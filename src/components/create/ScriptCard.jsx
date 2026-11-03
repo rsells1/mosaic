@@ -1,6 +1,6 @@
 import SceneStrip from '@/components/create/SceneStrip';
 
-export default function ScriptCard({ script, index, onChange, disabled }) {
+export default function ScriptCard({ script, index, onChange, disabled, accent }) {
   const hooks = [script.hook, script.alt_hook].filter(Boolean);
 
   return (
@@ -37,6 +37,11 @@ export default function ScriptCard({ script, index, onChange, disabled }) {
               disabled={disabled}
               onClick={() =>
                 !active && onChange({ hook: script.alt_hook, alt_hook: script.hook }, true)
+              }
+              style={
+                active && accent
+                  ? { borderColor: accent, backgroundColor: `${accent}1f` }
+                  : undefined
               }
               className={`max-w-full rounded-chip border px-3 py-1.5 text-left t-body-sm transition-colors ${
                 active

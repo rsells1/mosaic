@@ -15,6 +15,11 @@ import Create from '@/pages/Create';
 import ProjectDetail from '@/pages/ProjectDetail';
 import Credits from '@/pages/Credits';
 import Settings from '@/pages/Settings';
+import Creators from '@/pages/Creators';
+import BrandKits from '@/pages/BrandKits';
+import Library from '@/pages/Library';
+import Billing from '@/pages/Billing';
+import ScriptEditor from '@/pages/ScriptEditor';
 // Add page imports here
 
 const AuthenticatedApp = () => {
@@ -50,6 +55,11 @@ const AuthenticatedApp = () => {
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:id" element={<ProjectDetail />} />
         <Route path="/create" element={<Create />} />
+        <Route path="/creators" element={<Creators />} />
+        <Route path="/brand-kits" element={<BrandKits />} />
+        <Route path="/library" element={<Library />} />
+        <Route path="/billing" element={<Billing />} />
+        <Route path="/script-editor" element={<ScriptEditor />} />
         <Route path="/credits" element={<Credits />} />
         <Route path="/settings" element={<Settings />} />
       </Route>

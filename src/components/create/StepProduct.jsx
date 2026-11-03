@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { Image } from '@/components/ui/image';
 import { Loader2, Upload, X } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
+import { fetchBrands } from '@/lib/api';
 import { invoke } from '@/lib/api';
 import Btn from '@/components/Btn';
 import Field from '@/components/create/Field';
@@ -13,6 +16,7 @@ const MAX_IMAGES = 6;
 const TABS = [
   { id: 'link', label: 'Paste a link' },
   { id: 'upload', label: 'Upload photos' },
+  { id: 'brand', label: 'Brand kit' },
 ];
 
 const FAILED_LINK = "That link didn't load. Paste the product page URL, or upload photos instead.";
@@ -44,6 +48,38 @@ export default function StepProduct({ product, onProduct, onNext }) {
   }, [product]);
 
   const patch = (changes) => setDraft((prev) => ({ ...prev, ...changes }));
+
+  const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: fetchBrands });
+  const [brandId, setBrandId] = useState('');
+  const activeBrand = brands.find((item) => item.id === brandId) || brands[0] || null;
+
+  const useBrandProduct = async (item) => {
+    if (!activeBrand) return;
+    setBusy(true);
+    setError('');
+    try {
+      const created = await base44.entities.Product.create({
+        title: item.name,
+        source_url: item.url || activeBrand.website_url || '',
+        images: item.image ? [item.image] : [],
+        description: activeBrand.tagline || item.name,
+        brief: {
+          benefits: activeBrand.key_claims || [],
+          audience: activeBrand.audience || '',
+          objections: [],
+          tone: activeBrand.tone || '',
+          price: item.price || '',
+        },
+        brief_status: 'ready',
+        brand_id: activeBrand.id,
+      });
+      onProduct(created);
+    } catch (err) {
+      setError('That product did not save. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const extract = async (payload) => {
     setBusy(true);
@@ -218,7 +254,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
             />
           </Field>
         </div>
-      ) : (
+      ) : tab === 'upload' ? (
         <div className="space-y-5">
           <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-card border border-dashed border-line bg-canvas px-4 py-8 text-center transition-colors hover:bg-tint">
             <input type="file" accept="image/*" multiple className="hidden" onChange={addFiles} />
@@ -256,6 +292,73 @@ export default function StepProduct({ product, onProduct, onNext }) {
             />
           </Field>
         </div>
+      ) : (
+        <div className="space-y-5">
+          {brands.length === 0 ? (
+            <div className="rounded-card border border-dashed border-line bg-canvas p-6 text-center">
+              <p className="t-label text-ink">No brand kits yet</p>
+              <p className="mt-1 t-body-sm text-ink-muted">
+                Scan your site once and its colours, voice and products land here.
+              </p>
+              <Link to="/brand-kits" className="mt-3 inline-block t-label text-link hover:underline">
+                Set up a brand kit
+              </Link>
+            </div>
+          ) : (
+            <>
+              <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                {brands.map((brand) => (
+                  <button
+                    key={brand.id}
+                    type="button"
+                    aria-pressed={activeBrand?.id === brand.id}
+                    onClick={() => setBrandId(brand.id)}
+                    className={`shrink-0 rounded-chip border px-3 py-1.5 t-label transition-colors ${
+                      activeBrand?.id === brand.id
+                        ? 'border-transparent bg-ink text-white'
+                        : 'border-line bg-raised text-ink-muted hover:text-ink'
+                    }`}
+                  >
+                    {brand.name}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {(activeBrand?.products || []).map((item, index) => (
+                  <button
+                    key={`${item.name}-${index}`}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => useBrandProduct(item)}
+                    className="overflow-hidden rounded-card border border-line bg-raised text-left transition-shadow hover:shadow-hover disabled:opacity-60"
+                  >
+                    <div className="relative aspect-square bg-tint">
+                      {item.image ? (
+                        <Image
+                          src={item.image}
+                          alt=""
+                          className="absolute inset-0 h-full w-full object-cover"
+                        />
+                      ) : null}
+                    </div>
+                    <div className="p-2.5">
+                      <p className="truncate t-label text-ink">{item.name}</p>
+                      {item.price ? <p className="t-caption text-ink-muted">{item.price}</p> : null}
+                    </div>
+                  </button>
+                ))}
+              </div>
+
+              {activeBrand && (activeBrand.products || []).length === 0 ? (
+                <p className="t-body-sm text-ink-muted">
+                  This kit has no products yet. Add product photos on the brand kits page, or paste a
+                  product link instead.
+                </p>
+              ) : null}
+            </>
+          )}
+        </div>
       )}
 
       <ErrorLine text={error} />
@@ -270,11 +373,13 @@ export default function StepProduct({ product, onProduct, onNext }) {
         </div>
       ) : null}
 
-      <div className="flex justify-end border-t border-line pt-5">
-        <Btn onClick={tab === 'link' ? readLink : readPhotos} disabled={busy || uploading}>
-          {tab === 'link' ? 'Read product page' : 'Read photos'}
-        </Btn>
-      </div>
+      {tab !== 'brand' ? (
+        <div className="flex justify-end border-t border-line pt-5">
+          <Btn onClick={tab === 'link' ? readLink : readPhotos} disabled={busy || uploading}>
+            {tab === 'link' ? 'Read product page' : 'Read photos'}
+          </Btn>
+        </div>
+      ) : null}
     </div>
   );
 }
