@@ -19,15 +19,15 @@ export default function Create() {
     const next = { ...current, ...patch };
     setScripts((prev) => prev.map((script) => (script.id === id ? next : script)));
     if (commit) {
-      import('@/api/base44Client').then(({ base44 }) =>
-        base44.entities.Script.update(id, {
+      base44.entities.Script
+        .update(id, {
           hook: next.hook,
           alt_hook: next.alt_hook,
           body: next.body,
           cta: next.cta,
           selected: Boolean(next.selected),
-        }).catch(() => {})
-      );
+        })
+        .catch(() => {});
     }
   };
 

@@ -18,7 +18,7 @@ export default function AppShell() {
 
   return (
     <div className="min-h-screen bg-canvas">
-      <header className="sticky top-0 z-40 border-b border-line bg-canvas/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-line bg-veil backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-[1200px] items-center gap-2 px-4 md:gap-4 md:px-6">
           <Link to="/projects" aria-label="Mosaic projects" className="shrink-0">
             <Logo />

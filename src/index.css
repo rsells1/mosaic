@@ -20,6 +20,7 @@
     --danger: #c8281c;
     --tint: rgba(18, 18, 24, 0.05);
     --tint-strong: rgba(18, 18, 24, 0.09);
+    --veil: rgba(245, 244, 240, 0.88);
 
     --background: 48 20% 95%;
     --foreground: 240 14% 8%;
@@ -74,6 +75,7 @@
     --danger: #ff7a6e;
     --tint: rgba(245, 244, 240, 0.06);
     --tint-strong: rgba(245, 244, 240, 0.12);
+    --veil: rgba(18, 18, 24, 0.88);
 
     --background: 240 14% 8%;
     --foreground: 48 20% 95%;

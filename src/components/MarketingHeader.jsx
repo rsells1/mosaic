@@ -5,7 +5,7 @@ import ThemeToggle from '@/components/ThemeToggle';
 
 export default function MarketingHeader() {
   return (
-    <header className="sticky top-0 z-40 border-b border-line bg-canvas/85 backdrop-blur-md">
+    <header className="sticky top-0 z-40 border-b border-line bg-veil backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-[1200px] items-center gap-4 px-4 md:h-[72px] md:px-6">
         <Link to="/" aria-label="Mosaic home" className="shrink-0">
           <Logo />

@@ -9,7 +9,7 @@ export default function Chip({ children, onRemove, tone = 'brand' }) {
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-chip px-2 py-1 t-caption ${tones[tone] || tones.brand}`}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-chip px-2 py-1 t-caption ${tones[tone] || tones.brand}`}
     >
       {children}
       {onRemove ? (

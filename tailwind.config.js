@@ -40,6 +40,7 @@ module.exports = {
   			danger: 'var(--danger)',
   			tint: 'var(--tint)',
   			'tint-strong': 'var(--tint-strong)',
+  			veil: 'var(--veil)',
   			background: 'hsl(var(--background))',
   			foreground: 'hsl(var(--foreground))',
   			card: {
