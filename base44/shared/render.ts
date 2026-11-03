@@ -1,5 +1,6 @@
 import { MODELS, DEFAULT_TALK_QUALITY } from './models.ts';
 import { falRun, falPoll, storeFile } from './fal.ts';
+import { generateAdStill } from './imagery.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -50,17 +51,18 @@ export function brollScenes(script) {
 }
 
 const PHASE = {
-  voice: { status: 'voicing', progress: 18, label: 'Voicing the script', next: 'creator' },
-  creator: { status: 'rendering_creator', progress: 45, label: 'Rendering the AI creator', next: 'broll' },
-  broll: { status: 'rendering_broll', progress: 72, label: 'Rendering b-roll', next: 'assemble' },
+  still: { status: 'rendering_still', progress: 10, label: 'Designing the ad still', next: 'voice' },
+  voice: { status: 'voicing', progress: 26, label: 'Voicing the script', next: 'creator' },
+  creator: { status: 'rendering_creator', progress: 50, label: 'Rendering the AI creator', next: 'broll' },
+  broll: { status: 'rendering_broll', progress: 74, label: 'Rendering b-roll', next: 'assemble' },
   assemble: { status: 'assembling', progress: 90, label: 'Assembling the cut', next: 'done' },
 };
 
 // Drives one job as far as the tick's time budget allows. Every finished file
 // is copied into Base44 storage immediately and its cost is added to the job.
-export async function advanceRender({ client, db, job, script, creator, product, deadline }) {
+export async function advanceRender({ client, db, job, script, creator, product, brand, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
-  if (!render.step) render.step = 'voice';
+  if (!render.step) render.step = job.image_url ? 'voice' : 'still';
   render.cost_usd = Number(render.cost_usd) || 0;
 
   const save = (phase) => {
@@ -80,6 +82,40 @@ export async function advanceRender({ client, db, job, script, creator, product,
   };
 
   if (render.step === 'done') return null;
+
+  // Imagery layer first: the still is ready in seconds and carries the ad
+  // while the video renders underneath it.
+  if (render.step === 'still') {
+    if (job.image_url) {
+      render.step = 'voice';
+      return save('voice');
+    }
+
+    const still =
+      render.pending?.kind === 'still'
+        ? await falPoll(render.pending.request, budget())
+        : await generateAdStill({
+            client,
+            product,
+            script,
+            brand,
+            name: `${job.id}-ad`,
+            waitMs: budget(),
+          });
+
+    if (still.pending) {
+      render.pending = { kind: 'still', request: still.pending };
+      return save('still');
+    }
+
+    const stillUrl = still.url || (still.data ? '' : '');
+    render.pending = null;
+    spend(still.cost_usd);
+    render.image_url = stillUrl;
+    await db.VideoJob.update(job.id, { image_url: stillUrl }).catch(() => {});
+    render.step = 'voice';
+    return save('voice');
+  }
 
   if (render.step === 'voice') {
     const text = scriptText(script);
@@ -265,7 +301,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
   const duration = (render.voice_seconds || 0) + broll.length * MODELS.broll.seconds;
 
-  const thumbnail = creator?.avatar_image || product?.images?.[0] || '';
+  const thumbnail = render.image_url || creator?.avatar_image || product?.images?.[0] || '';
 
   return db.VideoJob.update(job.id, {
     render,

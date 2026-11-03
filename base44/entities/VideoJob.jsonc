@@ -15,6 +15,7 @@
       "enum": [
         "queued",
         "writing",
+        "rendering_still",
         "voicing",
         "rendering_creator",
         "rendering_broll",
@@ -25,6 +26,7 @@
       ],
       "enumColors": [
         "gray",
+        "yellow",
         "yellow",
         "yellow",
         "yellow",
@@ -45,6 +47,11 @@
     "current_step_label": {
       "type": "string",
       "title": "Current step"
+    },
+    "image_url": {
+      "type": "string",
+      "title": "Ad still",
+      "description": "Imagery layer: the 9:16 picture ad built from the product photo"
     },
     "video_url": {
       "type": "string",
@@ -88,7 +95,7 @@
     "render": {
       "type": "object",
       "title": "Render state",
-      "description": "Machine state for the render steps: voice, creator clip, b-roll, assembly"
+      "description": "Machine state for the render steps: ad still, voice, creator clip, b-roll, assembly"
     }
   },
   "required": [

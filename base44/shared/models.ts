@@ -7,6 +7,13 @@ export const MODELS = {
     usd_per_image: 0.04,
     image_size: 'portrait_16_9',
   },
+  // Imagery layer: a 9:16 picture ad built from the product photo.
+  still: {
+    id: 'fal-ai/bytedance/seedream/v4/edit',
+    fallback: { id: 'fal-ai/flux/dev/image-to-image' },
+    usd_per_image: 0.04,
+    image_size: 'portrait_16_9',
+  },
   // Voice over for the talking-head clip.
   voice: {
     id: 'fal-ai/elevenlabs/tts/eleven-v4-turbo',
