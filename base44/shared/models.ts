@@ -20,8 +20,8 @@ export const MODELS = {
   },
   // Product b-roll from the product photo.
   broll: {
-    turbo: { id: 'fal-ai/minimax/h3-max-turbo/image-to-video', usd_per_sec: 0.04 },
-    fallback: { id: 'fal-ai/minimax/h3-max/image-to-video', usd_per_sec: 0.04 },
+    turbo: { id: 'minimax/h3-max-turbo/image-to-video', usd_per_sec: 0.04 },
+    fallback: { id: 'minimax/h3-max/image-to-video', usd_per_sec: 0.04 },
     seconds: 5,
   },
   merge: { id: 'fal-ai/ffmpeg-api/merge-videos' },
