@@ -10,7 +10,7 @@ function falKey() {
   }
 }
 
-// One image, synchronous endpoint: returns the hosted URL fal gives back.
+// One image per call on fal's synchronous endpoint, which returns the hosted URL.
 export async function falImage(prompt, imageSize) {
   const key = falKey();
   if (!key) throw new Error('Image generation is not connected yet.');
