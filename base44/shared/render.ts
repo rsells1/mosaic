@@ -263,8 +263,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
   render.step = 'done';
   render.video_url = final;
 
-  const duration =
-    (render.voice_seconds || 0) + (broll.length > 1 ? MODELS.broll.seconds : 0);
+  const duration = (render.voice_seconds || 0) + broll.length * MODELS.broll.seconds;
 
   const thumbnail = creator?.avatar_image || product?.images?.[0] || '';
 
