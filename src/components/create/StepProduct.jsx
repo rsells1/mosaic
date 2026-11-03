@@ -7,6 +7,7 @@ import Btn from '@/components/Btn';
 import Field from '@/components/create/Field';
 import ChipList from '@/components/create/ChipList';
 import ErrorLine from '@/components/create/ErrorLine';
+import ProductPhoto from '@/components/create/ProductPhoto';
 
 const MAX_IMAGES = 6;
 const TABS = [
@@ -25,6 +26,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState(null);
+  const [photos, setPhotos] = useState([]);
 
   useEffect(() => {
     if (product?.brief_status !== 'ready') return;
@@ -38,6 +40,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
       tone: brief.tone || '',
       price: brief.price || '',
     });
+    setPhotos(Array.isArray(product.images) ? product.images : []);
   }, [product]);
 
   const patch = (changes) => setDraft((prev) => ({ ...prev, ...changes }));
@@ -105,6 +108,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
       await base44.entities.Product.update(product.id, {
         title: draft.title,
         description: draft.description,
+        images: photos,
         brief: {
           benefits: draft.benefits,
           audience: draft.audience,
@@ -130,6 +134,8 @@ export default function StepProduct({ product, onProduct, onNext }) {
             This is what Mosaic writes from. Change anything that is off.
           </p>
         </header>
+
+        <ProductPhoto product={product} images={photos} onImages={setPhotos} />
 
         <div className="grid gap-5 md:grid-cols-2">
           <Field label="Product name">

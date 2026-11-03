@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Sparkles } from 'lucide-react';
 import { errorMessage, fetchCreators, invoke } from '@/lib/api';
 import { CREDITS_PER_VIDEO, FORMATS } from '@/lib/formats';
 import Btn from '@/components/Btn';
@@ -23,12 +23,28 @@ export default function StepStyle({
 }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [lookBusy, setLookBusy] = useState(false);
   const [error, setError] = useState('');
   const { data: creators = [] } = useQuery({ queryKey: ['creators'], queryFn: fetchCreators });
+  const selectedCreator = creators.find((item) => item.id === creatorId);
 
   useEffect(() => {
     if (!creatorId && creators.length > 0) onSelect({ creatorId: creators[0].id });
   }, [creatorId, creators, onSelect]);
+
+  const newLook = async () => {
+    if (!creatorId) return;
+    setLookBusy(true);
+    setError('');
+    try {
+      await invoke('generateAiImage', { kind: 'creator', id: creatorId });
+      await queryClient.invalidateQueries({ queryKey: ['creators'] });
+    } catch (err) {
+      setError(errorMessage(err, 'That portrait did not come back. Try again.'));
+    } finally {
+      setLookBusy(false);
+    }
+  };
 
   const selected = scripts.filter((script) => script.selected);
   const cost = selected.length * CREDITS_PER_VIDEO;
@@ -120,6 +136,28 @@ export default function StepStyle({
             />
           ))}
         </div>
+
+        {selectedCreator ? (
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-canvas px-4 py-3">
+            <div className="min-w-[220px]">
+              <p className="t-label text-ink">{selectedCreator.name} · AI creator</p>
+              <p className="t-caption text-ink-muted">{selectedCreator.voice_style}</p>
+            </div>
+            <Btn
+              variant="secondary"
+              size="sm"
+              onClick={newLook}
+              disabled={busy || lookBusy}
+            >
+              {lookBusy ? (
+                <Loader2 size={16} strokeWidth={1.75} className="animate-spin" />
+              ) : (
+                <Sparkles size={16} strokeWidth={1.75} />
+              )}
+              {lookBusy ? 'Generating a new look…' : 'Generate a new look'}
+            </Btn>
+          </div>
+        ) : null}
       </section>
 
       {scripts.length > 0 ? (
