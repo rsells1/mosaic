@@ -53,7 +53,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
   const [brandId, setBrandId] = useState('');
   const activeBrand = brands.find((item) => item.id === brandId) || brands[0] || null;
 
-  const useBrandProduct = async (item) => {
+  const applyBrandProduct = async (item) => {
     if (!activeBrand) return;
     setBusy(true);
     setError('');
@@ -330,7 +330,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
                     key={`${item.name}-${index}`}
                     type="button"
                     disabled={busy}
-                    onClick={() => useBrandProduct(item)}
+                    onClick={() => applyBrandProduct(item)}
                     className="overflow-hidden rounded-card border border-line bg-raised text-left transition-shadow hover:shadow-hover disabled:opacity-60"
                   >
                     <div className="relative aspect-square bg-tint">
