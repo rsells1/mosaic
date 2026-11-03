@@ -10,6 +10,11 @@
       "type": "string",
       "title": "Tagline"
     },
+    "look": {
+      "type": "string",
+      "title": "Look",
+      "description": "Who the AI creator looks like, used to generate portraits"
+    },
     "avatar_image": {
       "type": "string",
       "title": "Avatar"
