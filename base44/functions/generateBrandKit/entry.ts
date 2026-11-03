@@ -176,7 +176,7 @@ RULES
       return /^#[0-9a-f]{6}$/i.test(hex) ? hex.toLowerCase() : '';
     };
 
-    const brand = await db.Brand.create({
+    const brand = await base44.entities.Brand.create({
       name: String(parsed.name).slice(0, 120),
       website_url: site.toString(),
       logo_url: String(parsed.logo_url || '').slice(0, 500),

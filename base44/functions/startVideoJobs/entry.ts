@@ -34,7 +34,7 @@ export default async function (req) {
     }
 
     const now = Date.now();
-    const jobs = await db.VideoJob.bulkCreate(
+    const jobs = await base44.entities.VideoJob.bulkCreate(
       scripts.map((script, index) => ({
         project_id: projectId,
         script_id: script.id,

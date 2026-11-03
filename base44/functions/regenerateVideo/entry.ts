@@ -28,7 +28,7 @@ export default async function (req) {
       alt_hook: script.hook || script.alt_hook,
     });
 
-    const job = await db.VideoJob.create({
+    const job = await base44.entities.VideoJob.create({
       project_id: script.project_id,
       script_id: scriptId,
       status: 'queued',
