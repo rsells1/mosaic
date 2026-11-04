@@ -358,6 +358,12 @@ export async function advanceRender({ client, db, job, script, creator, product,
       videoUrl: clipUrl,
       stillUrl: render.frame_url || render.image_url || job.image_url || '',
       product,
+      // A frame the user picked can carry its own headline, so text in the take
+      // is deliberate rather than a defect to lose the render over.
+      note:
+        render.frame_source === 'image'
+          ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
+          : '',
       request: render.pending?.kind === 'clip-check' ? render.pending.request : null,
       waitMs: budget(),
     });

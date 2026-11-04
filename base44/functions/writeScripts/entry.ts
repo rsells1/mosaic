@@ -83,21 +83,26 @@ function normaliseScenes(scenes) {
 export default async function (req) {
   try {
     const data = await req.json().catch(() => ({}));
-    const productId = data.product_id;
     const format = FORMAT_GUIDE[data.format] ? data.format : 'problem_solution';
-    if (!productId) return Response.json({ error: 'Pick a product first.' }, { status: 400 });
 
     const base44 = createClientFromRequest(req);
     const db = base44.asServiceRole.entities;
+
+    // An image the user already made can seed the project: it carries the
+    // product, the creator and the picture every video should start from.
+    const imageAd = data.image_ad_id
+      ? await db.ImageAd.get(data.image_ad_id).catch(() => null)
+      : null;
+    const productId = imageAd?.product_id || data.product_id;
+    if (!productId) return Response.json({ error: 'Pick a product first.' }, { status: 400 });
 
     const product = await db.Product
       .get(productId)
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
     if (!product) return Response.json({ error: 'Product not found.' }, { status: 404 });
 
-    const creator = data.creator_id
-      ? await db.Creator.get(data.creator_id).catch(() => null)
-      : null;
+    const creatorId = data.creator_id || imageAd?.creator_id || '';
+    const creator = creatorId ? await db.Creator.get(creatorId).catch(() => null) : null;
 
     const casting = readCasting(data.casting);
 
@@ -105,8 +110,9 @@ export default async function (req) {
       product_id: product.id,
       name: product.title || 'Untitled product',
       format,
-      creator_id: data.creator_id || '',
+      creator_id: creatorId,
       aspect_ratio: '9:16',
+      frame_url: imageAd?.image_url || '',
       status: 'draft',
       casting,
     });
@@ -180,6 +186,11 @@ RULES
         selected: true,
       }))
     );
+
+    // The image now belongs to the project it seeded.
+    if (imageAd?.id) {
+      await db.ImageAd.update(imageAd.id, { project_id: project.id }).catch(() => {});
+    }
 
     return Response.json({ project, scripts });
   } catch (error) {

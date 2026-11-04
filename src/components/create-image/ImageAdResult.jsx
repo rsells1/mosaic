@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Download, Loader2 } from 'lucide-react';
@@ -5,12 +6,17 @@ import { base44 } from '@/api/base44Client';
 import { invoke, listOf } from '@/lib/api';
 import { Image } from '@/components/ui/image';
 import Btn from '@/components/Btn';
+import ImageAdActions from '@/components/image-ads/ImageAdActions';
 
 export default function ImageAdResult({ adId, onBack }) {
+  // Any of your recent image ads can be picked up from here, so an image made
+  // earlier can still be filed or turned into a video.
+  const [activeId, setActiveId] = useState(adId);
+
   const { data, refetch } = useQuery({
-    queryKey: ['image-ad', adId],
-    queryFn: () => invoke('generateImageAd', { ad_id: adId }),
-    enabled: Boolean(adId),
+    queryKey: ['image-ad', activeId],
+    queryFn: () => invoke('generateImageAd', { ad_id: activeId }),
+    enabled: Boolean(activeId),
     refetchInterval: (query) => (query.state.data?.ad?.status === 'rendering' ? 3500 : false),
   });
 
@@ -75,9 +81,11 @@ export default function ImageAdResult({ adId, onBack }) {
             </div>
           </dl>
 
+          {ad?.status === 'ready' && ad.image_url ? <ImageAdActions ad={ad} /> : null}
+
           <div className="flex flex-wrap gap-2">
             {ad?.status === 'ready' && ad.image_url ? (
-              <Btn as="a" href={ad.image_url} target="_blank" rel="noreferrer">
+              <Btn as="a" href={ad.image_url} target="_blank" rel="noreferrer" variant="quiet">
                 <Download size={16} strokeWidth={1.75} />
                 Download
               </Btn>
@@ -87,7 +95,7 @@ export default function ImageAdResult({ adId, onBack }) {
                 Try again
               </Btn>
             ) : null}
-            <Btn variant="secondary" onClick={onBack}>
+            <Btn variant="quiet" onClick={onBack}>
               Make another
             </Btn>
           </div>
@@ -108,19 +116,22 @@ export default function ImageAdResult({ adId, onBack }) {
           </div>
           <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
             {ready.map((item) => (
-              <a
+              <button
                 key={item.id}
-                href={item.image_url}
-                target="_blank"
-                rel="noreferrer"
-                className="group relative aspect-[9/16] overflow-hidden rounded-card border border-line bg-tint"
+                type="button"
+                onClick={() => setActiveId(item.id)}
+                aria-pressed={item.id === activeId}
+                aria-label={item.headline || 'Image ad'}
+                className={`group relative aspect-[9/16] overflow-hidden rounded-card border bg-tint transition-shadow ${
+                  item.id === activeId ? 'border-transparent ring-2 ring-brand' : 'border-line'
+                }`}
               >
                 <Image
                   src={item.image_url}
                   alt={item.headline || 'Image ad'}
                   className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                 />
-              </a>
+              </button>
             ))}
           </div>
         </section>

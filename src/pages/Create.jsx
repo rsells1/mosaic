@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import Stepper from '@/components/Stepper';
@@ -25,6 +25,36 @@ export default function Create() {
   });
   const [project, setProject] = useState(null);
   const [scripts, setScripts] = useState([]);
+
+  // /create?image=<image ad> starts a video project from a picture already made.
+  const [imageAdId] = useState(
+    () => new URLSearchParams(window.location.search).get('image') || ''
+  );
+
+  const { data: prefilled } = useQuery({
+    queryKey: ['image-ad-prefill', imageAdId],
+    enabled: Boolean(imageAdId),
+    queryFn: async () => {
+      const ad = await base44.entities.ImageAd.get(imageAdId);
+      const loaded = ad.product_id
+        ? await base44.entities.Product.get(ad.product_id).catch(() => null)
+        : null;
+      return { ad, product: loaded };
+    },
+  });
+
+  useEffect(() => {
+    if (!prefilled) return;
+    if (prefilled.product) setProduct(prefilled.product);
+    if (prefilled.ad?.creator_id) setCreatorId(prefilled.ad.creator_id);
+    setStep(2);
+  }, [prefilled]);
+
+  // The picture only seeds the project while the product still matches it.
+  const startFrameId =
+    prefilled?.ad && (!prefilled.ad.product_id || prefilled.ad.product_id === product?.id)
+      ? prefilled.ad.id
+      : '';
 
   const updateScript = (id, patch, commit) => {
     const current = scripts.find((script) => script.id === id);
@@ -75,6 +105,7 @@ export default function Create() {
             creatorId={creatorId}
             accent={accent}
             casting={casting}
+            imageAdId={startFrameId}
             onSelect={(patch) => {
               if (patch.format) setFormat(patch.format);
               if (patch.creatorId) setCreatorId(patch.creatorId);

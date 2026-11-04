@@ -37,6 +37,11 @@
       "default": "9:16",
       "title": "Aspect ratio"
     },
+    "frame_url": {
+      "type": "string",
+      "title": "Opening frame",
+      "description": "An image this project starts its videos from, instead of rendering a new opening frame"
+    },
     "status": {
       "type": "string",
       "enum": [

@@ -39,6 +39,11 @@
       "type": "string",
       "title": "Image"
     },
+    "project_id": {
+      "type": "string",
+      "title": "Project",
+      "description": "The project this image was filed into"
+    },
     "status": {
       "type": "string",
       "enum": [

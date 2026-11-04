@@ -35,6 +35,23 @@ export default async function (req) {
       );
     }
 
+    // A project can start from a picture the user already made. That picture is
+    // the opening frame of every video, and it is approved as-is because they
+    // chose it: only the finished take gets reviewed.
+    const frame = project.frame_url || '';
+    const fromFrame = frame
+      ? {
+          image_url: frame,
+          render: {
+            step: 'still_qa',
+            frame_url: frame,
+            image_url: frame,
+            frame_source: 'image',
+            qa: { still: { ok: true, for: frame, issues: [] } },
+          },
+        }
+      : {};
+
     const now = Date.now();
     const jobs = await base44.entities.VideoJob.bulkCreate(
       scripts.map((script, index) => ({
@@ -44,6 +61,7 @@ export default async function (req) {
         progress: 0,
         current_step_label: 'Queued',
         started_at: new Date(now + index * 1500).toISOString(),
+        ...fromFrame,
       }))
     );
 

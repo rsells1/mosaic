@@ -22,17 +22,19 @@ export default function ProjectDetail() {
     queryKey: ['project', id],
     queryFn: async () => {
       const project = await base44.entities.Project.get(id);
-      const [product, scriptPage, tick] = await Promise.all([
+      const [product, scriptPage, imagePage, tick] = await Promise.all([
         project.product_id
           ? base44.entities.Product.get(project.product_id).catch(() => null)
           : Promise.resolve(null),
         base44.entities.Script.filter({ project_id: id }, { sort: 'created_date', limit: 20 }),
+        base44.entities.ImageAd.filter({ project_id: id }, { sort: 'created_date', limit: 24 }),
         invoke('tickVideoJobs', { project_id: id }).catch(() => null),
       ]);
       return {
         project: tick?.project || project,
         product,
         scripts: listOf(scriptPage),
+        images: listOf(imagePage),
         jobs: tick?.jobs || [],
       };
     },
@@ -81,7 +83,7 @@ export default function ProjectDetail() {
     );
   }
 
-  const { project, product, scripts } = data;
+  const { project, product, scripts, images = [] } = data;
   const brief = product?.brief || {};
 
   return (
@@ -196,6 +198,39 @@ export default function ProjectDetail() {
           })}
         </div>
       </section>
+
+      {images.length > 0 ? (
+        <section>
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="t-h3 text-ink">Images in this project</h2>
+            <Link to="/create/image" className="t-caption text-link underline-offset-2 hover:underline">
+              Make another image
+            </Link>
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+            {images.map((image) => (
+              <a
+                key={image.id}
+                href={image.image_url}
+                target="_blank"
+                rel="noreferrer"
+                className="group relative aspect-[9/16] overflow-hidden rounded-card border border-line bg-tint"
+              >
+                <Image
+                  src={image.image_url}
+                  alt={image.headline || 'Image ad'}
+                  className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                />
+                {image.image_url === project.frame_url ? (
+                  <span className="absolute inset-x-1.5 bottom-1.5 rounded-chip bg-[#121218]/72 px-1.5 py-0.5 t-caption text-white">
+                    Opening frame
+                  </span>
+                ) : null}
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {product ? (
         <section className="rounded-panel border border-line bg-raised p-6">

@@ -16,6 +16,7 @@ export default function StepStyle({
   creatorId,
   accent,
   casting,
+  imageAdId,
   onSelect,
   project,
   scripts,
@@ -73,6 +74,7 @@ export default function StepStyle({
         format,
         creator_id: creatorId,
         casting,
+        image_ad_id: imageAdId || '',
       });
       onScriptsReady(result.project, result.scripts);
     } catch (err) {
@@ -184,6 +186,16 @@ export default function StepStyle({
           </div>
         ) : null}
       </section>
+
+      {imageAdId ? (
+        <section className="rounded-card border border-line bg-canvas px-4 py-3">
+          <p className="t-label text-ink">Starting from your image</p>
+          <p className="mt-1 t-body-sm text-ink-muted">
+            Every video in this project opens on the picture you picked instead of a new one, and the
+            image is filed into the project.
+          </p>
+        </section>
+      ) : null}
 
       {casting?.line || casting?.energy || casting?.setting ? (
         <section className="rounded-card border border-line bg-canvas px-4 py-3">

@@ -116,6 +116,7 @@ export async function inspectClip({
   stillUrl,
   product,
   line,
+  note,
   request,
   waitMs = 15000,
 }) {
@@ -156,6 +157,7 @@ export async function inspectClip({
           kind: 'clip',
           fileUrls: [...frames, stillUrl].filter(Boolean),
           product,
+          note,
         })
       : { ok: false, issues: [] };
 
