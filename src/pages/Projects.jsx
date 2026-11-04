@@ -315,7 +315,7 @@ function ReelBody({ items, projects }) {
             </div>
           </div>
           {creator?.voice_style ? (
-            <p className="t-body text-ink first-letter:uppercase">{creator.voice_style}.</p>
+            <p className="t-body text-ink first-letter:uppercase">{creator.voice_style.replace(/\.+\s*$/, '')}.</p>
           ) : null}
           <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-3">
             {facts.map(([key, value]) => (
