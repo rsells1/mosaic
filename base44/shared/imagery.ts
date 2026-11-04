@@ -7,7 +7,20 @@ const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 // creator holding the product. It is the picture layer of the ad and the first
 // frame the UGC video model animates, so both layers share one look and the
 // video never has to invent a scene from text.
-export function ugcFramePrompt({ creator, product, script, brand, hasCreator, hasProduct }) {
+const HOME_SETTING =
+  'Setting: a real, lived-in home interior with soft daylight from one side and a gentle shadow on the wall. Slightly imperfect and candid, not a studio.';
+
+// The Setting control on the casting page. Anything else is the creator's own space.
+const CAST_SETTINGS = {
+  bathroom:
+    'Setting: a real, lived-in home bathroom with soft daylight from one side, towels and a tiled wall behind them. Slightly imperfect and candid, not a studio.',
+  kitchen:
+    'Setting: a real, lived-in home kitchen with soft daylight from one side and a counter behind them. Slightly imperfect and candid, not a studio.',
+  street:
+    'Setting: outdoors on a quiet city street in natural daylight, with a softly blurred background. Candid, not a studio.',
+};
+
+export function ugcFramePrompt({ creator, product, script, brand, hasCreator, hasProduct, setting }) {
   const brief = product?.brief || {};
   const hook = String(script?.hook || '').trim();
   const benefits = Array.isArray(brief.benefits) ? brief.benefits.slice(0, 3).join(', ') : '';
@@ -30,7 +43,7 @@ export function ugcFramePrompt({ creator, product, script, brand, hasCreator, ha
     hook ? `The energy of the moment, do not render these words: ${hook}.` : '',
     `Brand feel: ${tone}.`,
     'Chest-up framing, camera slightly above eye level, they are mid-sentence looking straight into the lens, mouth relaxed and open, natural blink, real skin texture.',
-    'Setting: a real, lived-in home interior with soft daylight from one side and a gentle shadow on the wall. Slightly imperfect and candid, not a studio.',
+    CAST_SETTINGS[setting] || HOME_SETTING,
     'Photorealistic, phone camera look, natural colour, light grain.',
     'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
   ]
@@ -47,6 +60,7 @@ export async function generateUgcFrame({
   script,
   brand,
   name,
+  setting,
   waitMs = 20000,
 }) {
   const creatorRef = portrait || creator?.avatar_image || '';
@@ -59,6 +73,7 @@ export async function generateUgcFrame({
     brand,
     hasCreator: Boolean(creatorRef),
     hasProduct: Boolean(photos[0]),
+    setting,
   });
 
   if (refs.length === 0) {
