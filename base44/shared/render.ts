@@ -222,9 +222,11 @@ export async function advanceRender({ client, db, job, script, creator, product,
     // A short hook only needs the 5s clip; a fuller line gets the 10s one.
     const words = line.split(/\s+/).filter(Boolean).length;
     const seconds = words <= 14 ? 5 : MODELS.performance.seconds;
+    // Kling 3.0 Omni (o3) takes the start frame as image_url, unlike the v3
+    // endpoints. Same shape for the pro and standard tiers.
     const input = {
       prompt: performancePrompt({ creator, product, line }),
-      start_image_url: frame,
+      image_url: frame,
       duration: String(seconds),
       generate_audio: true,
     };
