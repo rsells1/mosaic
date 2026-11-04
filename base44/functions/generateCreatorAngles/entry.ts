@@ -1,7 +1,7 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { ANGLE_KINDS, renderAngle } from '../../shared/imagery.ts';
 
-const BUDGET_MS = 45000;
+const BUDGET_MS = 60000;
 const MAX_BATCH = 3;
 
 export default async function (req) {
@@ -31,8 +31,8 @@ export default async function (req) {
     let built = 0;
 
     for (const creator of missing.slice(0, size)) {
-      const waitMs = Math.min(30000, deadline - Date.now());
-      if (waitMs < 12000) break;
+      const waitMs = Math.min(45000, deadline - Date.now());
+      if (waitMs < 15000) break;
 
       try {
         const shots = await Promise.all(

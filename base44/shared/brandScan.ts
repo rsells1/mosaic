@@ -134,18 +134,26 @@ function regionsOf(html) {
 
 const inRegion = (regions, index) => regions.some(([from, to]) => index >= from && index <= to);
 
-const nearHomeLink = (html, index, site) => {
-  const before = html.slice(Math.max(0, index - 500), index);
-  const open = before.lastIndexOf('<a ');
-  if (open === -1 || before.indexOf('</a>', open) !== -1) return false;
-  const href = attrsOf(before.slice(open)).href || '';
+// The attributes of the link wrapped around this position, if there is one.
+const parentLink = (html, index) => {
+  const before = html.slice(Math.max(0, index - 800), index);
+  const opens = [...before.matchAll(/<a\s[^>]*>/gi)];
+  const open = opens[opens.length - 1];
+  if (!open || before.indexOf('</a>', open.index) !== -1) return null;
+  return attrsOf(open[0]);
+};
+
+const isHomeLink = (link, site) => {
+  const href = link?.href || '';
   return (
     href === '/' ||
-    href === '#' ||
     /^\/(home|index)/i.test(href) ||
     safeUrl(href, site)?.href.replace(/\/$/, '') === new URL(site).origin
   );
 };
+
+const linkText = (link) =>
+  link ? `${link.class || ''} ${link.id || ''} ${link.title || ''} ${link['aria-label'] || ''} ${link['data-testid'] || ''}` : '';
 
 /* ---------- json-ld ---------- */
 
@@ -229,25 +237,27 @@ function findLogos(html, site, ld, brandHint) {
     const src = imageSource(attrs);
     const url = src && safeUrl(src, site);
     if (!url) continue;
-    const text = `${url.pathname} ${attrs.alt || ''} ${attrs.class || ''} ${attrs.id || ''}`;
+    const link = parentLink(html, index);
+    const text = `${url.pathname} ${attrs.alt || ''} ${attrs.class || ''} ${attrs.id || ''} ${linkText(link)}`;
     if (NOT_OUR_LOGO.test(text)) continue;
     let score = 0;
     if (/logo/i.test(text)) score += 5;
     if (inRegion(regions, index)) score += 3;
-    if (nearHomeLink(html, index, site)) score += 3;
+    if (isHomeLink(link, site)) score += 3;
     if (attrs.alt && (attrs.alt.toLowerCase().includes(hint) || attrs.alt === brandHint)) score += 1;
     if (score >= 5) found.push({ url: url.href, score, text, origin: 'site header' });
   }
 
   for (const { svg, index, attrs } of inlineSvgs(html)) {
     if (svg.length > 40000 || /<use\b/i.test(svg)) continue;
+    const link = parentLink(html, index);
     const text = `${attrs.class || ''} ${attrs.id || ''} ${attrs['aria-label'] || ''} ${
       svg.match(/<title[^>]*>([^<]*)/i)?.[1] || ''
-    }`;
+    } ${svg.match(/<g[^>]+id=["']([^"']*logo[^"']*)/i)?.[1] || ''} ${linkText(link)}`;
     if (NOT_OUR_LOGO.test(text)) continue;
     let score = 0;
     if (/logo/i.test(text)) score += 5;
-    if (nearHomeLink(html, index, site)) score += 4;
+    if (isHomeLink(link, site)) score += 4;
     if (inRegion(regions, index) && !/icon/i.test(text)) score += 1;
     if (score >= 5) found.push({ svg: cleanSvg(svg), score, text, origin: 'site header' });
   }
@@ -307,6 +317,12 @@ async function findIcons(html, site, meta) {
     add(new URL('/favicon.ico', site).href, 'favicon', 'Favicon');
   }
 
+  // Sites list one icon at many sizes. Keep the largest of each kind.
+  const sizeOf = (icon) => parseInt(icon.size, 10) || (icon.format === 'svg' ? 1024 : 0);
+  const largest = ['app', 'favicon', 'mask']
+    .map((kind) => icons.filter((icon) => icon.kind === kind).sort((a, b) => sizeOf(b) - sizeOf(a))[0])
+    .filter(Boolean);
+
   // Small icons the site uses in its own UI: feature icons, trust marks and so on.
   const ui = [];
   for (const { attrs } of tagsOf(html, 'img')) {
@@ -336,10 +352,17 @@ async function findIcons(html, site, meta) {
     ui.push({ url, kind: 'ui', name: attrs['aria-label'] || 'Site icon', size: '', format: 'svg' });
   }
 
-  return [...icons.slice(0, 6), ...ui.slice(0, 8)];
+  return [...largest, ...ui.slice(0, 8)];
 }
 
 /* ---------- colours ---------- */
+
+// Browser, store and social widget colours that say nothing about the brand.
+const VENDOR_COLOURS = new Set([
+  '#007aff', '#3860be', '#0600ff', '#0000ee', '#0000ff', '#ff0000', '#00ff00', '#d30000', '#00ac5a',
+  '#5a31f4', '#ffc439', '#4285f4', '#1877f2', '#1da1f2', '#e60023', '#25d366', '#ff4500', '#0a66c2',
+  '#c13584', '#e1306c', '#0070ba', '#003087', '#d82c0d', '#008060', '#2c6ecb', '#1a73e8',
+]);
 
 const VENDOR_CSS =
   /(fontawesome|font-awesome|swiper|slick|bootstrap|jquery|klaviyo|cookie|recaptcha|intercom|hotjar|gorgias|attentive|yotpo|judge\.?me)/i;
@@ -387,7 +410,9 @@ const colourDistance = (a, b) => {
 
 export function pickPalette(css, meta) {
   const counts = new Map();
-  const bump = (hex, amount) => hex && counts.set(hex, (counts.get(hex) || 0) + amount);
+  const bump = (hex, amount) => {
+    if (hex && !VENDOR_COLOURS.has(hex)) counts.set(hex, (counts.get(hex) || 0) + amount);
+  };
 
   const source = css.replace(/--tw-[\w-]+\s*:[^;}]*[;}]/g, '');
   for (const match of source.matchAll(/#[0-9a-f]{3,8}\b|rgba?\([^)]{5,40}\)/gi)) {
@@ -432,7 +457,7 @@ export function pickPalette(css, meta) {
 /* ---------- fonts ---------- */
 
 const NOT_A_BRAND_FONT =
-  /^(inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf mono|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
+  /(glyph|icon|videojs|clamp\(|calc\()|^[^a-z]|^(normal|bold|italic|inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf mono|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
 
 const firstFamily = (stack) =>
   String(stack).split(',')[0].trim().replace(/^["']|["']$/g, '').replace(/!important/, '').trim();
@@ -513,6 +538,7 @@ export function pickFonts(sheets, html) {
     }
 
     for (const [name, value] of variables) {
+      if (/(weight|size|height|spacing|style|transform|scale)/i.test(name)) continue;
       if (/font/i.test(name) && /(heading|display|title)/i.test(name)) {
         note(value, { role: 'Headlines' }, 6);
       } else if (/font/i.test(name) && /(body|base|text)/i.test(name)) {
@@ -595,7 +621,8 @@ function productFromPage(html, pageUrl) {
   const offer = [].concat(ld?.offers || [])[0];
   const name = ld?.name || meta['og:title'] || '';
   if (!name) return null;
-  if (!ld && meta['og:type'] !== 'product' && !meta['product:price:amount']) return null;
+  const productPath = /\/(products?|item|p)\/[^/]+/i.test(new URL(pageUrl).pathname);
+  if (!ld && !productPath && meta['og:type'] !== 'product' && !meta['product:price:amount']) return null;
 
   const images = []
     .concat(ld?.image || [])
@@ -836,6 +863,21 @@ export async function scanSite(site) {
     '';
 
   const logos = findLogos(html, base, ld, orgName);
+  const icons = await findIcons(html, base, meta);
+  if (!logos.length) {
+    // No logo in the page: the app icon is the closest thing the site publishes.
+    const appIcon = icons.find((icon) => icon.kind === 'app') || icons.find((icon) => icon.kind === 'favicon');
+    if (appIcon) {
+      logos.push({
+        url: appIcon.url,
+        kind: 'mark',
+        on_dark: false,
+        format: appIcon.format,
+        text: 'app icon',
+        origin: 'app icon',
+      });
+    }
+  }
   const productImages = new Set(products.flatMap((product) => product.images));
   logos.forEach((logo) => logo.url && productImages.add(logo.url));
 
@@ -850,7 +892,7 @@ export async function scanSite(site) {
     text: pageText(html).slice(0, 5000),
     productTexts,
     logos,
-    icons: await findIcons(html, base, meta),
+    icons,
     palette: pickPalette(allCss, meta),
     fonts: pickFonts(sheets, html),
     products: products.filter((product) => product.name).slice(0, 12),
