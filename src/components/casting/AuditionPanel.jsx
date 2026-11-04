@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowRight, Check, Heart, Loader2, Plus } from 'lucide-react';
-import { Image } from '@/components/ui/image';
+import CreatorImage from '@/components/casting/CreatorImage';
 import Btn from '@/components/Btn';
 import PlayTriangle from '@/components/PlayTriangle';
 import CastingTile from '@/components/casting/CastingTile';
@@ -134,7 +134,12 @@ export default function AuditionPanel({
                   on ? 'border-transparent ring-2 ring-brand' : 'border-line'
                 }`}
               >
-                <Image src={src} alt="" className="absolute inset-0 h-full w-full object-cover" />
+                <CreatorImage
+                  src={src}
+                  width={80}
+                  height={112}
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
               </button>
             );
           })}
