@@ -595,10 +595,9 @@ async function shopifyProducts(origin, html) {
     url: `${origin}/products/${product.handle}`,
     images: (product.images || []).map((image) => image.src).filter(Boolean).slice(0, 6),
     description: clip(product.body_html, 300),
-    tags: []
-      .concat(product.tags || [])
-      .filter((tag) => typeof tag === 'string' && tag.length < 24 && !tag.includes(':'))
-      .slice(0, 4),
+    // Shopify tags are mostly internal notes ("final_sale", "Hazmat"), so only the
+    // product type is safe to show.
+    tags: product.product_type ? [String(product.product_type).slice(0, 30)] : [],
     source: 'catalog',
   }));
 }
