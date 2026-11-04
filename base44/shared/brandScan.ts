@@ -186,7 +186,7 @@ const ldImage = (value) => {
 /* ---------- logos and icons ---------- */
 
 const NOT_A_BRAND_ICON =
-  /(chevron|arrow|caret|close|menu|hamburger|search|cart|basket|bag|account|user|plus|minus|expand|collapse|play|pause|spinner|external)/i;
+  /(chevron|arrow|caret|close|menu|hamburger|search|magnif|cart|basket|bag|account|user|globe|world|language|country|locale|plus|minus|expand|collapse|play|pause|spinner|external)/i;
 const NOT_OUR_LOGO =
   /(visa|mastercard|amex|paypal|klarna|afterpay|apple-?pay|google-?pay|shop-?pay|trustpilot|press|partner|client|sponsor|as-seen|featured|payment|badge|award|flag|avatar|review)/i;
 const REVERSED = /(white|reverse|reversed|negative|inverse|light|knockout)/i;
@@ -212,6 +212,15 @@ function svgIsLight(svg) {
     (match) => match[1].toLowerCase()
   );
   return fills.length > 0 && fills.every((fill) => ['#fff', '#ffffff', 'white'].includes(fill));
+}
+
+// Logos are rarely small squares. Search, globe and cart glyphs almost always are.
+function isSmallGlyph(attrs) {
+  const view = String(attrs.viewbox || '').trim().split(/[\s,]+/).map(Number);
+  const width = parseFloat(attrs.width) || view[2];
+  const height = parseFloat(attrs.height) || view[3];
+  if (!width || !height) return false;
+  return Math.abs(width - height) <= 2 && Math.max(width, height) <= 32;
 }
 
 function inlineSvgs(html) {
@@ -251,12 +260,12 @@ function findLogos(html, site, ld, brandHint) {
   }
 
   for (const { svg, index, attrs } of inlineSvgs(html)) {
-    if (svg.length > 40000 || /<use\b/i.test(svg)) continue;
+    if (svg.length > 40000 || /<use\b/i.test(svg) || isSmallGlyph(attrs)) continue;
     const link = parentLink(html, index);
     const text = `${attrs.class || ''} ${attrs.id || ''} ${attrs['aria-label'] || ''} ${
       svg.match(/<title[^>]*>([^<]*)/i)?.[1] || ''
     } ${svg.match(/<g[^>]+id=["']([^"']*logo[^"']*)/i)?.[1] || ''} ${linkText(link)}`;
-    if (NOT_OUR_LOGO.test(text)) continue;
+    if (NOT_OUR_LOGO.test(text) || NOT_A_BRAND_ICON.test(text)) continue;
     let score = 0;
     if (/logo/i.test(text)) score += 5;
     if (isHomeLink(link, site)) score += 4;
@@ -685,8 +694,8 @@ function findImages(html, site, meta, skip) {
     if (!src || NOT_A_PHOTO.test(`${src} ${attrs.class || ''} ${attrs.alt || ''}`)) continue;
     const width = parseInt(attrs.width, 10);
     if (width && width < 300) continue;
-    add(src, 'lifestyle', (attrs.alt || 'Brand image').slice(0, 80));
     if (images.length >= 12) break;
+    add(src, 'lifestyle', (attrs.alt || 'Brand image').slice(0, 80));
   }
   return images;
 }
