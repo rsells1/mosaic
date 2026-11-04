@@ -23,11 +23,11 @@ export const MODELS = {
   // The performance: one model speaks the line, lip-syncs it and acts it out
   // from the still, so nothing has to be stitched from a separate voice pass.
   performance: {
-    id: 'fal-ai/kling-video/v2.6/pro/image-to-video',
-    usd_per_sec: 0.14,
+    id: 'fal-ai/kling-video/o3/pro/image-to-video',
+    usd_per_sec: 0.168,
     fallback: {
-      id: 'fal-ai/kling-video/v3/pro/image-to-video',
-      usd_per_sec: 0.168,
+      id: 'fal-ai/kling-video/o3/standard/image-to-video',
+      usd_per_sec: 0.112,
     },
     seconds: 10,
   },
