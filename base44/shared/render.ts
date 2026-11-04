@@ -1,4 +1,4 @@
-import { MODELS, DEFAULT_TALK_QUALITY } from './models.ts';
+import { MODELS } from './models.ts';
 import { falRun, falPoll, storeFile } from './fal.ts';
 import { generateUgcFrame } from './imagery.ts';
 
@@ -8,9 +8,12 @@ export function voiceCost(chars) {
   return round((chars / 1000) * MODELS.voice.usd_per_1k_chars);
 }
 
-export function talkCost(seconds, quality = DEFAULT_TALK_QUALITY) {
-  const tier = quality === 'high' ? MODELS.talking.high : MODELS.talking.standard;
-  return round(seconds * tier.usd_per_sec);
+export function performanceCost(seconds = MODELS.performance.seconds, modelId = MODELS.performance.id) {
+  const rate =
+    modelId === MODELS.performance.fallback.id
+      ? MODELS.performance.fallback.usd_per_sec
+      : MODELS.performance.usd_per_sec;
+  return round(seconds * rate);
 }
 
 export function brollCost(seconds = MODELS.broll.seconds) {

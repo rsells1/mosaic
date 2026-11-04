@@ -14,16 +14,22 @@ export const MODELS = {
     usd_per_image: 0.04,
     image_size: 'portrait_16_9',
   },
-  // Voice over for the talking-head clip.
+  // Library voice samples only. Ads never use this: the performance model
+  // speaks the line itself.
   voice: {
     id: 'fal-ai/elevenlabs/tts/eleven-v4-turbo',
     usd_per_1k_chars: 0.04,
   },
-  // Image + audio driven creator clip.
-  talking: {
-    standard: { id: 'fal-ai/kling-video/ai-avatar/v2/standard', usd_per_sec: 0.056 },
-    high: { id: 'fal-ai/kling-video/ai-avatar/v2/pro', usd_per_sec: 0.115 },
-    fallback: { id: 'veed/fabric-1.0', usd_per_sec: 0.08 },
+  // The performance: one model speaks the line, lip-syncs it and acts it out
+  // from the still, so nothing has to be stitched from a separate voice pass.
+  performance: {
+    id: 'fal-ai/kling-video/v2.6/pro/image-to-video',
+    usd_per_sec: 0.14,
+    fallback: {
+      id: 'fal-ai/kling-video/v3/pro/image-to-video',
+      usd_per_sec: 0.168,
+    },
+    seconds: 10,
   },
   // Product b-roll from the product photo.
   broll: {
@@ -34,6 +40,4 @@ export const MODELS = {
   merge: { id: 'fal-ai/ffmpeg-api/merge-videos' },
 };
 
-// 'standard' is the default creative tier; 'high' is the paid upgrade path.
-export const DEFAULT_TALK_QUALITY = 'standard';
 export const ASPECT = 'portrait_16_9';
