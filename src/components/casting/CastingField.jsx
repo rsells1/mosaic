@@ -3,7 +3,7 @@ import { Move, Shuffle } from 'lucide-react';
 import CreatorImage from '@/components/casting/CreatorImage';
 import { FIELD } from '@/components/casting/useCastingField';
 
-const FACE = { x: 0.5, y: 0.3 };
+const FACE = { x: 0.5, y: 0.42 };
 
 // Memoized because every tile moves on every frame while its picture stays the same.
 const Portrait = memo(function Portrait({ src, name }) {
