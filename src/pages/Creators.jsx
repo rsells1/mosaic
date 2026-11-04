@@ -1,164 +1,302 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { Search, SlidersHorizontal } from 'lucide-react';
 import { fetchCreators, fetchFavorites, toggleFavorite } from '@/lib/api';
 import { FILTER_GROUPS, matchesFilters } from '@/lib/creators';
-import CreatorCard from '@/components/creators/CreatorCard';
-import CreatorFilters from '@/components/creators/CreatorFilters';
-import CreatorPanel from '@/components/creators/CreatorPanel';
 import AngleBuilder from '@/components/creators/AngleBuilder';
-import Btn from '@/components/Btn';
+import CreatorFilters from '@/components/creators/CreatorFilters';
+import AuditionPanel from '@/components/casting/AuditionPanel';
+import CastingField from '@/components/casting/CastingField';
+import CompareTakes, { SHORTLIST_MAX } from '@/components/casting/CompareTakes';
+import { useAudition } from '@/components/casting/useAudition';
+import { useCastingField } from '@/components/casting/useCastingField';
 
-const emptyFilters = Object.fromEntries(FILTER_GROUPS.map((group) => [group.key, []]));
+const VIBES = [
+  ['all', 'All'],
+  ['bestie', 'Bestie'],
+  ['energetic', 'Energetic'],
+  ['calm', 'Calm'],
+  ['funny', 'Funny'],
+  ['expert', 'Expert'],
+];
+
+const MORE_GROUPS = FILTER_GROUPS.filter((group) => group.key !== 'vibe');
+const emptyFilters = Object.fromEntries(MORE_GROUPS.map((group) => [group.key, []]));
+const INITIAL_LINE = 'Okay, here is the one thing to know about this.';
+const SHORTLIST_KEY = 'mosaic-casting-shortlist';
+
+function readShortlist() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(SHORTLIST_KEY) || '[]');
+    return Array.isArray(saved) ? saved.slice(0, SHORTLIST_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveShortlist(ids) {
+  try {
+    window.localStorage.setItem(SHORTLIST_KEY, JSON.stringify(ids));
+  } catch {
+    // The shortlist still works for this visit without storage.
+  }
+}
 
 export default function Creators() {
-  const queryClient = useQueryClient();
-  const [query, setQuery] = useState('');
-  const [filters, setFilters] = useState(emptyFilters);
-  const [selectedId, setSelectedId] = useState('');
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
-
   const { data: creators = [], isLoading } = useQuery({
     queryKey: ['creators'],
     queryFn: () => fetchCreators({ limit: 200 }),
   });
+
+  if (isLoading) {
+    return (
+      <div className="space-y-6">
+        <div className="h-[44px] w-56 animate-pulse rounded-btn bg-tint" />
+        <div className="h-[720px] animate-pulse rounded-panel border border-line bg-tint" />
+      </div>
+    );
+  }
+
+  if (creators.length === 0) {
+    return (
+      <div className="rounded-panel border border-line bg-raised p-10 text-center">
+        <p className="t-h3 text-ink">No AI creators yet</p>
+        <div className="mt-4 flex justify-center">
+          <AngleBuilder />
+        </div>
+      </div>
+    );
+  }
+
+  return <CastingRoom creators={creators} />;
+}
+
+function CastingRoom({ creators }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [vibe, setVibe] = useState('all');
+  const [query, setQuery] = useState('');
+  const [filters, setFilters] = useState(emptyFilters);
+  const [showMore, setShowMore] = useState(false);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [energy, setEnergy] = useState('natural');
+  const [setting, setSetting] = useState('own');
+  const [shortlistIds, setShortlistIds] = useState(readShortlist);
 
   const { data: favorites = [] } = useQuery({
     queryKey: ['creator-favorites'],
     queryFn: fetchFavorites,
   });
 
-  const visible = useMemo(() => {
-    return creators.filter((creator) => {
-      if (onlyFavorites && !favorites.includes(creator.id)) return false;
-      return matchesFilters(creator, filters, query);
+  const matches = useMemo(
+    () =>
+      creators.map(
+        (creator) =>
+          (vibe === 'all' || creator.vibe === vibe) &&
+          (!onlyFavorites || favorites.includes(creator.id)) &&
+          matchesFilters(creator, filters, query)
+      ),
+    [creators, vibe, onlyFavorites, favorites, filters, query]
+  );
+
+  const audition = useAudition(INITIAL_LINE);
+  const energyRef = useRef(energy);
+  energyRef.current = energy;
+  const field = useCastingField(creators.length, matches, {
+    onFocusSettled: (index) => audition.typeOut(creators[index].id, energyRef.current),
+  });
+
+  // After a filter change, glide to the nearest match. Skips the first render so it can't
+  // cancel the intro.
+  const filterKey = matches.map((match) => (match ? 1 : 0)).join('');
+  const firstFilter = useRef(true);
+  useEffect(() => {
+    if (firstFilter.current) {
+      firstFilter.current = false;
+      return;
+    }
+    field.recenter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey]);
+
+  const byId = useMemo(() => new Map(creators.map((creator, index) => [creator.id, { creator, index }])), [creators]);
+  const shortlist = shortlistIds.map((id) => byId.get(id)?.creator).filter(Boolean);
+  const sel = creators[field.focus];
+  const inShortlist = shortlistIds.includes(sel.id);
+
+  const changeShortlist = (update) => {
+    setShortlistIds((list) => {
+      const next = update(list);
+      saveShortlist(next);
+      return next;
     });
-  }, [creators, favorites, filters, query, onlyFavorites]);
+  };
+  const toggleShortlist = () =>
+    changeShortlist((list) => {
+      if (list.includes(sel.id)) return list.filter((id) => id !== sel.id);
+      if (list.length < SHORTLIST_MAX) return [...list, sel.id];
+      return [...list.slice(1), sel.id]; // full: the oldest pick drops off
+    });
 
-  const selected = creators.find((creator) => creator.id === selectedId) || null;
+  const playAll = async () => {
+    for (const creator of shortlist) {
+      // Stops at the first take that fails or that something else interrupts.
+      // eslint-disable-next-line no-await-in-loop
+      const finished = await audition.speak(creator.id, energy);
+      if (!finished) break;
+    }
+  };
 
-  const onToggle = (key, value) => {
+  const onToggleFilter = (key, value) => {
     setFilters((prev) => {
       const current = prev[key] || [];
       return {
         ...prev,
-        [key]: current.includes(value)
-          ? current.filter((item) => item !== value)
-          : [...current, value],
+        [key]: current.includes(value) ? current.filter((item) => item !== value) : [...current, value],
       };
     });
   };
+  const clearFilters = () => {
+    setVibe('all');
+    setQuery('');
+    setFilters(emptyFilters);
+    setOnlyFavorites(false);
+  };
 
-  const onFavorite = async (creatorId) => {
-    await toggleFavorite(creatorId, favorites.includes(creatorId));
+  const onFavorite = async () => {
+    await toggleFavorite(sel.id, favorites.includes(sel.id));
     queryClient.invalidateQueries({ queryKey: ['creator-favorites'] });
   };
 
-  return (
-    <div className="space-y-7">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="t-h1 text-ink">Creators</h1>
-          <p className="mt-2 t-body-sm text-ink-muted">
-            Cast an AI creator in your ad. Everyone here is labeled AI creator, so nobody mistakes them
-            for a real person.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <AngleBuilder />
-          <Btn as={Link} to="/create">
-            Create an ad
-          </Btn>
-        </div>
-      </header>
+  const cast = () => {
+    audition.stop();
+    const params = new URLSearchParams({ creator: sel.id });
+    if (audition.line.trim()) params.set('line', audition.line.trim());
+    if (energy !== 'natural') params.set('energy', energy);
+    if (setting !== 'own') params.set('setting', setting);
+    navigate(`/create?${params.toString()}`);
+  };
 
-      <div className="flex flex-wrap items-center gap-3">
-        <label className="relative flex-1 min-w-[220px]">
+  const vibeCounts = useMemo(() => {
+    const counts = { all: creators.length };
+    creators.forEach((creator) => {
+      counts[creator.vibe] = (counts[creator.vibe] || 0) + 1;
+    });
+    return counts;
+  }, [creators]);
+
+  const moreCount = Object.values(filters).reduce((sum, list) => sum + list.length, 0);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-1">
+          <h1 className="t-h1 text-ink">AI creators</h1>
+          <span className="t-body-sm text-ink-muted">
+            {creators.length} AI creators on the roster · every one is labeled as an AI creator
+          </span>
+        </div>
+        <div role="group" aria-label="Filter by vibe" className="flex flex-wrap gap-2">
+          {VIBES.map(([id, label]) => {
+            const on = id === vibe;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => setVibe(id)}
+                className={`inline-flex h-11 items-center gap-2 rounded-btn border px-3.5 t-label transition-colors ${
+                  on ? 'border-ink bg-ink text-canvas' : 'border-line bg-raised text-ink hover:border-ink-muted'
+                }`}
+              >
+                {label}
+                <span className={`t-caption ${on ? 'text-canvas/70' : 'text-ink-muted'}`}>{vibeCounts[id] || 0}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="relative min-w-[220px] flex-1">
           <Search
             size={16}
             strokeWidth={1.75}
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted"
           />
           <input
+            type="search"
             className="field pl-9"
-            placeholder="Search by name, niche or vibe"
+            placeholder="Search creators, niches, vibes…"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            aria-label="Search creators"
+            aria-label="Search AI creators"
           />
         </label>
         <button
           type="button"
           aria-pressed={onlyFavorites}
           onClick={() => setOnlyFavorites((value) => !value)}
-          className={`rounded-chip border px-3 py-2 t-label transition-colors ${
-            onlyFavorites
-              ? 'border-transparent bg-ink text-white'
-              : 'border-line bg-raised text-ink-muted hover:text-ink'
+          className={`inline-flex h-11 items-center rounded-btn border px-3.5 t-label transition-colors ${
+            onlyFavorites ? 'border-ink bg-ink text-canvas' : 'border-line bg-raised text-ink hover:border-ink-muted'
           }`}
         >
           Favorites · {favorites.length}
         </button>
+        <button
+          type="button"
+          aria-expanded={showMore}
+          onClick={() => setShowMore((value) => !value)}
+          className="inline-flex h-11 items-center gap-2 rounded-btn border border-line bg-raised px-3.5 t-label text-ink transition-colors hover:border-ink-muted"
+        >
+          <SlidersHorizontal size={16} strokeWidth={1.75} />
+          More filters{moreCount ? ` · ${moreCount}` : ''}
+        </button>
+        <AngleBuilder />
       </div>
 
-      <div className="grid gap-7 lg:grid-cols-[228px_1fr]">
-        <aside className="lg:sticky lg:top-24 lg:self-start">
+      {showMore ? (
+        <div className="rounded-card border border-line bg-raised p-4">
           <CreatorFilters
+            groups={MORE_GROUPS}
             filters={filters}
-            onToggle={onToggle}
+            onToggle={onToggleFilter}
             onClear={() => setFilters(emptyFilters)}
           />
-        </aside>
-
-        <div>
-          <p className="t-caption text-ink-muted">
-            {isLoading ? 'Loading creators…' : `${visible.length} of ${creators.length} creators`}
-          </p>
-
-          {visible.length === 0 && !isLoading ? (
-            <div className="mt-4 rounded-card border border-line bg-raised p-8 text-center">
-              <p className="t-label text-ink">No creators match those filters</p>
-              <p className="mt-1 t-body-sm text-ink-muted">
-                Clear a filter or two and the library comes back.
-              </p>
-              <div className="mt-4 flex justify-center">
-                <Btn
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setFilters(emptyFilters);
-                    setQuery('');
-                    setOnlyFavorites(false);
-                  }}
-                >
-                  Clear everything
-                </Btn>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:gap-4 xl:grid-cols-4">
-              {visible.map((creator) => (
-                <CreatorCard
-                  key={creator.id}
-                  creator={creator}
-                  favorite={favorites.includes(creator.id)}
-                  onOpen={() => setSelectedId(creator.id)}
-                  onFavorite={() => onFavorite(creator.id)}
-                />
-              ))}
-            </div>
-          )}
         </div>
+      ) : null}
+
+      <div className="flex flex-wrap items-start gap-6">
+        <CastingField
+          creators={creators}
+          field={field}
+          visibleCount={matches.filter(Boolean).length}
+          onClearFilters={clearFilters}
+        />
+        <AuditionPanel
+          creator={sel}
+          audition={audition}
+          energy={energy}
+          setEnergy={setEnergy}
+          setting={setting}
+          setSetting={setSetting}
+          inShortlist={inShortlist}
+          shortlistFull={shortlist.length >= SHORTLIST_MAX}
+          onToggleShortlist={toggleShortlist}
+          favorite={favorites.includes(sel.id)}
+          onFavorite={onFavorite}
+          onCast={cast}
+        />
       </div>
 
-      <CreatorPanel
-        key={selected?.id || 'none'}
-        creator={selected}
-        open={Boolean(selected)}
-        favorite={Boolean(selected && favorites.includes(selected.id))}
-        onFavorite={() => selected && onFavorite(selected.id)}
-        onClose={() => setSelectedId('')}
+      <CompareTakes
+        shortlist={shortlist}
+        audition={audition}
+        energy={energy}
+        onPlayAll={playAll}
+        onFocus={(creator) => field.centerOn(byId.get(creator.id).index)}
+        onRemove={(creator) => changeShortlist((list) => list.filter((id) => id !== creator.id))}
       />
     </div>
   );
