@@ -68,7 +68,7 @@ export function fitLine(text) {
 
 // The prompt is the whole direction: what the creator says and how they say
 // it. The model does the voice, the lip sync and the acting in one pass.
-export function performancePrompt({ creator, product, line }) {
+export function performancePrompt({ creator, product, line, elementLabel }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -78,8 +78,15 @@ export function performancePrompt({ creator, product, line }) {
     .join(' ');
   const voice = creator?.voice_style || 'warm and conversational';
 
+  // The angle shots ride along as a named element, so the model can check the
+  // face from more than one view and never morphs or clones the person.
+  const identity = elementLabel
+    ? `The only person in shot is ${elementLabel}: the same individual as those reference angles, same face, hair and build.`
+    : 'The only person in shot is the one from the opening frame.';
+
   return [
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
+    `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
     `${energy ? `${energy} energy. ` : ''}They speak in a ${voice} English voice, natural and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
     'One continuous shot, no cuts, no camera moves, no on-screen text.',
     `They say: "${line}"`,
@@ -222,14 +229,30 @@ export async function advanceRender({ client, db, job, script, creator, product,
     // A short hook only needs the 5s clip; a fuller line gets the 10s one.
     const words = line.split(/\s+/).filter(Boolean).length;
     const seconds = words <= 14 ? 5 : MODELS.performance.seconds;
+
+    // The creator's other angles are sent as a custom element: three more views
+    // of the same face, so the clip cannot drift into a second person.
+    const angles = (Array.isArray(creator?.angle_images) ? creator.angle_images : [])
+      .filter(Boolean)
+      .slice(0, 3);
+    const elementLabel = angles.length > 0 ? '@Element1' : '';
+
     // Kling 3.0 Omni (o3) takes the start frame as image_url, unlike the v3
     // endpoints. Same shape for the pro and standard tiers.
     const input = {
-      prompt: performancePrompt({ creator, product, line }),
+      prompt: performancePrompt({ creator, product, line, elementLabel }),
       image_url: frame,
       duration: String(seconds),
       generate_audio: true,
     };
+    if (angles.length > 0) {
+      input.elements = [
+        {
+          frontal_image_url: creator?.avatar_image || frame,
+          reference_image_urls: angles,
+        },
+      ];
+    }
 
     let clip;
     try {
@@ -240,8 +263,11 @@ export async function advanceRender({ client, db, job, script, creator, product,
         clip = await falRun(MODELS.performance.id, input, budget());
       }
     } catch (error) {
+      // The standard tier takes no custom elements, so the angles are dropped.
+      const plain = { ...input };
+      delete plain.elements;
       render.performance_model = MODELS.performance.fallback.id;
-      clip = await falRun(MODELS.performance.fallback.id, input, budget());
+      clip = await falRun(MODELS.performance.fallback.id, plain, budget());
     }
 
     if (clip.pending) {

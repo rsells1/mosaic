@@ -1,0 +1,86 @@
+{
+  "name": "ImageAd",
+  "type": "object",
+  "properties": {
+    "product_id": {
+      "type": "string",
+      "title": "Product"
+    },
+    "creator_id": {
+      "type": "string",
+      "title": "Creator"
+    },
+    "angle_image": {
+      "type": "string",
+      "title": "Angle",
+      "description": "The creator shot used as the reference for this ad"
+    },
+    "headline": {
+      "type": "string",
+      "title": "Headline",
+      "description": "Optional text rendered in the image"
+    },
+    "caption_style": {
+      "type": "string",
+      "enum": [
+        "top",
+        "bottom",
+        "none"
+      ],
+      "enumColors": [
+        "blue",
+        "purple",
+        "gray"
+      ],
+      "default": "top",
+      "title": "Text placement"
+    },
+    "image_url": {
+      "type": "string",
+      "title": "Image"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "rendering",
+        "ready",
+        "failed"
+      ],
+      "enumColors": [
+        "yellow",
+        "green",
+        "red"
+      ],
+      "default": "rendering",
+      "title": "Status"
+    },
+    "error_message": {
+      "type": "string",
+      "title": "Error"
+    },
+    "cost_usd": {
+      "type": "number",
+      "default": 0,
+      "title": "Render cost (USD)"
+    },
+    "render": {
+      "type": "object",
+      "title": "Render state"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "rls": {
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "create": {},
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 export const CREDITS_PER_VIDEO = 10;
+export const CREDITS_PER_IMAGE = 4;
 export const FREE_CREDITS = 30;
 
 // Accounts with unlimited credits: never blocked by a balance and never

@@ -14,6 +14,14 @@ export const MODELS = {
     usd_per_image: 0.04,
     image_size: 'portrait_16_9',
   },
+  // Creator angle shots and image-first UGC. Seedream 4.5 edits the reference
+  // photo instead of inventing a scene, and it is the strongest of the image
+  // models Mosaic uses at rendering real words inside the frame.
+  edit: {
+    id: 'fal-ai/bytedance/seedream/v4.5/edit',
+    usd_per_image: 0.04,
+    image_size: 'portrait_16_9',
+  },
   // Library voice samples only. Ads never use this: the performance model
   // speaks the line itself.
   voice: {

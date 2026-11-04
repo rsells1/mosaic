@@ -1,5 +1,5 @@
 import { MODELS } from './models.ts';
-import { falRun, storeFile } from './fal.ts';
+import { falPoll, falRun, storeFile } from './fal.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -31,7 +31,8 @@ export function ugcFramePrompt({ creator, product, script, brand, hasCreator, ha
     `Brand feel: ${tone}.`,
     'Chest-up framing, camera slightly above eye level, they are mid-sentence looking straight into the lens, mouth relaxed and open, natural blink, real skin texture.',
     'Setting: a real, lived-in home interior with soft daylight from one side and a gentle shadow on the wall. Slightly imperfect and candid, not a studio.',
-    'Photorealistic, phone camera look, natural colour, light grain. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
+    'Photorealistic, phone camera look, natural colour, light grain.',
+    'Exactly one person in the frame, standing alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -94,5 +95,143 @@ export async function generateUgcFrame({
   return {
     url: await storeFile(client, out.url, name),
     cost_usd: round(MODELS.still.usd_per_image),
+  };
+}
+
+// --- Creator angles -------------------------------------------------------
+// Three more views of the same person, edited from the front portrait so the
+// identity never drifts. The library shows them, and the render models get
+// them as identity references.
+
+export const ANGLE_KINDS = ['three_quarter_left', 'three_quarter_right', 'profile'];
+
+const ANGLE_TURN = {
+  three_quarter_left:
+    'Turn them a quarter turn to their right so their left side reads at a three-quarter angle, eyes still on the lens.',
+  three_quarter_right:
+    'Turn them a quarter turn to their left so their right side reads at a three-quarter angle, eyes still on the lens.',
+  profile: 'Turn them to a near side profile, looking just past the lens, chin level.',
+};
+
+export function anglePrompt(creator, kind) {
+  return [
+    'Edit the reference photo into a new photo of the very same person from a different angle.',
+    'Keep this exact individual: identical face, eyes, nose, mouth, hair, skin tone, build and clothing. Do not restyle, beautify, age or otherwise change who this is.',
+    creator?.vibe ? `On-camera energy: ${creator.vibe}.` : '',
+    ANGLE_TURN[kind] || ANGLE_TURN.three_quarter_left,
+    'Same plain home background and same soft natural window light as the reference, vertical 9:16, chest-up framing, relaxed friendly expression, realistic skin texture, phone camera look.',
+    'One person only, alone in the frame. No phone, no phone case, no mirror, no reflection, no second person, no duplicated face, no extra hands. No text, no logos, no watermark.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export async function renderAngle({ client, creator, kind, waitMs = 20000 }) {
+  const ref = creator?.avatar_image || '';
+  if (!ref) throw new Error('This creator needs a front portrait first.');
+
+  const out = await falRun(
+    MODELS.edit.id,
+    {
+      prompt: anglePrompt(creator, kind),
+      image_urls: [ref],
+      image_size: MODELS.edit.image_size,
+      num_images: 1,
+    },
+    waitMs
+  );
+  if (out.pending) return { pending: out.pending };
+  if (!out.url) throw new Error('That angle came back empty.');
+
+  return {
+    url: await storeFile(client, out.url, `${creator.id}-angle-${kind}`),
+    cost_usd: MODELS.edit.usd_per_image,
+  };
+}
+
+// --- Image-first UGC ------------------------------------------------------
+// One vertical photo ad: the creator (from the angle the user picked) holding
+// the product, with an optional headline rendered as real type in the frame.
+
+const CAPTION_PLACE = {
+  top: 'Place the headline in the upper part of the frame, above their eyes and clear of the face.',
+  bottom:
+    'Place the headline in the lower third of the frame, clear of the face and the product, no band or box behind it.',
+};
+
+export function imageAdPrompt({ creator, product, brand, headline, caption_style, hasProduct }) {
+  const brief = product?.brief || {};
+  const tone = brand?.tone || brief.tone || 'warm, candid, natural';
+  const benefit = Array.isArray(brief.benefits) ? String(brief.benefits[0] || '') : '';
+  const words = String(headline || '').trim().replace(/\s+/g, ' ').slice(0, 90);
+
+  const person =
+    'Reference 1 is the creator exactly as shot from this angle: keep this exact person — same face, same hair, same skin tone, same features, same build.';
+
+  const productLine = hasProduct
+    ? 'They hold the product shown in the other reference images in one hand at chest height, label facing the lens, packaging keeping its exact shape, colours and label.'
+    : `They present ${product?.title || 'the product'} to the camera at chest height.`;
+
+  return [
+    'Vertical 9:16 social media ad photograph, a single frame shot on a phone.',
+    person,
+    productLine,
+    product?.title ? `The product is ${product.title}.` : '',
+    benefit ? `Product benefit to convey visually: ${benefit}.` : '',
+    `Brand feel: ${tone}.`,
+    'Chest-up framing, honest eye contact with the lens, relaxed confident expression, natural skin texture, real hands.',
+    'Setting: a real, lived-in home interior with soft daylight from one side and a gentle shadow on the wall. Slightly imperfect and candid, not a studio.',
+    'Photorealistic, phone camera look, natural colour, light grain.',
+    words
+      ? `The frame carries one headline, rendered as real typography: "${words}". Spell every word exactly as written, letter for letter, and add no other words anywhere. Bold condensed sans-serif, white, all caps, tight tracking, two lines at most, soft drop shadow so it stays readable. ${CAPTION_PLACE[caption_style] || CAPTION_PLACE.top}`
+      : 'No text, no captions, no letters or numbers anywhere in the frame.',
+    'Exactly one person in the frame, standing alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No logos, no watermarks, no collage, no split screen.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export async function generateImageAd({
+  client,
+  creator,
+  angle,
+  product,
+  brand,
+  headline,
+  caption_style,
+  name,
+  pending,
+  waitMs = 30000,
+}) {
+  const creatorRef = angle || creator?.avatar_image || '';
+  const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean).slice(0, 2);
+  const refs = [creatorRef, ...photos].filter(Boolean);
+
+  const prompt = imageAdPrompt({
+    creator,
+    product,
+    brand,
+    headline,
+    caption_style,
+    hasProduct: photos.length > 0,
+  });
+
+  let out;
+  if (pending) {
+    out = await falPoll(pending, waitMs);
+  } else {
+    out = await falRun(
+      MODELS.edit.id,
+      { prompt, image_urls: refs, image_size: MODELS.edit.image_size, num_images: 1 },
+      waitMs
+    );
+  }
+
+  if (out.pending) return { pending: out.pending };
+  if (!out.url) throw new Error('That image ad came back empty.');
+
+  return {
+    url: await storeFile(client, out.url, name),
+    cost_usd: round(MODELS.edit.usd_per_image),
   };
 }

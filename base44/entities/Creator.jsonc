@@ -17,7 +17,16 @@
     },
     "avatar_image": {
       "type": "string",
-      "title": "Avatar"
+      "title": "Avatar",
+      "description": "Front-on portrait. The lead reference for every render."
+    },
+    "angle_images": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Angles",
+      "description": "Three-quarter left, three-quarter right and profile of the same person, edited from the avatar"
     },
     "preview_video_url": {
       "type": "string",
