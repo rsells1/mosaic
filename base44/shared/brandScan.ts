@@ -177,6 +177,8 @@ const ldImage = (value) => {
 
 /* ---------- logos and icons ---------- */
 
+const NOT_A_BRAND_ICON =
+  /(chevron|arrow|caret|close|menu|hamburger|search|cart|basket|bag|account|user|plus|minus|expand|collapse|play|pause|spinner|external)/i;
 const NOT_OUR_LOGO =
   /(visa|mastercard|amex|paypal|klarna|afterpay|apple-?pay|google-?pay|shop-?pay|trustpilot|press|partner|client|sponsor|as-seen|featured|payment|badge|award|flag|avatar|review)/i;
 const REVERSED = /(white|reverse|reversed|negative|inverse|light|knockout)/i;
@@ -250,16 +252,20 @@ function findLogos(html, site, ld, brandHint) {
     if (score >= 5) found.push({ svg: cleanSvg(svg), score, text, origin: 'site header' });
   }
 
+  // Menus often hold customer logos that score almost as well as the real one, so
+  // anything well below the best match has to name the brand to stay.
   const seen = new Set();
+  const best = Math.max(0, ...found.map((item) => item.score));
   return found
     .sort((a, b) => b.score - a.score)
     .filter((item) => {
       const key = item.url || item.svg.slice(0, 400);
       if (seen.has(key)) return false;
       seen.add(key);
-      return true;
+      if (item.origin === 'structured data' || item.score >= best - 1) return true;
+      return item.score >= best - 3 && item.text.toLowerCase().includes(hint);
     })
-    .slice(0, 6)
+    .slice(0, 4)
     .map((item) => ({
       ...item,
       kind: logoKind(item.text),
@@ -308,7 +314,7 @@ async function findIcons(html, site, meta) {
     const url = src && safeUrl(src, site);
     if (!url) continue;
     const text = `${url.pathname} ${attrs.class || ''} ${attrs.alt || ''}`;
-    if (!/icon/i.test(text) || NOT_OUR_LOGO.test(text)) continue;
+    if (!/icon/i.test(text) || NOT_OUR_LOGO.test(text) || NOT_A_BRAND_ICON.test(text)) continue;
     if (ui.some((icon) => icon.url === url.href)) continue;
     ui.push({
       url: url.href,
@@ -320,7 +326,8 @@ async function findIcons(html, site, meta) {
   }
   for (const { svg, attrs } of inlineSvgs(html)) {
     if (svg.length > 3000 || /<use\b/i.test(svg) || !/\bviewBox=/i.test(svg)) continue;
-    if (!/icon/i.test(`${attrs.class || ''} ${attrs.id || ''}`)) continue;
+    const label = `${attrs.class || ''} ${attrs.id || ''}`;
+    if (!/icon/i.test(label) || NOT_A_BRAND_ICON.test(label)) continue;
     const clean = cleanSvg(svg);
     const url = `data:image/svg+xml,${encodeURIComponent(
       clean.includes('xmlns=') ? clean : clean.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
@@ -531,7 +538,7 @@ export function pickFonts(sheets, html) {
 
 function platformOf(html) {
   if (/cdn\.shopify\.com|Shopify\.theme|shopify-section/i.test(html)) return 'shopify';
-  if (/woocommerce|wp-content\/plugins\/woo/i.test(html)) return 'woocommerce';
+  if (/wp-content\/plugins\/woocommerce|class="[^"]*\bwoocommerce\b/i.test(html)) return 'woocommerce';
   if (/static\d*\.squarespace\.com/i.test(html)) return 'squarespace';
   if (/wixstatic\.com/i.test(html)) return 'wix';
   if (/cdn\d*\.bigcommerce\.com/i.test(html)) return 'bigcommerce';
@@ -706,6 +713,7 @@ async function robotsRules(origin) {
     const page = await fetchText(`${origin}/robots.txt`, 200000, 'text/plain');
     if (!page.ok) return [];
     const rules = [];
+    const sorted = () => rules.sort((a, b) => b.path.length - a.path.length);
     let applies = false;
     let lastWasAgent = false;
     for (const raw of page.text.split('\n')) {
@@ -719,17 +727,30 @@ async function robotsRules(origin) {
         lastWasAgent = true;
       } else if (key) {
         lastWasAgent = false;
-        if (applies && key === 'disallow' && value) rules.push(value);
+        if (applies && (key === 'disallow' || key === 'allow') && value) {
+          rules.push({ allow: key === 'allow', path: value });
+        }
       }
     }
-    return rules;
+    return sorted();
   } catch (error) {
     return [];
   }
 }
 
-const allowedBy = (rules, pathname) =>
-  !rules.some((rule) => pathname.startsWith(rule.replace(/\*.*$/, '').replace(/\$$/, '')) && rule !== '');
+// Longest matching rule wins, as robots.txt specifies.
+const ruleMatches = (path, pathname) => {
+  const pattern = path
+    .replace(/[.+?^{}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\\?\$$/, '$');
+  return new RegExp(`^${pattern}`).test(pathname);
+};
+
+const allowedBy = (rules, pathname) => {
+  const rule = rules.find((item) => ruleMatches(item.path, pathname));
+  return !rule || rule.allow;
+};
 
 /* ---------- the scan ---------- */
 
