@@ -20,11 +20,6 @@ export function brollCost(seconds = MODELS.broll.seconds) {
   return round(seconds * MODELS.broll.turbo.usd_per_sec);
 }
 
-// Rough spoken length of a line of script, used to price and size the clip.
-export function spokenSeconds(text) {
-  return Math.min(40, Math.max(4, Math.round(String(text || '').length / 14)));
-}
-
 export async function generatePortrait(client, prompt, name, waitMs = 25000) {
   const out = await falRun(
     MODELS.portrait.id,
@@ -53,19 +48,59 @@ export function brollScenes(script) {
   return scenes.filter((scene) => scene.type === 'broll' && String(scene.text || '').trim()).slice(0, 2);
 }
 
+// Words a spoken line can carry without being rushed inside one clip.
+const LINE_WORDS = 26;
+
+// Keeps whole sentences so the clip never ends mid-thought.
+export function fitLine(text) {
+  const sentences = String(text || '').match(/[^.!?]+[.!?]*/g) || [];
+  const kept = [];
+  let words = 0;
+  for (const sentence of sentences) {
+    const size = sentence.trim().split(/\s+/).filter(Boolean).length;
+    if (kept.length > 0 && words + size > LINE_WORDS) break;
+    kept.push(sentence.trim());
+    words += size;
+    if (words >= LINE_WORDS) break;
+  }
+  return kept.join(' ').trim();
+}
+
+// The prompt is the whole direction: what the creator says and how they say
+// it. The model does the voice, the lip sync and the acting in one pass.
+export function performancePrompt({ creator, product, line }) {
+  const energy = [
+    creator?.gender,
+    creator?.age_range ? `in their ${creator.age_range}` : '',
+    creator?.vibe,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  const voice = creator?.voice_style || 'warm and conversational';
+
+  return [
+    `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
+    `${energy ? `${energy} energy. ` : ''}They speak in a ${voice} English voice, natural and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
+    'One continuous shot, no cuts, no camera moves, no on-screen text.',
+    `They say: "${line}"`,
+  ].join(' ');
+}
+
 const PHASE = {
-  still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'voice' },
-  voice: { status: 'voicing', progress: 26, label: 'Voicing the script', next: 'creator' },
-  creator: { status: 'rendering_creator', progress: 50, label: 'Rendering the AI creator', next: 'broll' },
-  broll: { status: 'rendering_broll', progress: 74, label: 'Rendering b-roll', next: 'assemble' },
-  assemble: { status: 'assembling', progress: 90, label: 'Assembling the cut', next: 'done' },
+  still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'creator' },
+  creator: { status: 'rendering_creator', progress: 55, label: 'Performing the script', next: 'broll' },
+  broll: { status: 'rendering_broll', progress: 78, label: 'Rendering b-roll', next: 'assemble' },
+  assemble: { status: 'assembling', progress: 92, label: 'Assembling the cut', next: 'done' },
 };
 
 // Drives one job as far as the tick's time budget allows. Every finished file
 // is copied into Base44 storage immediately and its cost is added to the job.
 export async function advanceRender({ client, db, job, script, creator, product, brand, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
-  if (!render.step) render.step = job.image_url ? 'voice' : 'still';
+  if (!render.step) render.step = job.image_url ? 'creator' : 'still';
+  // Jobs started before the single-model pipeline may still sit on the old
+  // voice step; they go straight to the performance.
+  if (render.step === 'voice') render.step = 'creator';
   render.cost_usd = Number(render.cost_usd) || 0;
 
   const save = (phase) => {
@@ -78,9 +113,6 @@ export async function advanceRender({ client, db, job, script, creator, product,
       current_step_label: state.label,
     });
   };
-
-  const talkPrompt =
-    'The creator talks straight into the camera, holding the product up: natural speech rhythm, subtle head movement, real blinks, small hand gestures, steady handheld selfie framing. No camera moves, no cuts, no scene change.';
 
   const budget = () => Math.max(2000, deadline - Date.now());
   const spend = (amount) => {
@@ -97,8 +129,8 @@ export async function advanceRender({ client, db, job, script, creator, product,
   if (render.step === 'still') {
     if (job.image_url) {
       render.frame_url = render.frame_url || job.image_url;
-      render.step = 'voice';
-      return save('voice');
+      render.step = 'creator';
+      return save('creator');
     }
 
     const name = `${job.id}-ad`;
@@ -173,45 +205,6 @@ export async function advanceRender({ client, db, job, script, creator, product,
     render.frame_url = frameUrl;
     render.image_url = frameUrl;
     await db.VideoJob.update(job.id, { image_url: frameUrl }).catch(() => {});
-    render.step = 'voice';
-    return save('voice');
-  }
-
-  if (render.step === 'voice') {
-    const text = scriptText(script);
-    if (!text) {
-      render.step = 'broll';
-      return save('broll');
-    }
-    if (render.voice_url) {
-      render.step = 'creator';
-      return save('creator');
-    }
-
-    const out =
-      render.pending?.kind === 'voice'
-        ? await falPoll(render.pending.request, budget())
-        : await falRun(
-            MODELS.voice.id,
-            {
-              text: text.slice(0, 1200),
-              voice: creator?.voice_id || 'Rachel',
-              stability: 0.45,
-              similarity_boost: 0.8,
-              output_format: 'mp3_44100_128',
-            },
-            budget()
-          );
-
-    if (out.pending) {
-      render.pending = { kind: 'voice', request: out.pending };
-      return save('voice');
-    }
-
-    render.voice_url = await storeFile(client, out.url, `${job.id}-voice`);
-    render.voice_seconds = spokenSeconds(text);
-    render.pending = null;
-    spend(voiceCost(text.length));
     render.step = 'creator';
     return save('creator');
   }
@@ -225,26 +218,28 @@ export async function advanceRender({ client, db, job, script, creator, product,
     const frame = render.frame_url || job.image_url || creator?.avatar_image || '';
     if (!frame) throw new Error('That ad has no photo to animate.');
 
-    const quality = job.quality === 'high' ? 'high' : DEFAULT_TALK_QUALITY;
-    const tier = quality === 'high' ? MODELS.talking.high : MODELS.talking.standard;
+    const line = fitLine(scriptText(script)) || `You have to try ${product?.title || 'this'}.`;
+    // A short hook only needs the 5s clip; a fuller line gets the 10s one.
+    const words = line.split(/\s+/).filter(Boolean).length;
+    const seconds = words <= 14 ? 5 : MODELS.performance.seconds;
+    const input = {
+      prompt: performancePrompt({ creator, product, line }),
+      start_image_url: frame,
+      duration: String(seconds),
+      generate_audio: true,
+    };
 
     let clip;
     try {
-      clip =
-        render.pending?.kind === 'creator'
-          ? await falPoll(render.pending.request, budget())
-          : await falRun(
-              tier.id,
-              { image_url: frame, audio_url: render.voice_url, prompt: talkPrompt },
-              budget()
-            );
+      if (render.pending?.kind === 'creator') {
+        clip = await falPoll(render.pending.request, budget());
+      } else {
+        render.performance_model = MODELS.performance.id;
+        clip = await falRun(MODELS.performance.id, input, budget());
+      }
     } catch (error) {
-      clip = await falRun(
-        MODELS.talking.fallback.id,
-        { image_url: frame, audio_url: render.voice_url, prompt: talkPrompt },
-        budget()
-      );
-      render.talking_model = MODELS.talking.fallback.id;
+      render.performance_model = MODELS.performance.fallback.id;
+      clip = await falRun(MODELS.performance.fallback.id, input, budget());
     }
 
     if (clip.pending) {
@@ -253,9 +248,9 @@ export async function advanceRender({ client, db, job, script, creator, product,
     }
 
     render.creator_clip_url = await storeFile(client, clip.url, `${job.id}-creator`);
-    render.talking_model = render.talking_model || tier.id;
+    render.creator_seconds = seconds;
     render.pending = null;
-    spend(talkCost(render.voice_seconds || 10, quality));
+    spend(performanceCost(seconds, render.performance_model));
     render.step = 'broll';
     return save('broll');
   }
@@ -345,7 +340,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
   render.step = 'done';
   render.video_url = final;
 
-  const duration = (render.voice_seconds || 0) + broll.length * MODELS.broll.seconds;
+  const duration = (render.creator_seconds || MODELS.performance.seconds) + broll.length * MODELS.broll.seconds;
 
   const thumbnail = render.image_url || creator?.avatar_image || product?.images?.[0] || '';
 
