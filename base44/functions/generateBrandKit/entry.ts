@@ -149,9 +149,20 @@ export default async function (req) {
       .filter(notDismissed)
       .map((color) => ({ ...color, name: names.get(color.hex) || '' }));
 
-    const products = scan.products
-      .map((product) => ({ ...product, image: product.images[0] || '' }))
-      .filter(notDismissed);
+    // Product photos are the reference every render works from, so a copy is
+    // kept in our storage: shops routinely refuse a later fetch of their files.
+    const products = (
+      await Promise.all(
+        scan.products.map(async (product, index) => {
+          const photos = (product.images || []).filter(Boolean);
+          const copy = photos[0]
+            ? await storeAsset(client, { url: photos[0] }, `product-${index + 1}`)
+            : '';
+          const images = copy ? [copy, ...photos.slice(1)] : photos;
+          return { ...product, images, image: images[0] || '' };
+        })
+      )
+    ).filter(notDismissed);
     const fontDetails = scan.fonts.filter((font) => !dismissed.has(font.family));
 
     const old = existing || {};
