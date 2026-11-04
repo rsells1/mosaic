@@ -117,7 +117,7 @@ function CastingRoom({ creators }) {
       return;
     }
     field.recenter();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, [filterKey]);
 
   const byId = useMemo(() => new Map(creators.map((creator, index) => [creator.id, { creator, index }])), [creators]);
@@ -142,7 +142,7 @@ function CastingRoom({ creators }) {
   const playAll = async () => {
     for (const creator of shortlist) {
       // Stops at the first take that fails or that something else interrupts.
-      // eslint-disable-next-line no-await-in-loop
+       
       const finished = await audition.speak(creator.id, energy);
       if (!finished) break;
     }

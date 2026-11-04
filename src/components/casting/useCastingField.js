@@ -174,7 +174,7 @@ export function useCastingField(count, matches, { onFocusSettled, startIndex = 0
       }
     );
     return () => cancelAnimationFrame(raf.current);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+     
   }, []);
 
   const stageRef = useCallback((el) => {
