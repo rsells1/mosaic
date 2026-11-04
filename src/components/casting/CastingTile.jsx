@@ -34,14 +34,14 @@ export default function CastingTile({ creator, src, caption, duration, speaking 
         <span className="rounded-[3px] bg-coral px-[3px] text-[#121218]">{caption.hl}</span>
       </span>
 
-      <span aria-hidden="true" className="absolute bottom-[32%] right-2 flex flex-col gap-3 text-white">
+      <span aria-hidden="true" className="absolute right-2 top-10 flex flex-col gap-3 text-white" style={{ filter: 'drop-shadow(0 1px 3px rgba(0,0,0,0.5))' }}>
         <Heart size={18} strokeWidth={1.75} />
         <MessageCircle size={18} strokeWidth={1.75} />
         <Share size={18} strokeWidth={1.75} />
       </span>
 
       <span className={`${CHIP} bottom-2 left-2 max-w-[calc(100%-16px)] truncate`}>
-        AI creator · {creator?.name || ''}
+        AI creator · {String(creator?.name || '').split(/\s+/)[0]}
       </span>
     </div>
   );
