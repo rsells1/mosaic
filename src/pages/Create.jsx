@@ -14,6 +14,15 @@ export default function Create() {
   const [creatorId, setCreatorId] = useState(
     () => new URLSearchParams(window.location.search).get('creator') || ''
   );
+  // Direction from the casting page: /create?creator=&line=&energy=&setting=
+  const [casting] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      line: (params.get('line') || '').slice(0, 120),
+      energy: params.get('energy') || '',
+      setting: params.get('setting') || '',
+    };
+  });
   const [project, setProject] = useState(null);
   const [scripts, setScripts] = useState([]);
 
@@ -65,6 +74,7 @@ export default function Create() {
             format={format}
             creatorId={creatorId}
             accent={accent}
+            casting={casting}
             onSelect={(patch) => {
               if (patch.format) setFormat(patch.format);
               if (patch.creatorId) setCreatorId(patch.creatorId);
