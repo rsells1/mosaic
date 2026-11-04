@@ -670,7 +670,9 @@ function productFromPage(html, pageUrl) {
   const offer = [].concat(ld?.offers || [])[0];
   const name = ld?.name || meta['og:title'] || '';
   if (!name) return null;
-  const productPath = /\/(products?|item|p)\/[^/]+/i.test(new URL(pageUrl).pathname);
+  const productPath = /\/(products?|item|p|ip|dp)\/[^/]+|product\.do/i.test(
+    new URL(pageUrl).pathname
+  );
   if (!ld && !productPath && meta['og:type'] !== 'product' && !meta['product:price:amount']) return null;
 
   const images = []
@@ -708,13 +710,33 @@ function productLinks(html, site) {
 
 /* ---------- shop listings ---------- */
 
-const PRODUCT_PATH = /\/(products?|item|p)\/[^/?#]+/i;
+const PRODUCT_PATH =
+  /\/(products?|item|p|ip|dp|pdp|pd|sku)\/[^/?#]+|product\.do/i;
+const SHOP_SECTION_PATH = /^\/(cp|shop|browse|collections?|categor|store|catalog)\//i;
 const LISTING_HINT =
   /(best[\s-]?sell|bestsell|new[\s-]?arrival|new[\s-]?in|trending|popular|featured|shop[\s-]?all|all[\s-]?products|collection|category|gift|clearance|sale)/i;
 const SHOP_PATH =
   /(collections?|categor(y|ies)|shop|store|products?|new-arrivals?|new-in|bestsellers?|best-sellers?|trending|featured|sale|clearance|gifts?)/i;
 const NOT_LISTING =
-  /(cart|basket|checkout|check-out|account|login|signin|register|wishlist|search|blog|news|about|contact|faq|shipping|returns|polic|store-?locator|locations?|privacy|terms)/i;
+  /(cart|basket|checkout|check-out|account|login|signin|register|wishlist|search|blog|news|about|contact|faq|shipping|returns|polic|store-?locator|locations?|privacy|terms|subscription|membership|gift-?card|registry)/i;
+
+// Category pages are often addressed by a query ("category.do?cid=12"), so the
+// id has to survive; tracking noise does not.
+const cleanQuery = (search) => {
+  const params = new URLSearchParams(search);
+  for (const key of [...params.keys()]) {
+    if (/^(utm_|gclid|fbclid|msclkid|ref|aff|sid|_ga)/i.test(key)) params.delete(key);
+  }
+  const query = params.toString();
+  return query.length <= 80 ? query : '';
+};
+
+// Some stores address every product through one path and put the identity in
+// the query ("product.do?pid=123"), so that part has to stay.
+const productUrl = (url) => {
+  const query = cleanQuery(url.search);
+  return `${url.origin}${url.pathname}${query ? `?${query}` : ''}`;
+};
 
 // The shop pages worth reading, best sellers and new arrivals first.
 function listingLinks(html, site) {
@@ -726,8 +748,10 @@ function listingLinks(html, site) {
     if (pathname === '/' || PRODUCT_PATH.test(pathname)) continue;
     const label = `${anchor.text} ${anchor.attrs['aria-label'] || anchor.attrs.title || ''}`.trim();
     const hay = `${pathname} ${label}`;
-    if (NOT_LISTING.test(hay) || !SHOP_PATH.test(hay)) continue;
-    const key = url.origin + pathname;
+    if (NOT_LISTING.test(hay)) continue;
+    if (!SHOP_SECTION_PATH.test(pathname) && !SHOP_PATH.test(hay)) continue;
+    const query = cleanQuery(url.search);
+    const key = `${url.origin}${pathname}${query ? `?${query}` : ''}`;
     const score = (LISTING_HINT.test(hay) ? 5 : 1) + (label ? 1 : 0);
     if (found.get(key)?.score >= score) continue;
     found.set(key, { url: key, score, text: label.slice(0, 40) });
@@ -739,19 +763,87 @@ function listingLinks(html, site) {
 
 const GENERIC_ALT = /^(product|image|photo|picture|thumbnail|img|item)\b[\s\d]*$/i;
 
+// Words a card link says instead of naming a product.
+const NOT_A_NAME =
+  /^(options?|sizes?|colou?rs?|select|quick|add|shop|view|see|learn|more|rollback|clearance|sale|new|best|popular|reduced|out|in|free|pickup|delivery)\b/i;
+
+const usableLabel = (text) => {
+  const value = String(text || '').trim();
+  if (value.length < 8 || value.split(/\s+/).length < 2) return '';
+  return NOT_A_NAME.test(value) ? '' : value;
+};
+
 const priceIn = (text) =>
   (String(text).match(/[$£€¥]\s?\d[\d.,]*|\b(?:USD|EUR|GBP|CAD|AUD)\s?\d[\d.,]*/i) || [])[0] || '';
 
+const GENERIC_SEGMENT =
+  /^(products?|product\.do|items?|p|dp|ip|pdp|pd|sku|shop|store|browse|category|categories|collections?|details?|index|home)$/i;
+
+// The readable part of a product address, not the numeric id at the end of it.
 const nameFromPath = (pathname) => {
-  const slug = pathname.split('/').filter(Boolean).pop() || '';
-  return decodeURIComponent(slug)
-    .replace(/\.(html?|php|aspx)$/i, '')
+  const parts = pathname
+    .split('/')
+    .filter(Boolean)
+    .map((part) => decodeURIComponent(part).replace(/\.(html?|php|aspx|do)$/i, ''))
+    .filter((part) => part && !GENERIC_SEGMENT.test(part));
+  const slug = parts.sort(
+    (a, b) => (b.match(/[a-z]/gi) || []).length - (a.match(/[a-z]/gi) || []).length
+  )[0] || '';
+  return slug
     .split(/[-_+]/)
     .filter(Boolean)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ')
     .slice(0, 120);
 };
+
+// Big retailers build a card out of divs, so no anchor wraps the photo. Every
+// product link on the page is still given the product image nearest to it.
+function cardsByProximity(html, pageUrl) {
+  const photos = [];
+  for (const match of html.matchAll(/<img\b[^>]*>/gi)) {
+    const attrs = attrsOf(match[0]);
+    const src = imageSource(attrs);
+    if (!src || /^data:|\.(svg|gif)(\?|$)/i.test(src)) continue;
+    const width = parseInt(attrs.width, 10);
+    const height = parseInt(attrs.height, 10);
+    if ((width && width < 80) || (height && height < 80)) continue;
+    const url = safeUrl(src, pageUrl);
+    if (url) photos.push({ index: match.index, url: url.href, alt: String(attrs.alt || '').trim() });
+  }
+  if (!photos.length) return [];
+
+  const found = [];
+  const seen = new Set();
+  for (const match of html.matchAll(/href=["']([^"']+)["']/gi)) {
+    const url = safeUrl(match[1], pageUrl);
+    if (!url || hostOf(url.href) !== hostOf(pageUrl) || !PRODUCT_PATH.test(url.pathname)) continue;
+    const key = productUrl(url);
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    let nearest = null;
+    for (const photo of photos) {
+      const distance = Math.abs(photo.index - match.index);
+      if (!nearest || distance < nearest.distance) nearest = { ...photo, distance };
+    }
+    if (!nearest || nearest.distance > 3000) continue;
+
+    const name =
+      nearest.alt && !GENERIC_ALT.test(nearest.alt) ? nearest.alt : nameFromPath(url.pathname);
+    found.push({
+      name: name.slice(0, 160),
+      price: priceIn(pageText(html.slice(match.index, match.index + 600))),
+      url: key,
+      images: [nearest.url],
+      description: '',
+      tags: [],
+      source: 'listing',
+    });
+    if (found.length >= 24) break;
+  }
+  return found;
+}
 
 const firstPhoto = (html, pageUrl) => {
   const img = tagsOf(html, 'img')[0];
@@ -792,29 +884,35 @@ function productsFromListing(html, pageUrl) {
     const url = anchor.attrs.href && safeUrl(anchor.attrs.href, pageUrl);
     if (!url || hostOf(url.href) !== hostOf(pageUrl) || !PRODUCT_PATH.test(url.pathname)) continue;
     const image = firstPhoto(anchor.html, pageUrl);
-    if (!image) continue;
     const alt = String(tagsOf(anchor.html, 'img')[0]?.attrs.alt || '').trim();
-    const name = alt && !GENERIC_ALT.test(alt) ? alt : anchor.attrs.title || nameFromPath(url.pathname);
+    const text = anchor.text
+      .replace(/[$£€¥]\s?\d[\d.,]*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const name = (alt && !GENERIC_ALT.test(alt) ? alt : usableLabel(text)) || nameFromPath(url.pathname);
+    // A card with no photo on the grid still names a real product: its own page
+    // is opened later for the picture.
+    if (!image && !name) continue;
     found.push({
       name: name.slice(0, 160),
       price: priceIn(pageText(anchor.html)),
-      url: url.origin + url.pathname,
-      images: [image],
+      url: productUrl(url),
+      images: image ? [image] : [],
       description: '',
       tags: [],
       source: 'listing',
     });
   }
 
-  return found;
+  return [...found, ...cardsByProximity(html, pageUrl)];
 }
 
 // One row per product, carrying every photo the shop showed for it.
 function mergeProducts(list) {
   const byName = new Map();
   for (const product of list) {
-    if (!product?.name) continue;
-    const key = product.name.trim().toLowerCase();
+    const key = String(product?.name || product?.url || '').trim().toLowerCase();
+    if (!key) continue;
     const current = byName.get(key);
     if (!current) {
       byName.set(key, { ...product, images: [...(product.images || [])] });
@@ -1051,6 +1149,11 @@ export async function scanSite(site) {
 
   let products = mergeProducts(listingProducts);
 
+  // On many stores the homepage is itself a product grid, so its cards count too.
+  if (products.length < 3) {
+    products = mergeProducts([...products, ...productsFromListing(html, base)]);
+  }
+
   const ldProducts = ld.filter((node) => ldType(node, 'Product'));
   if (!products.length && ldProducts.length) {
     const fromHome = productFromPage(html, base);
@@ -1074,6 +1177,34 @@ export async function scanSite(site) {
 
   // The store catalog fills in whatever the shop pages did not show.
   products = mergeProducts([...products, ...catalog]);
+
+  // Stores that paint their grids with JavaScript ship the cards without a
+  // photo, so a few product pages are opened for the picture on them.
+  const noPhoto = products.filter((product) => !(product.images || []).length && product.url);
+  if (noPhoto.length) {
+    const opened = await Promise.all(
+      noPhoto.slice(0, 6).map(async (product) => {
+        const page = await fetchText(product.url).catch(() => null);
+        if (!page?.ok) return null;
+        if (!/<img\b/i.test(page.text)) return null;
+        pagesRead += 1;
+        const detail = productFromPage(page.text, page.url || product.url);
+        return detail && { key: product.url, detail };
+      })
+    );
+    const details = new Map(opened.filter(Boolean).map((item) => [item.key, item.detail]));
+    products = products.map((product) => {
+      const detail = details.get(product.url);
+      if (!detail) return product;
+      return {
+        ...product,
+        name: detail.name || product.name,
+        price: product.price || detail.price,
+        images: detail.images.length ? detail.images : product.images,
+        description: detail.description || product.description,
+      };
+    });
+  }
 
   const orgName =
     ld.find((node) => ldType(node, 'Organization'))?.name ||
