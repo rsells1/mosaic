@@ -18,7 +18,6 @@ import {
   ShoppingBag,
   Trash2,
   Upload,
-  Video,
 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, fetchBrands, invoke } from '@/lib/api';
@@ -41,7 +40,7 @@ const FILTERS = [
   ['clip', 'Footage'],
 ];
 
-const SOURCE_ICONS = { site: Globe, catalog: ShoppingBag, uploads: Video };
+const SOURCE_ICONS = { site: Globe, catalog: ShoppingBag, uploads: Upload };
 
 const secondaryIcon = { size: 16, strokeWidth: 1.75 };
 
@@ -438,8 +437,6 @@ function KitView({ brand, scanning, scanError, onSync, refresh }) {
           key={`${filter}-${brand.scanned_at || ''}`}
           items={items}
           view={view}
-          brand={brand}
-          sources={sources}
           onUse={(asset) =>
             navigate(asset.type === 'product' ? `${createUrl}&product=${asset.ref.index}` : createUrl)
           }
@@ -547,7 +544,7 @@ function SegmentButton({ on, onClick, icon: Icon, label }) {
   );
 }
 
-function Stage({ items, view, brand, onUse, onRemove, onReplace }) {
+function Stage({ items, view, onUse, onRemove, onReplace }) {
   const wheel = useAssetWheel(items.length, { paused: view === 'grid' });
   const selected = items[wheel.active] || items[0];
 
@@ -586,7 +583,6 @@ function Stage({ items, view, brand, onUse, onRemove, onReplace }) {
         <DetailPanel
           key={selected.id}
           asset={selected}
-          brand={brand}
           onUse={onUse}
           onRemove={onRemove}
           onReplace={onReplace}
@@ -605,6 +601,16 @@ function DetailPanel({ asset, onUse, onRemove, onReplace }) {
   const [confirming, setConfirming] = useState(false);
 
   const canSwapFile = ['product', 'logo', 'icon', 'image', 'clip'].includes(asset.type);
+
+  // The native change event fires once, when the color picker closes. React's onChange
+  // fires on every drag inside it, which would save dozens of times.
+  useEffect(() => {
+    const input = colorInput.current;
+    if (!input) return undefined;
+    const save = () => onReplace(asset, { hex: input.value.toLowerCase() }).catch(() => {});
+    input.addEventListener('change', save);
+    return () => input.removeEventListener('change', save);
+  }, [asset, onReplace]);
 
   const copy = async (value) => {
     await navigator.clipboard?.writeText(value);
@@ -733,11 +739,6 @@ function DetailPanel({ asset, onUse, onRemove, onReplace }) {
               aria-label="Change this color"
               className="sr-only"
               defaultValue={asset.hex}
-              onBlur={(event) => {
-                if (event.target.value.toLowerCase() !== asset.hex.toLowerCase()) {
-                  onReplace(asset, { hex: event.target.value.toLowerCase() }).catch(() => {});
-                }
-              }}
             />
             <Pencil {...secondaryIcon} />
           </label>
