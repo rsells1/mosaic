@@ -217,7 +217,7 @@ export default function Projects() {
                 type="button"
                 aria-pressed={on}
                 disabled={empty}
-                onClick={() => !on && pickStatus(id)}
+                onClick={() => pickStatus(id)}
                 className={`inline-flex h-11 items-center gap-2 rounded-btn border px-3.5 t-label transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                   on ? 'border-ink bg-ink text-canvas' : 'border-line bg-raised text-ink hover:border-ink-muted'
                 }`}
