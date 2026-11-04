@@ -21,7 +21,7 @@ export default function AngleBuilder() {
     setBusy(true);
     setError('');
     try {
-      for (let pass = 0; pass < 40; pass += 1) {
+      for (let pass = 0; pass < 120; pass += 1) {
         const result = await invoke('generateCreatorAngles', { batch_size: 2 });
         setProgress(result);
         if (!result?.remaining) break;
