@@ -1,5 +1,5 @@
 import { Heart, MessageCircle, Share } from 'lucide-react';
-import { Image } from '@/components/ui/image';
+import CreatorImage from '@/components/casting/CreatorImage';
 
 const CHIP = 'absolute rounded-chip bg-[#121218]/72 px-1.5 py-0.5 t-caption text-[#f5f4f0]';
 
@@ -12,10 +12,11 @@ export default function CastingTile({ creator, src, caption, duration, speaking 
   return (
     <div className="relative aspect-[9/16] w-full overflow-hidden rounded-card bg-tint-strong text-[#f5f4f0]">
       {portrait ? (
-        <Image
+        <CreatorImage
           src={portrait}
+          width={720}
+          height={1280}
           alt={`${creator?.name || 'Creator'}, AI creator`}
-          draggable={false}
           className={`absolute inset-0 h-full w-full object-cover ${speaking ? 'cast-talk' : ''}`}
         />
       ) : (
