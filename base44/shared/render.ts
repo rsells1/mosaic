@@ -307,12 +307,22 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     let clip;
     try {
-      clip =
-        render.pending?.kind === `broll-${index}`
-          ? await falPoll(render.pending.request, budget())
-          : await falRun(MODELS.broll.turbo.id, { image_url: photo, prompt }, budget());
+      try {
+        clip =
+          render.pending?.kind === `broll-${index}`
+            ? await falPoll(render.pending.request, budget())
+            : await falRun(MODELS.broll.turbo.id, { image_url: photo, prompt }, budget());
+      } catch (error) {
+        clip = await falRun(MODELS.broll.fallback.id, { image_url: photo, prompt }, budget());
+      }
     } catch (error) {
-      clip = await falRun(MODELS.broll.fallback.id, { image_url: photo, prompt }, budget());
+      // B-roll is a bonus layer: the creator clip already carries the ad, so a
+      // b-roll failure finishes the cut instead of failing the whole render.
+      render.broll_urls = clips;
+      render.broll_skipped = true;
+      render.pending = null;
+      render.step = 'assemble';
+      return save('assemble');
     }
 
     if (clip.pending) {
