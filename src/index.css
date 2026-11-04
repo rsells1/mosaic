@@ -249,6 +249,11 @@
   }
 }
 
+.asset-stage {
+  background-image: radial-gradient(var(--line) 1px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+
 .logo-tile-ink {
   fill: #121218;
 }
