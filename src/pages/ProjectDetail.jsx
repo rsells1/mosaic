@@ -126,6 +126,26 @@ export default function ProjectDetail() {
                     onClick={() => setPlayer(job.video_url)}
                     className="aspect-[9/16]"
                   />
+                ) : job.image_url ? (
+                  <VideoTile
+                    src={job.image_url}
+                    alt={`Ad ${index + 1} preview`}
+                    className="aspect-[9/16]"
+                    rounded="rounded-card"
+                  >
+                    <span className="absolute inset-0 bg-[#121218]/45" />
+                    <span className="absolute inset-x-0 bottom-0 flex flex-col gap-2 p-3">
+                      <span className="block h-1 w-full overflow-hidden rounded-full bg-white/25">
+                        <span
+                          className="block h-full rounded-full bg-white transition-all duration-700"
+                          style={{ width: `${Math.max(4, Math.min(100, job.progress || 0))}%` }}
+                        />
+                      </span>
+                      <span className="block t-caption text-white">
+                        {job.status === 'failed' ? 'Rendering stopped' : job.current_step_label || 'Rendering'}
+                      </span>
+                    </span>
+                  </VideoTile>
                 ) : (
                   <div className="flex aspect-[9/16] flex-col justify-between rounded-card border border-line bg-tint p-4">
                     <p className="t-caption text-ink-muted">
@@ -146,6 +166,9 @@ export default function ProjectDetail() {
                     </div>
                   </div>
                 )}
+                {job.status === 'failed' && job.error_message ? (
+                  <p className="t-caption text-danger">{job.error_message}</p>
+                ) : null}
                 {job.status === 'complete' ? (
                   <div className="flex items-center justify-between gap-2">
                     <button
