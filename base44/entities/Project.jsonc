@@ -53,6 +53,22 @@
       ],
       "default": "draft",
       "title": "Status"
+    },
+    "casting": {
+      "type": "object",
+      "title": "Casting",
+      "description": "Direction from the casting page: the auditioned line, energy and setting",
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "energy": {
+          "type": "string"
+        },
+        "setting": {
+          "type": "string"
+        }
+      }
     }
   },
   "required": [
