@@ -14,6 +14,60 @@
       "type": "string",
       "title": "Logo"
     },
+    "logos": {
+      "type": "array",
+      "title": "Logos",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "on_dark": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "icons": {
+      "type": "array",
+      "title": "Icons",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "palette": {
       "type": "array",
       "title": "Colour palette",
@@ -25,6 +79,12 @@
           },
           "role": {
             "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
           }
         }
       }
@@ -35,6 +95,36 @@
         "type": "string"
       },
       "title": "Fonts"
+    },
+    "font_details": {
+      "type": "array",
+      "title": "Font details",
+      "items": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "weights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "provider": {
+            "type": "string"
+          },
+          "file_url": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
     },
     "tone": {
       "type": "string",
@@ -79,9 +169,104 @@
           },
           "image": {
             "type": "string"
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "description": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "type": "string"
           }
         }
       }
+    },
+    "images": {
+      "type": "array",
+      "title": "Brand images",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "videos": {
+      "type": "array",
+      "title": "Footage",
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "poster": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "social_links": {
+      "type": "array",
+      "title": "Social links",
+      "items": {
+        "type": "object",
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "platform": {
+      "type": "string",
+      "title": "Store platform"
+    },
+    "pages_scanned": {
+      "type": "number",
+      "title": "Pages scanned"
+    },
+    "scanned_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Last scanned"
+    },
+    "dismissed_urls": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Assets removed from the kit"
     },
     "scan_status": {
       "type": "string",
