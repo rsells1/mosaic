@@ -324,6 +324,9 @@ function KitView({ brand, scanning, scanError, onSync, refresh }) {
     if (field === 'font_details' && !brand.font_details?.length) {
       return (brand.fonts || []).map((family) => ({ family, source: 'site' }));
     }
+    if (field === 'logos' && !brand.logos?.length && brand.logo_url) {
+      return [{ url: brand.logo_url, name: 'Logo', kind: 'primary', source: 'site' }];
+    }
     return brand[field] || [];
   };
 
