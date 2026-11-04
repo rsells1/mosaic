@@ -86,6 +86,8 @@ export default async function (req) {
     if (!site) return Response.json({ error: 'Paste a full website address.' }, { status: 400 });
 
     const base44 = createClientFromRequest(req);
+    const user = await base44.auth.me().catch(() => null);
+    if (!user) return Response.json({ error: 'Sign in to scan a site.' }, { status: 401 });
     const client = base44.asServiceRole;
 
     let existing = null;
@@ -104,7 +106,7 @@ export default async function (req) {
         scan.logos.slice(0, STORE_LOGOS).map(async (logo, index) => {
           const url = await storeAsset(client, logo, `logo-${index + 1}`);
           if (!url) return null;
-          const base = logo.on_dark ? 'Reversed logo' : LOGO_NAMES[logo.kind] || 'Logo';
+          const base = logo.on_dark ? 'Reversed logo' : index === 0 ? LOGO_NAMES[logo.kind] || 'Logo' : 'Logo';
           return {
             url,
             source_url: logo.url || '',
@@ -125,7 +127,14 @@ export default async function (req) {
           const keep = index < STORE_ICONS && !inline;
           const url = keep ? await storeAsset(client, icon, `icon-${index + 1}`) : icon.url;
           if (!url) return null;
-          return { ...icon, url, source_url: inline ? '' : icon.url, source: 'site' };
+          const stored = url.split('?')[0].match(/\.(svg|png|jpe?g|webp|gif|ico)$/i)?.[1];
+          return {
+            ...icon,
+            url,
+            format: stored ? stored.toLowerCase() : icon.format,
+            source_url: inline ? '' : icon.url,
+            source: 'site',
+          };
         })
       )
     ).filter((icon) => icon && !dismissed.has(icon.source_url || icon.url));
