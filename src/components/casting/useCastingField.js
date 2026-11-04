@@ -21,8 +21,8 @@ export const FIELD = {
   MAX_EXTRA: 0.92,
   EDGE_FADE: 0.22,
   TILE: 112,
-  STAGE_H: 720,
-  STAGE_H_SMALL: 540,
+  STAGE_H: 660,
+  STAGE_H_SMALL: 500,
   SNAP_MS: 700,
   CLICK_MS: 650,
   SHUFFLE_MS: 1100,
@@ -192,7 +192,9 @@ export function useCastingField(count, matches, { onFocusSettled, startIndex = 0
   }, []);
 
   const small = stageWidth < 560;
-  const fieldScale = small ? 0.72 : 1;
+  // The field is the page's focal point: on a wide stage the lens opens up so the
+  // creators in frame stay the biggest thing on screen.
+  const fieldScale = small ? 0.72 : Math.min(1.45, Math.max(1, stageWidth / 1150));
 
   const endDrag = () => {
     const d = drag.current;

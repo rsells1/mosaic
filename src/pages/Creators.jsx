@@ -5,12 +5,12 @@ import { Search, SlidersHorizontal } from 'lucide-react';
 import { fetchCreators, fetchFavorites, toggleFavorite } from '@/lib/api';
 import { FILTER_GROUPS, matchesFilters } from '@/lib/creators';
 import AngleBuilder from '@/components/creators/AngleBuilder';
+import CreatorCard from '@/components/creators/CreatorCard';
 import CreatorFilters from '@/components/creators/CreatorFilters';
-import AuditionPanel from '@/components/casting/AuditionPanel';
 import CastingField from '@/components/casting/CastingField';
 import CompareTakes, { SHORTLIST_MAX } from '@/components/casting/CompareTakes';
-import { useAudition } from '@/components/casting/useAudition';
 import { useCastingField } from '@/components/casting/useCastingField';
+import { MAX_LINE_CHARS } from '@/lib/casting';
 
 const VIBES = [
   ['all', 'All'],
@@ -100,12 +100,8 @@ function CastingRoom({ creators }) {
     [creators, vibe, onlyFavorites, favorites, filters, query]
   );
 
-  const audition = useAudition(INITIAL_LINE);
-  const energyRef = useRef(energy);
-  energyRef.current = energy;
-  const field = useCastingField(creators.length, matches, {
-    onFocusSettled: (index) => audition.typeOut(creators[index].id, energyRef.current),
-  });
+  const [line, setLine] = useState(INITIAL_LINE);
+  const field = useCastingField(creators.length, matches);
 
   // After a filter change, glide to the nearest match. Skips the first render so it can't
   // cancel the intro.
@@ -139,15 +135,6 @@ function CastingRoom({ creators }) {
       return [...list.slice(1), sel.id]; // full: the oldest pick drops off
     });
 
-  const playAll = async () => {
-    for (const creator of shortlist) {
-      // Stops at the first take that fails or that something else interrupts.
-       
-      const finished = await audition.speak(creator.id, energy);
-      if (!finished) break;
-    }
-  };
-
   const onToggleFilter = (key, value) => {
     setFilters((prev) => {
       const current = prev[key] || [];
@@ -170,9 +157,8 @@ function CastingRoom({ creators }) {
   };
 
   const cast = () => {
-    audition.stop();
     const params = new URLSearchParams({ creator: sel.id });
-    if (audition.line.trim()) params.set('line', audition.line.trim());
+    if (line.trim()) params.set('line', line.trim());
     if (energy !== 'natural') params.set('energy', energy);
     if (setting !== 'own') params.set('setting', setting);
     navigate(`/create?${params.toString()}`);
@@ -267,34 +253,31 @@ function CastingRoom({ creators }) {
         </div>
       ) : null}
 
-      <div className="flex flex-wrap items-start gap-6">
-        <CastingField
-          creators={creators}
-          field={field}
-          visibleCount={matches.filter(Boolean).length}
-          onClearFilters={clearFilters}
-        />
-        <AuditionPanel
-          creator={sel}
-          audition={audition}
-          energy={energy}
-          setEnergy={setEnergy}
-          setting={setting}
-          setSetting={setSetting}
-          inShortlist={inShortlist}
-          shortlistFull={shortlist.length >= SHORTLIST_MAX}
-          onToggleShortlist={toggleShortlist}
-          favorite={favorites.includes(sel.id)}
-          onFavorite={onFavorite}
-          onCast={cast}
-        />
-      </div>
+      <CastingField
+        creators={creators}
+        field={field}
+        visibleCount={matches.filter(Boolean).length}
+        onClearFilters={clearFilters}
+      />
+
+      <CreatorCard
+        creator={sel}
+        line={line}
+        setLine={setLine}
+        energy={energy}
+        setEnergy={setEnergy}
+        setting={setting}
+        setSetting={setSetting}
+        inShortlist={inShortlist}
+        shortlistFull={shortlist.length >= SHORTLIST_MAX}
+        onToggleShortlist={toggleShortlist}
+        favorite={favorites.includes(sel.id)}
+        onFavorite={onFavorite}
+        onCast={cast}
+      />
 
       <CompareTakes
         shortlist={shortlist}
-        audition={audition}
-        energy={energy}
-        onPlayAll={playAll}
         onFocus={(creator) => field.centerOn(byId.get(creator.id).index)}
         onRemove={(creator) => changeShortlist((list) => list.filter((id) => id !== creator.id))}
       />

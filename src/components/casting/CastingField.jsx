@@ -37,7 +37,7 @@ export default function CastingField({ creators, field, visibleCount, onClearFil
       aria-label="Casting field. Use the arrow keys to move between AI creators."
       tabIndex={0}
       {...handlers}
-      className="relative min-w-0 flex-[999_1_520px] select-none overflow-hidden rounded-panel border border-line bg-canvas lg:sticky lg:top-20"
+      className="relative w-full select-none overflow-hidden rounded-panel border border-line bg-canvas"
       style={{
         height: small ? FIELD.STAGE_H_SMALL : FIELD.STAGE_H,
         // On a phone, vertical swipes keep scrolling the page.
@@ -45,9 +45,9 @@ export default function CastingField({ creators, field, visibleCount, onClearFil
         cursor: dragging ? 'grabbing' : 'grab',
       }}
     >
-      <Ring size={560} className="border border-line" />
-      <Ring size={360} className="border border-line" />
-      <Ring size={210} className="cast-breathe border border-dashed border-line" />
+      <Ring size={560 * fieldScale} className="border border-line" />
+      <Ring size={360 * fieldScale} className="border border-line" />
+      <Ring size={210 * fieldScale} className="cast-breathe border border-dashed border-line" />
 
       {layout.map((p) => {
         const creator = creators[p.k];
@@ -96,7 +96,11 @@ export default function CastingField({ creators, field, visibleCount, onClearFil
       {/* viewfinder */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 z-[900] -ml-[88px] -mt-[88px] h-[176px] w-[176px]"
+        className="pointer-events-none absolute left-1/2 top-1/2 z-[900] h-[176px] w-[176px]"
+        style={{
+          margin: `${-88 * fieldScale}px 0 0 ${-88 * fieldScale}px`,
+          transform: `scale(${fieldScale})`,
+        }}
       >
         <span className="absolute left-0 top-0 h-[26px] w-[26px] rounded-tl-[6px] border-l-2 border-t-2 border-ink" />
         <span className="absolute right-0 top-0 h-[26px] w-[26px] rounded-tr-[6px] border-r-2 border-t-2 border-ink" />

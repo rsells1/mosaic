@@ -1,34 +1,21 @@
-import { Focus, Loader2, Plus, X } from 'lucide-react';
-import PlayTriangle from '@/components/PlayTriangle';
-import CastingTile from '@/components/casting/CastingTile';
+import { Focus, Plus, X } from 'lucide-react';
+import CreatorImage from '@/components/casting/CreatorImage';
 
 export const SHORTLIST_MAX = 3;
 
-/** Up to 3 shortlisted creators with the same line. "Play all takes" speaks them in turn. */
-export default function CompareTakes({ shortlist, audition, energy, onPlayAll, onFocus, onRemove }) {
+/** The shortlist, side by side: the faces you are choosing between before you cast. */
+export default function CompareTakes({ shortlist, onFocus, onRemove }) {
   const slots = Array.from({ length: SHORTLIST_MAX }, (_, index) => shortlist[index] || null);
-  const anyBusy = Boolean(audition.busyId);
 
   return (
-    <section aria-label="Compare takes" className="flex flex-col gap-5 rounded-panel border border-line bg-raised p-5 md:p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <h2 className="t-h2 text-ink">Compare takes</h2>
-          <span className="t-body-sm text-ink-muted">
-            Your shortlist says the same line, one after the other. {shortlist.length} of {SHORTLIST_MAX} picked.
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onPlayAll}
-          disabled={shortlist.length === 0 || anyBusy || !audition.line.trim()}
-          className="inline-flex h-11 items-center gap-2 rounded-btn bg-ink px-4 t-label text-canvas transition-opacity hover:opacity-90 disabled:opacity-40"
-        >
-          {anyBusy ? <Loader2 size={16} strokeWidth={1.75} className="animate-spin" /> : <PlayTriangle size={14} />}
-          {anyBusy ? 'Getting the voice…' : 'Play all takes'}
-        </button>
+    <section aria-label="Shortlist" className="flex flex-col gap-5 rounded-panel border border-line bg-raised p-5 md:p-6">
+      <div className="flex flex-col gap-1">
+        <h2 className="t-h2 text-ink">Your shortlist</h2>
+        <span className="t-body-sm text-ink-muted">
+          Side by side before you commit. {shortlist.length} of {SHORTLIST_MAX} picked.
+        </span>
       </div>
-      <div className={`grid grid-cols-1 gap-4 sm:grid-cols-3 cast-energy-${energy}`}>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         {slots.map((creator, index) => {
           if (!creator) {
             return (
@@ -43,16 +30,19 @@ export default function CompareTakes({ shortlist, audition, energy, onPlayAll, o
               </div>
             );
           }
-          const speaking = audition.playing && audition.activeId === creator.id;
           return (
             <div key={creator.id} className="flex min-w-0 flex-col gap-2.5">
-              <div className={`relative rounded-card ${speaking ? 'ring-2 ring-brand' : ''}`}>
-                <CastingTile
-                  creator={creator}
-                  caption={audition.captionFor(creator.id)}
-                  duration={audition.duration}
-                  speaking={speaking}
+              <div className="relative aspect-[9/16] overflow-hidden rounded-card bg-tint-strong">
+                <CreatorImage
+                  src={creator.avatar_image}
+                  width={720}
+                  height={1280}
+                  alt={`${creator.name}, AI creator`}
+                  className="h-full w-full object-cover"
                 />
+                <span className="absolute bottom-2 left-2 rounded-chip bg-[#121218]/72 px-1.5 py-0.5 t-caption text-[#f5f4f0]">
+                  AI creator · {String(creator.name || '').split(/\s+/)[0]}
+                </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-col">

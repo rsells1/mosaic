@@ -27,10 +27,14 @@ export default async function (req) {
       (creator) => Boolean(creator.avatar_image) && countAngles(creator) < ANGLE_KINDS.length
     );
 
+    // An explicit creator skips the queue so several passes can run side by side.
+    const only = String(data.creator_id || '');
+    const targets = only ? missing.filter((creator) => creator.id === only) : missing.slice(0, size);
+
     const deadline = Date.now() + BUDGET_MS;
     let built = 0;
 
-    for (const creator of missing.slice(0, size)) {
+    for (const creator of targets) {
       const waitMs = Math.min(45000, deadline - Date.now());
       if (waitMs < 15000) break;
 
