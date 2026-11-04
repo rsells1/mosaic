@@ -1,0 +1,890 @@
+// Reads a brand's real assets out of its website: logos, icons, colours and
+// fonts from the HTML and stylesheets, products from the store catalog. The LLM
+// only writes about the brand; it never picks a file or a colour.
+
+const USER_AGENT = 'MosaicBot/1.0 (+brand kit scan)';
+const PAGE_TIMEOUT = 10000;
+const MAX_HTML = 1500000;
+const MAX_CSS = 800000;
+const MAX_STYLESHEETS = 5;
+const MAX_PRODUCT_PAGES = 4;
+const MAX_FILE_BYTES = 3 * 1024 * 1024;
+
+const PRIVATE_HOST =
+  /^(localhost|.*\.local|.*\.internal|.*\.localhost|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/i;
+
+export function safeUrl(value, base = undefined) {
+  try {
+    const url = new URL(String(value || '').trim().replace(/&amp;/g, '&'), base);
+    if (!['http:', 'https:'].includes(url.protocol)) return null;
+    if (!url.hostname.includes('.') || PRIVATE_HOST.test(url.hostname)) return null;
+    return url;
+  } catch (error) {
+    return null;
+  }
+}
+
+async function fetchText(url, limit = MAX_HTML, accept = 'text/html,*/*') {
+  const res = await fetch(url, {
+    headers: { 'User-Agent': USER_AGENT, Accept: accept },
+    signal: AbortSignal.timeout(PAGE_TIMEOUT),
+  });
+  const text = res.ok ? (await res.text()).slice(0, limit) : '';
+  return { ok: res.ok, status: res.status, text, url: res.url || url };
+}
+
+async function fetchJson(url) {
+  try {
+    const page = await fetchText(url, MAX_HTML, 'application/json');
+    return page.ok ? JSON.parse(page.text) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+/* ---------- html helpers ---------- */
+
+const decode = (value) =>
+  String(value || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;/g, "'")
+    .replace(/&#x27;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+
+function attrsOf(tag) {
+  const attrs = {};
+  for (const match of tag.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+    attrs[match[1].toLowerCase()] = decode(match[2] ?? match[3] ?? match[4] ?? '');
+  }
+  return attrs;
+}
+
+function tagsOf(html, name) {
+  const tags = [];
+  for (const match of html.matchAll(new RegExp(`<${name}\\b[^>]*>`, 'gi'))) {
+    tags.push({ attrs: attrsOf(match[0]), index: match.index });
+  }
+  return tags;
+}
+
+function metaOf(html) {
+  const meta = {};
+  for (const { attrs } of tagsOf(html, 'meta')) {
+    const key = (attrs.property || attrs.name || attrs.itemprop || '').toLowerCase();
+    if (key && attrs.content && !meta[key]) meta[key] = attrs.content;
+  }
+  return meta;
+}
+
+export function pageText(html) {
+  return decode(
+    String(html || '')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&#\d+;/g, ' ')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// The largest candidate in a srcset, else the first lazy-load source found.
+function imageSource(attrs) {
+  const srcset = attrs.srcset || attrs['data-srcset'];
+  if (srcset) {
+    const best = srcset
+      .split(/,\s+/)
+      .map((part) => {
+        const [src, size] = part.trim().split(/\s+/);
+        return { src, size: parseFloat(size) || 1 };
+      })
+      .sort((a, b) => b.size - a.size)[0];
+    if (best?.src && !best.src.startsWith('data:')) return best.src;
+  }
+  const direct = [attrs.src, attrs['data-src'], attrs['data-lazy-src'], attrs['data-original']];
+  return direct.find((src) => src && !src.startsWith('data:')) || '';
+}
+
+const formatOf = (url) => {
+  const match = String(url).split(/[?#]/)[0].match(/\.(svg|png|jpe?g|webp|gif|ico|avif)$/i);
+  return match ? match[1].toLowerCase().replace('jpeg', 'jpg') : '';
+};
+
+const hostOf = (url) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch (error) {
+    return '';
+  }
+};
+
+function regionsOf(html) {
+  const regions = [];
+  for (const match of html.matchAll(/<(header|nav)\b[\s\S]*?<\/\1>/gi)) {
+    regions.push([match.index, match.index + match[0].length]);
+    if (regions.length >= 4) break;
+  }
+  return regions;
+}
+
+const inRegion = (regions, index) => regions.some(([from, to]) => index >= from && index <= to);
+
+const nearHomeLink = (html, index, site) => {
+  const before = html.slice(Math.max(0, index - 500), index);
+  const open = before.lastIndexOf('<a ');
+  if (open === -1 || before.indexOf('</a>', open) !== -1) return false;
+  const href = attrsOf(before.slice(open)).href || '';
+  return (
+    href === '/' ||
+    href === '#' ||
+    /^\/(home|index)/i.test(href) ||
+    safeUrl(href, site)?.href.replace(/\/$/, '') === new URL(site).origin
+  );
+};
+
+/* ---------- json-ld ---------- */
+
+function jsonLdOf(html) {
+  const nodes = [];
+  const walk = (value) => {
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (!value || typeof value !== 'object') return;
+    nodes.push(value);
+    if (value['@graph']) walk(value['@graph']);
+  };
+  for (const match of html.matchAll(
+    /<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi
+  )) {
+    try {
+      walk(JSON.parse(match[1].trim()));
+    } catch (error) {
+      // Plenty of sites ship broken JSON-LD. Skip it.
+    }
+  }
+  return nodes;
+}
+
+const ldType = (node, type) => [].concat(node['@type'] || []).includes(type);
+const ldImage = (value) => {
+  const first = Array.isArray(value) ? value[0] : value;
+  return typeof first === 'string' ? first : first?.url || first?.contentUrl || '';
+};
+
+/* ---------- logos and icons ---------- */
+
+const NOT_OUR_LOGO =
+  /(visa|mastercard|amex|paypal|klarna|afterpay|apple-?pay|google-?pay|shop-?pay|trustpilot|press|partner|client|sponsor|as-seen|featured|payment|badge|award|flag|avatar|review)/i;
+const REVERSED = /(white|reverse|reversed|negative|inverse|light|knockout)/i;
+const MARK = /(mark|symbol|monogram|emblem|glyph)/i;
+const WORDMARK = /(wordmark|logotype)/i;
+
+function logoKind(text) {
+  if (WORDMARK.test(text)) return 'wordmark';
+  if (MARK.test(text)) return 'mark';
+  return 'primary';
+}
+
+export function cleanSvg(svg) {
+  return String(svg)
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\s(href|xlink:href)\s*=\s*("javascript:[^"]*"|'javascript:[^']*')/gi, '');
+}
+
+function svgIsLight(svg) {
+  const fills = [...String(svg).matchAll(/fill(?:=|:\s*)["']?(#[0-9a-f]{3,6}|white|black)/gi)].map(
+    (match) => match[1].toLowerCase()
+  );
+  return fills.length > 0 && fills.every((fill) => ['#fff', '#ffffff', 'white'].includes(fill));
+}
+
+function inlineSvgs(html) {
+  return [...html.matchAll(/<svg\b[\s\S]*?<\/svg>/gi)].map((match) => ({
+    svg: match[0],
+    index: match.index,
+    attrs: attrsOf(match[0].slice(0, match[0].indexOf('>') + 1)),
+  }));
+}
+
+function findLogos(html, site, ld, brandHint) {
+  const regions = regionsOf(html);
+  const hint = hostOf(site).split('.')[0].toLowerCase();
+  const found = [];
+
+  for (const node of ld) {
+    if (!ldType(node, 'Organization') && !ldType(node, 'Brand')) continue;
+    const url = safeUrl(ldImage(node.logo), site);
+    if (url) found.push({ url: url.href, score: 7, text: url.href, origin: 'structured data' });
+  }
+
+  for (const { attrs, index } of tagsOf(html, 'img')) {
+    const src = imageSource(attrs);
+    const url = src && safeUrl(src, site);
+    if (!url) continue;
+    const text = `${url.pathname} ${attrs.alt || ''} ${attrs.class || ''} ${attrs.id || ''}`;
+    if (NOT_OUR_LOGO.test(text)) continue;
+    let score = 0;
+    if (/logo/i.test(text)) score += 5;
+    if (inRegion(regions, index)) score += 3;
+    if (nearHomeLink(html, index, site)) score += 3;
+    if (attrs.alt && (attrs.alt.toLowerCase().includes(hint) || attrs.alt === brandHint)) score += 1;
+    if (score >= 5) found.push({ url: url.href, score, text, origin: 'site header' });
+  }
+
+  for (const { svg, index, attrs } of inlineSvgs(html)) {
+    if (svg.length > 40000 || /<use\b/i.test(svg)) continue;
+    const text = `${attrs.class || ''} ${attrs.id || ''} ${attrs['aria-label'] || ''} ${
+      svg.match(/<title[^>]*>([^<]*)/i)?.[1] || ''
+    }`;
+    if (NOT_OUR_LOGO.test(text)) continue;
+    let score = 0;
+    if (/logo/i.test(text)) score += 5;
+    if (nearHomeLink(html, index, site)) score += 4;
+    if (inRegion(regions, index) && !/icon/i.test(text)) score += 1;
+    if (score >= 5) found.push({ svg: cleanSvg(svg), score, text, origin: 'site header' });
+  }
+
+  const seen = new Set();
+  return found
+    .sort((a, b) => b.score - a.score)
+    .filter((item) => {
+      const key = item.url || item.svg.slice(0, 400);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 6)
+    .map((item) => ({
+      ...item,
+      kind: logoKind(item.text),
+      on_dark: item.svg ? svgIsLight(item.svg) || REVERSED.test(item.text) : REVERSED.test(item.text),
+      format: item.svg ? 'svg' : formatOf(item.url),
+    }));
+}
+
+async function findIcons(html, site, meta) {
+  const icons = [];
+  const add = (href, kind, name, size = '') => {
+    const url = safeUrl(href, site);
+    if (url && !icons.some((icon) => icon.url === url.href)) {
+      icons.push({ url: url.href, kind, name, size, format: formatOf(url.href) });
+    }
+  };
+
+  for (const { attrs } of tagsOf(html, 'link')) {
+    const rel = (attrs.rel || '').toLowerCase();
+    if (rel.includes('apple-touch-icon')) add(attrs.href, 'app', 'App icon', attrs.sizes || '180x180');
+    else if (rel.includes('mask-icon')) add(attrs.href, 'mask', 'Mask icon');
+    else if (rel === 'icon' || rel === 'shortcut icon') add(attrs.href, 'favicon', 'Favicon', attrs.sizes);
+  }
+  if (meta['msapplication-tileimage']) add(meta['msapplication-tileimage'], 'app', 'Tile icon');
+
+  const manifestHref = tagsOf(html, 'link').find(({ attrs }) =>
+    (attrs.rel || '').toLowerCase().includes('manifest')
+  )?.attrs.href;
+  const manifestUrl = manifestHref && safeUrl(manifestHref, site);
+  if (manifestUrl) {
+    const manifest = await fetchJson(manifestUrl.href);
+    for (const icon of (manifest?.icons || []).slice(-2)) {
+      const url = safeUrl(icon.src, manifestUrl.href);
+      if (url) add(url.href, 'app', 'App icon', icon.sizes || '');
+    }
+  }
+
+  if (!icons.some((icon) => icon.kind === 'favicon')) {
+    add(new URL('/favicon.ico', site).href, 'favicon', 'Favicon');
+  }
+
+  // Small icons the site uses in its own UI: feature icons, trust marks and so on.
+  const ui = [];
+  for (const { attrs } of tagsOf(html, 'img')) {
+    const src = imageSource(attrs);
+    const url = src && safeUrl(src, site);
+    if (!url) continue;
+    const text = `${url.pathname} ${attrs.class || ''} ${attrs.alt || ''}`;
+    if (!/icon/i.test(text) || NOT_OUR_LOGO.test(text)) continue;
+    if (ui.some((icon) => icon.url === url.href)) continue;
+    ui.push({
+      url: url.href,
+      kind: 'ui',
+      name: attrs.alt || 'Site icon',
+      size: attrs.width ? `${attrs.width}px` : '',
+      format: formatOf(url.href),
+    });
+  }
+  for (const { svg, attrs } of inlineSvgs(html)) {
+    if (svg.length > 3000 || /<use\b/i.test(svg) || !/\bviewBox=/i.test(svg)) continue;
+    if (!/icon/i.test(`${attrs.class || ''} ${attrs.id || ''}`)) continue;
+    const clean = cleanSvg(svg);
+    const url = `data:image/svg+xml,${encodeURIComponent(
+      clean.includes('xmlns=') ? clean : clean.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"')
+    )}`;
+    if (ui.some((icon) => icon.url === url)) continue;
+    ui.push({ url, kind: 'ui', name: attrs['aria-label'] || 'Site icon', size: '', format: 'svg' });
+  }
+
+  return [...icons.slice(0, 6), ...ui.slice(0, 8)];
+}
+
+/* ---------- colours ---------- */
+
+const VENDOR_CSS =
+  /(fontawesome|font-awesome|swiper|slick|bootstrap|jquery|klaviyo|cookie|recaptcha|intercom|hotjar|gorgias|attentive|yotpo|judge\.?me)/i;
+
+function toHex(raw) {
+  const value = raw.trim().toLowerCase();
+  const hex = value.match(/^#([0-9a-f]{3,8})$/);
+  if (hex) {
+    const body = hex[1];
+    if (body.length === 3 || body.length === 4) {
+      if (body.length === 4 && body[3] !== 'f') return '';
+      return `#${body[0]}${body[0]}${body[1]}${body[1]}${body[2]}${body[2]}`;
+    }
+    if (body.length === 6) return `#${body}`;
+    if (body.length === 8) return body.endsWith('ff') ? `#${body.slice(0, 6)}` : '';
+    return '';
+  }
+  const rgb = value.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+%?))?\s*\)$/);
+  if (rgb) {
+    if (rgb[4] && parseFloat(rgb[4]) < 1) return '';
+    return `#${[rgb[1], rgb[2], rgb[3]]
+      .map((part) => Math.min(255, Number(part)).toString(16).padStart(2, '0'))
+      .join('')}`;
+  }
+  return '';
+}
+
+const rgbOf = (hex) => [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16));
+
+function colourStats(hex) {
+  const [r, g, b] = rgbOf(hex);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return {
+    light: (0.299 * r + 0.587 * g + 0.114 * b) / 255,
+    saturation: max === 0 ? 0 : (max - min) / max,
+  };
+}
+
+const colourDistance = (a, b) => {
+  const [ar, ag, ab] = rgbOf(a);
+  const [br, bg, bb] = rgbOf(b);
+  return Math.sqrt((ar - br) ** 2 + (ag - bg) ** 2 + (ab - bb) ** 2);
+};
+
+export function pickPalette(css, meta) {
+  const counts = new Map();
+  const bump = (hex, amount) => hex && counts.set(hex, (counts.get(hex) || 0) + amount);
+
+  const source = css.replace(/--tw-[\w-]+\s*:[^;}]*[;}]/g, '');
+  for (const match of source.matchAll(/#[0-9a-f]{3,8}\b|rgba?\([^)]{5,40}\)/gi)) {
+    bump(toHex(match[0]), 1);
+  }
+  for (const match of source.matchAll(
+    /--[\w-]*(brand|primary|accent|secondary|highlight|theme)[\w-]*\s*:\s*(#[0-9a-f]{3,8}\b|rgba?\([^)]+\))/gi
+  )) {
+    bump(toHex(match[2]), /primary|brand/i.test(match[1]) ? 40 : 20);
+  }
+  bump(toHex(meta['theme-color'] || ''), 60);
+  bump(toHex(meta['msapplication-tilecolor'] || ''), 20);
+
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([hex]) => hex);
+  const vivid = ranked.filter((hex) => {
+    const { saturation, light } = colourStats(hex);
+    return saturation > 0.22 && light > 0.08 && light < 0.95;
+  });
+  const lights = ranked.filter((hex) => colourStats(hex).light >= 0.9);
+  const darks = ranked.filter((hex) => colourStats(hex).light <= 0.22);
+  const neutrals = ranked.filter((hex) => {
+    const { saturation, light } = colourStats(hex);
+    return saturation <= 0.22 && light > 0.22 && light < 0.9;
+  });
+
+  const palette = [];
+  const push = (hex, role) => {
+    if (hex && !palette.some((color) => colourDistance(color.hex, hex) < 30)) {
+      palette.push({ hex, role, source: 'site' });
+    }
+  };
+  push(vivid[0], 'primary');
+  vivid.slice(1, 12).forEach((hex) => {
+    if (palette.length < 3) push(hex, 'accent');
+  });
+  push(lights[0], 'background');
+  push(darks[0], 'text');
+  push(neutrals[0], 'neutral');
+  return palette.slice(0, 6);
+}
+
+/* ---------- fonts ---------- */
+
+const NOT_A_BRAND_FONT =
+  /^(inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf mono|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
+
+const firstFamily = (stack) =>
+  String(stack).split(',')[0].trim().replace(/^["']|["']$/g, '').replace(/!important/, '').trim();
+
+export function pickFonts(sheets, html) {
+  const fonts = new Map();
+  const note = (family, patch, score = 1) => {
+    const name = firstFamily(family);
+    if (!name || name.length > 60 || NOT_A_BRAND_FONT.test(name)) return;
+    const key = name.toLowerCase();
+    const current = fonts.get(key) || {
+      family: name,
+      score: 0,
+      role: '',
+      weights: new Set(),
+      provider: '',
+      file_url: '',
+    };
+    current.score += score;
+    if (patch.role && !current.role) current.role = patch.role;
+    if (patch.provider && !current.provider) current.provider = patch.provider;
+    if (patch.file_url && !current.file_url) current.file_url = patch.file_url;
+    (patch.weights || []).forEach((weight) => current.weights.add(String(weight)));
+    fonts.set(key, current);
+  };
+
+  for (const { attrs } of tagsOf(html, 'link')) {
+    const href = attrs.href || '';
+    if (/fonts\.googleapis\.com/i.test(href)) {
+      const url = safeUrl(href);
+      for (const family of url?.searchParams.getAll('family') || []) {
+        for (const entry of family.split('|')) {
+          const [name, spec] = entry.split(':');
+          const weights = (spec || '').match(/\b[1-9]00\b/g) || [];
+          note(name.replace(/\+/g, ' '), { provider: 'google', weights }, 3);
+        }
+      }
+    }
+  }
+
+  for (const { css, base } of sheets) {
+    const variables = new Map();
+    for (const match of css.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) {
+      variables.set(match[1], match[2]);
+    }
+
+    for (const match of css.matchAll(/@font-face\s*\{([^}]*)\}/gi)) {
+      const body = match[1];
+      const family = body.match(/font-family\s*:\s*([^;]+)/i)?.[1];
+      const weight = body.match(/font-weight\s*:\s*(\d{3})/i)?.[1];
+      const file = [...body.matchAll(/url\(\s*["']?([^"')]+\.(?:woff2|woff))[^)]*\)/gi)][0]?.[1];
+      const url = file && safeUrl(file, base);
+      if (family) {
+        note(
+          family,
+          {
+            provider: 'self-hosted',
+            weights: weight ? [weight] : [],
+            file_url: url ? url.href : '',
+          },
+          2
+        );
+      }
+    }
+
+    for (const match of css.matchAll(/([^{}@]+)\{[^{}]*?font-family\s*:\s*([^;}]+)/gi)) {
+      const selector = match[1];
+      let stack = match[2];
+      const variable = stack.match(/var\(\s*(--[\w-]+)/);
+      if (variable) stack = variables.get(variable[1]) || '';
+      if (!stack) continue;
+      const role = /\b(h[1-3]|heading|headline|display|title)\b/i.test(selector)
+        ? 'Headlines'
+        : /(^|[\s,])(body|html|p)\b/i.test(selector)
+          ? 'Body and captions'
+          : '';
+      note(stack, { role }, role ? 4 : 1);
+    }
+
+    for (const [name, value] of variables) {
+      if (/font/i.test(name) && /(heading|display|title)/i.test(name)) {
+        note(value, { role: 'Headlines' }, 6);
+      } else if (/font/i.test(name) && /(body|base|text)/i.test(name)) {
+        note(value, { role: 'Body and captions' }, 6);
+      }
+    }
+  }
+
+  return [...fonts.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .map((font, index) => ({
+      family: font.family,
+      role: font.role || (index === 0 ? 'Headlines' : 'Body and captions'),
+      weights: [...font.weights].sort(),
+      provider: font.provider || 'site',
+      file_url: font.file_url,
+      source: 'site',
+    }));
+}
+
+/* ---------- products ---------- */
+
+function platformOf(html) {
+  if (/cdn\.shopify\.com|Shopify\.theme|shopify-section/i.test(html)) return 'shopify';
+  if (/woocommerce|wp-content\/plugins\/woo/i.test(html)) return 'woocommerce';
+  if (/static\d*\.squarespace\.com/i.test(html)) return 'squarespace';
+  if (/wixstatic\.com/i.test(html)) return 'wix';
+  if (/cdn\d*\.bigcommerce\.com/i.test(html)) return 'bigcommerce';
+  return '';
+}
+
+const clip = (value, length) => pageText(value).slice(0, length);
+
+async function shopifyProducts(origin, html) {
+  const data = await fetchJson(`${origin}/products.json?limit=12`);
+  const currency =
+    html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] ||
+    html.match(/"currencyCode":"([A-Z]{3})"/)?.[1] ||
+    '';
+  return (data?.products || []).map((product) => ({
+    name: String(product.title || '').slice(0, 160),
+    price: product.variants?.[0]?.price
+      ? `${currency ? `${currency} ` : ''}${product.variants[0].price}`
+      : '',
+    url: `${origin}/products/${product.handle}`,
+    images: (product.images || []).map((image) => image.src).filter(Boolean).slice(0, 6),
+    description: clip(product.body_html, 300),
+    tags: []
+      .concat(product.tags || [])
+      .filter((tag) => typeof tag === 'string' && tag.length < 24 && !tag.includes(':'))
+      .slice(0, 4),
+    source: 'catalog',
+  }));
+}
+
+async function wooProducts(origin) {
+  const data = await fetchJson(`${origin}/wp-json/wc/store/v1/products?per_page=12`);
+  if (!Array.isArray(data)) return [];
+  return data.map((product) => {
+    const prices = product.prices || {};
+    const units = 10 ** Number(prices.currency_minor_unit ?? 2);
+    return {
+      name: String(product.name || '').slice(0, 160),
+      price: prices.price
+        ? `${prices.currency_symbol || ''}${(Number(prices.price) / units).toFixed(2)}`
+        : '',
+      url: product.permalink || '',
+      images: (product.images || []).map((image) => image.src).filter(Boolean).slice(0, 6),
+      description: clip(product.short_description, 300),
+      tags: [],
+      source: 'catalog',
+    };
+  });
+}
+
+function productFromPage(html, pageUrl) {
+  const meta = metaOf(html);
+  const ld = jsonLdOf(html).find((node) => ldType(node, 'Product'));
+  const offer = [].concat(ld?.offers || [])[0];
+  const name = ld?.name || meta['og:title'] || '';
+  if (!name) return null;
+  if (!ld && meta['og:type'] !== 'product' && !meta['product:price:amount']) return null;
+
+  const images = []
+    .concat(ld?.image || [])
+    .map((value) => safeUrl(ldImage(value), pageUrl)?.href)
+    .filter(Boolean);
+  const og = safeUrl(meta['og:image'], pageUrl)?.href;
+  if (og && !images.includes(og)) images.push(og);
+
+  const amount = offer?.price || meta['product:price:amount'] || '';
+  const currency = offer?.priceCurrency || meta['product:price:currency'] || '';
+  return {
+    name: decode(String(name)).slice(0, 160),
+    price: amount ? `${currency ? `${currency} ` : ''}${amount}` : '',
+    url: pageUrl,
+    images: images.slice(0, 6),
+    description: decode(String(ld?.description || meta['og:description'] || '')).slice(0, 300),
+    tags: [],
+    source: 'page',
+  };
+}
+
+function productLinks(html, site) {
+  const links = new Set();
+  for (const { attrs } of tagsOf(html, 'a')) {
+    const url = attrs.href && safeUrl(attrs.href, site);
+    if (!url || hostOf(url.href) !== hostOf(site)) continue;
+    if (!/\/(products?|shop|store|item|p)\/[^/]+/i.test(url.pathname)) continue;
+    links.add(url.origin + url.pathname);
+    if (links.size >= 12) break;
+  }
+  return [...links];
+}
+
+/* ---------- brand images and footage ---------- */
+
+const NOT_A_PHOTO =
+  /(logo|icon|sprite|pixel|tracking|spacer|placeholder|blank|loader|payment|badge|flag|avatar|\.svg|\.gif)/i;
+
+function findImages(html, site, meta, skip) {
+  const images = [];
+  const add = (href, kind, name) => {
+    const url = href && safeUrl(href, site);
+    if (url && !skip.has(url.href) && !images.some((image) => image.url === url.href)) {
+      images.push({ url: url.href, kind, name, source: 'site' });
+    }
+  };
+  add(meta['og:image'], 'social', 'Social image');
+  add(meta['twitter:image'], 'social', 'Social image');
+
+  for (const { attrs } of tagsOf(html, 'img')) {
+    const src = imageSource(attrs);
+    if (!src || NOT_A_PHOTO.test(`${src} ${attrs.class || ''} ${attrs.alt || ''}`)) continue;
+    const width = parseInt(attrs.width, 10);
+    if (width && width < 300) continue;
+    add(src, 'lifestyle', (attrs.alt || 'Brand image').slice(0, 80));
+    if (images.length >= 12) break;
+  }
+  return images;
+}
+
+function findVideos(html, site, meta) {
+  const videos = [];
+  const add = (href, poster = '') => {
+    const url = href && safeUrl(href, site);
+    if (!url || !/\.(mp4|webm|mov)(\?|$)/i.test(url.href)) return;
+    if (videos.some((video) => video.url === url.href)) return;
+    videos.push({
+      url: url.href,
+      poster: safeUrl(poster, site)?.href || '',
+      name: `Site footage ${videos.length + 1}`,
+      source: 'site',
+    });
+  };
+  add(meta['og:video'] || meta['og:video:url'] || meta['og:video:secure_url']);
+  for (const { attrs } of tagsOf(html, 'video')) {
+    add(attrs.src || attrs['data-src'], attrs.poster);
+  }
+  for (const { attrs } of tagsOf(html, 'source')) {
+    if ((attrs.type || '').includes('video') || /\.(mp4|webm)/i.test(attrs.src || '')) {
+      add(attrs.src || attrs['data-src']);
+    }
+  }
+  return videos.slice(0, 6);
+}
+
+const NETWORKS = [
+  ['Instagram', /instagram\.com\/[^/?#]+/i],
+  ['TikTok', /tiktok\.com\/@[^/?#]+/i],
+  ['Facebook', /facebook\.com\/[^/?#]+/i],
+  ['YouTube', /youtube\.com\/(@|c\/|channel\/|user\/)[^/?#]+/i],
+  ['Pinterest', /pinterest\.[a-z.]+\/[^/?#]+/i],
+  ['X', /(twitter|x)\.com\/[^/?#]+/i],
+  ['LinkedIn', /linkedin\.com\/company\/[^/?#]+/i],
+];
+
+function findSocials(html, ld) {
+  const links = [];
+  const candidates = [
+    ...tagsOf(html, 'a').map(({ attrs }) => attrs.href || ''),
+    ...ld.flatMap((node) => [].concat(node.sameAs || [])),
+  ];
+  for (const href of candidates) {
+    const hit = NETWORKS.find(([, pattern]) => pattern.test(String(href)));
+    if (hit && !links.some((link) => link.network === hit[0])) {
+      links.push({ network: hit[0], url: String(href).split('?')[0] });
+    }
+  }
+  return links;
+}
+
+/* ---------- robots ---------- */
+
+async function robotsRules(origin) {
+  try {
+    const page = await fetchText(`${origin}/robots.txt`, 200000, 'text/plain');
+    if (!page.ok) return [];
+    const rules = [];
+    let applies = false;
+    let lastWasAgent = false;
+    for (const raw of page.text.split('\n')) {
+      const line = raw.split('#')[0].trim();
+      const [field, ...rest] = line.split(':');
+      const key = field.trim().toLowerCase();
+      const value = rest.join(':').trim();
+      if (key === 'user-agent') {
+        const match = value === '*' || /mosaic/i.test(value);
+        applies = lastWasAgent ? applies || match : match;
+        lastWasAgent = true;
+      } else if (key) {
+        lastWasAgent = false;
+        if (applies && key === 'disallow' && value) rules.push(value);
+      }
+    }
+    return rules;
+  } catch (error) {
+    return [];
+  }
+}
+
+const allowedBy = (rules, pathname) =>
+  !rules.some((rule) => pathname.startsWith(rule.replace(/\*.*$/, '').replace(/\$$/, '')) && rule !== '');
+
+/* ---------- the scan ---------- */
+
+export async function scanSite(site) {
+  const origin = site.origin;
+  const rules = await robotsRules(origin);
+  if (!allowedBy(rules, site.pathname || '/')) {
+    const error = new Error('That site asks bots not to read this page. Upload your files instead.');
+    error.status = 422;
+    throw error;
+  }
+
+  const home = await fetchText(site.href);
+  if (!home.ok) {
+    const blocked = [401, 403, 429, 503].includes(home.status);
+    const error = new Error(
+      blocked
+        ? 'That site blocked our scan. Upload your logo and photos instead.'
+        : `That page would not load (${home.status}). Try the homepage address.`
+    );
+    error.status = 422;
+    throw error;
+  }
+
+  const html = home.text;
+  const base = home.url;
+  const meta = metaOf(html);
+  const ld = jsonLdOf(html);
+  const platform = platformOf(html);
+
+  const inlineCss = [...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)]
+    .map((match) => match[1])
+    .join('\n');
+  const inlineStyles = tagsOf(html, '[a-z0-9]+')
+    .map(({ attrs }) => attrs.style || '')
+    .filter(Boolean)
+    .join(';');
+
+  const sheetUrls = tagsOf(html, 'link')
+    .filter(({ attrs }) => /stylesheet/i.test(attrs.rel || '') && attrs.href)
+    .map(({ attrs }) => safeUrl(attrs.href, base)?.href)
+    .filter((url) => url && !VENDOR_CSS.test(url) && !/fonts\.googleapis\.com/i.test(url))
+    .slice(0, MAX_STYLESHEETS);
+
+  const sheets = [{ css: `${inlineCss}\n${inlineStyles}`, base }];
+  const loaded = await Promise.all(
+    sheetUrls.map((url) => fetchText(url, MAX_CSS, 'text/css').catch(() => null))
+  );
+  loaded.forEach((sheet) => {
+    if (sheet?.ok) sheets.push({ css: sheet.text, base: sheet.url });
+  });
+  const allCss = sheets.map((sheet) => sheet.css).join('\n');
+
+  let products = [];
+  if (platform === 'shopify') products = await shopifyProducts(origin, html);
+  if (!products.length && platform === 'woocommerce') products = await wooProducts(origin);
+
+  let pagesRead = 1 + sheets.length - 1;
+  const ldProducts = ld.filter((node) => ldType(node, 'Product'));
+  if (!products.length && ldProducts.length) {
+    const fromHome = productFromPage(html, base);
+    if (fromHome) products.push(fromHome);
+  }
+  const productTexts = [];
+  if (products.length < 3) {
+    const links = productLinks(html, base)
+      .filter((link) => allowedBy(rules, new URL(link).pathname))
+      .slice(0, MAX_PRODUCT_PAGES);
+    const pages = await Promise.all(links.map((link) => fetchText(link).catch(() => null)));
+    pages.forEach((page, index) => {
+      if (!page?.ok) return;
+      pagesRead += 1;
+      productTexts.push(pageText(page.text).slice(0, 1500));
+      const product = productFromPage(page.text, links[index]);
+      if (product && !products.some((item) => item.name === product.name)) products.push(product);
+    });
+  }
+
+  const orgName =
+    ld.find((node) => ldType(node, 'Organization'))?.name ||
+    meta['og:site_name'] ||
+    ld.find((node) => ldType(node, 'WebSite'))?.name ||
+    '';
+
+  const logos = findLogos(html, base, ld, orgName);
+  const productImages = new Set(products.flatMap((product) => product.images));
+  logos.forEach((logo) => logo.url && productImages.add(logo.url));
+
+  return {
+    url: base,
+    host: hostOf(base),
+    platform,
+    pagesRead,
+    orgName: decode(String(orgName)).slice(0, 120),
+    title: decode(html.match(/<title[^>]*>([^<]*)/i)?.[1] || '').trim(),
+    description: meta['og:description'] || meta.description || '',
+    text: pageText(html).slice(0, 5000),
+    productTexts,
+    logos,
+    icons: await findIcons(html, base, meta),
+    palette: pickPalette(allCss, meta),
+    fonts: pickFonts(sheets, html),
+    products: products.filter((product) => product.name).slice(0, 12),
+    images: findImages(html, base, meta, productImages),
+    videos: findVideos(html, base, meta),
+    socials: findSocials(html, ld),
+  };
+}
+
+/* ---------- copying files into storage ---------- */
+
+function extensionFor(type, url) {
+  if (type.includes('svg')) return 'svg';
+  if (type.includes('png')) return 'png';
+  if (type.includes('webp')) return 'webp';
+  if (type.includes('icon') || type.includes('ico')) return 'ico';
+  if (type.includes('gif')) return 'gif';
+  if (type.includes('jpeg') || type.includes('jpg')) return 'jpg';
+  return formatOf(url) || 'png';
+}
+
+// Keeps a copy of a logo or icon so the kit survives the site changing. Returns
+// the stored url, the source url if the copy fails, or '' if the file is not an
+// image at all (a dead link, or a page served in place of the file).
+export async function storeAsset(client, asset, name) {
+  try {
+    if (asset.svg) {
+      const file = new File([asset.svg], `${name}-${Date.now()}.svg`, { type: 'image/svg+xml' });
+      const stored = await client.integrations.Core.UploadPublicFile({ file });
+      return stored?.file_url || '';
+    }
+
+    const res = await fetch(asset.url, {
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(PAGE_TIMEOUT),
+    });
+    if (!res.ok) return '';
+    const type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!type.startsWith('image/') && !/\.(ico|svg|png|jpe?g|webp)$/i.test(asset.url.split('?')[0])) {
+      return '';
+    }
+
+    const blob = await res.blob();
+    if (blob.size === 0) return '';
+    if (blob.size > MAX_FILE_BYTES) return asset.url;
+
+    const isSvg = type.includes('svg') || formatOf(asset.url) === 'svg';
+    const body = isSvg ? cleanSvg(await blob.text()) : blob;
+    const fileType = isSvg ? 'image/svg+xml' : type || 'image/png';
+    const file = new File([body], `${name}-${Date.now()}.${extensionFor(fileType, asset.url)}`, {
+      type: fileType,
+    });
+    const stored = await client.integrations.Core.UploadPublicFile({ file });
+    return stored?.file_url || asset.url;
+  } catch (error) {
+    return asset.url || '';
+  }
+}
