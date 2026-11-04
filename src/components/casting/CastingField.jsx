@@ -1,18 +1,21 @@
 import { memo } from 'react';
 import { Move, Shuffle } from 'lucide-react';
-import { Image } from '@/components/ui/image';
+import CreatorImage from '@/components/casting/CreatorImage';
 import { FIELD } from '@/components/casting/useCastingField';
+
+const FACE = { x: 0.5, y: 0.3 };
 
 // Memoized because every tile moves on every frame while its picture stays the same.
 const Portrait = memo(function Portrait({ src, name }) {
   return (
     <span className="absolute inset-0 block overflow-hidden rounded-full bg-tint-strong">
       {src ? (
-        <Image
+        <CreatorImage
           src={src}
-          alt=""
-          draggable={false}
-          className="absolute inset-0 h-full w-full object-cover object-[50%_20%]"
+          width={280}
+          height={280}
+          focalPoint={FACE}
+          className="absolute inset-0 h-full w-full object-cover"
         />
       ) : (
         <span className="absolute inset-0 grid place-items-center t-h2 text-ink-muted">{name.charAt(0)}</span>
