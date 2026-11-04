@@ -1206,6 +1206,11 @@ export async function scanSite(site) {
     });
   }
 
+  // A kit is for making ads, so once there are photographed products the bare
+  // names left over from navigation links stop being useful.
+  const withPhotos = products.filter((product) => (product.images || []).length);
+  if (withPhotos.length >= 3) products = withPhotos;
+
   const orgName =
     ld.find((node) => ldType(node, 'Organization'))?.name ||
     meta['og:site_name'] ||
