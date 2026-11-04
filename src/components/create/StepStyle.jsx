@@ -15,6 +15,7 @@ export default function StepStyle({
   format,
   creatorId,
   accent,
+  casting,
   onSelect,
   project,
   scripts,
@@ -71,6 +72,7 @@ export default function StepStyle({
         product_id: product.id,
         format,
         creator_id: creatorId,
+        casting,
       });
       onScriptsReady(result.project, result.scripts);
     } catch (err) {
@@ -182,6 +184,21 @@ export default function StepStyle({
           </div>
         ) : null}
       </section>
+
+      {casting?.line || casting?.energy || casting?.setting ? (
+        <section className="rounded-card border border-line bg-canvas px-4 py-3">
+          <p className="t-label text-ink">From your audition</p>
+          <p className="mt-1 t-body-sm text-ink-muted">
+            {[
+              casting.line ? `“${casting.line}”` : '',
+              casting.energy ? `${casting.energy.charAt(0).toUpperCase()}${casting.energy.slice(1)} energy` : '',
+              casting.setting ? `${casting.setting.charAt(0).toUpperCase()}${casting.setting.slice(1)} setting` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </section>
+      ) : null}
 
       {scripts.length > 0 ? (
         <section className="space-y-3">
