@@ -58,6 +58,7 @@ export default async function (req) {
             creator,
             product,
             brand,
+            casting: project?.casting,
             deadline,
           });
         } catch (error) {
