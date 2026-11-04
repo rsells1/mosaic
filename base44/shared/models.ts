@@ -36,17 +36,28 @@ export const MODELS = {
     id: 'fal-ai/elevenlabs/tts/eleven-v4-turbo',
     usd_per_1k_chars: 0.04,
   },
-  // The performance: one model speaks the line, lip-syncs it and acts it out
-  // from the still, so nothing has to be stitched from a separate voice pass.
+  // The performance: one model animates the ad photo, speaks the line with
+  // native audio and acts it out, so nothing has to be stitched from a separate
+  // voice pass. FLUX 3 Max starts from the frame we already made, so the face
+  // and the product are the ones in the picture instead of a fresh invention,
+  // and it returns a 10s clip in seconds.
   performance: {
-    id: 'fal-ai/kling-video/o3/pro/image-to-video',
-    usd_per_sec: 0.168,
+    id: 'blackforestlabs/flux-3-max/image-to-video',
+    // List rate. fal had this at $0.0425/sec on a launch promo to Nov 7 2026;
+    // the list rate is what a render costs from then on, so cost reports stay
+    // true instead of flattering.
+    usd_per_sec: 0.17,
     fallback: {
       id: 'fal-ai/kling-video/o3/standard/image-to-video',
       usd_per_sec: 0.112,
     },
     seconds: 10,
+    resolution: '720p',
+    aspect_ratio: '9:16',
   },
+  // Reads a finished clip back: real duration, frame size, whether it carries
+  // sound at all, and its first and last frame for the review.
+  inspect: { id: 'fal-ai/ffmpeg-api/metadata' },
   // Product b-roll from the product photo.
   broll: {
     turbo: { id: 'minimax/h3-max-turbo/image-to-video', usd_per_sec: 0.04 },

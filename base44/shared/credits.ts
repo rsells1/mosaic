@@ -21,6 +21,26 @@ export async function getBalance(client) {
   return ledger.reduce((sum, row) => sum + (Number(row.delta) || 0), 0);
 }
 
+// Gives a reserved video back to the account. Only refunds what was actually
+// set aside (unlimited accounts reserve nothing) and never twice for one job.
+export async function refundReserve(db, jobId, note = 'Refund for a failed render') {
+  const reserved = await db.CreditLedger.filter({ job_id: jobId, reason: 'reserve' }, { limit: 1 });
+  const reserveRows = Array.isArray(reserved) ? reserved : reserved?.items || [];
+  if (reserveRows.length === 0) return false;
+
+  const refunded = await db.CreditLedger.filter({ job_id: jobId, reason: 'refund' }, { limit: 1 });
+  const refundRows = Array.isArray(refunded) ? refunded : refunded?.items || [];
+  if (refundRows.length > 0) return false;
+
+  await db.CreditLedger.create({
+    delta: CREDITS_PER_VIDEO,
+    reason: 'refund',
+    job_id: jobId,
+    note,
+  });
+  return true;
+}
+
 export async function ensureGrant(client) {
   const ledger = await rows(client, 'CreditLedger', 5);
   if (ledger.length > 0) return getBalance(client);

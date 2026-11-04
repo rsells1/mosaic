@@ -1,6 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { advanceRender } from '../../shared/render.ts';
-import { getBalance } from '../../shared/credits.ts';
+import { getBalance, refundReserve } from '../../shared/credits.ts';
 
 const BUDGET_MS = 26000;
 const LOCK_MS = 30000;
@@ -69,6 +69,8 @@ export default async function (req) {
               render: { ...base, locked_at: 0 },
             })
             .catch(() => {});
+          // A render that fails review must not cost the user its credits.
+          await refundReserve(db, job.id).catch(() => {});
           continue;
         }
 

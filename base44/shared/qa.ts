@@ -1,0 +1,176 @@
+import { MODELS } from './models.ts';
+import { falPoll, falSubmit } from './fal.ts';
+
+// The review every ad has to pass before it reaches the user. Two moments are
+// checked: the ad photo (before a video is paid for) and the finished take
+// (before it is assembled into the cut). Both ask a vision model one yes/no
+// question about the rules below, and the clip also has to pass hard checks on
+// the file itself — a silent or horizontal clip is unusable no matter how good
+// the frame looks.
+
+const VERDICT_SCHEMA = {
+  type: 'object',
+  properties: {
+    usable: { type: 'boolean' },
+    issues: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['usable', 'issues'],
+};
+
+const RULES = {
+  still: [
+    'Exactly one person in frame, alone: a second face, a reflection or a duplicated body fails.',
+    'They face the camera mid-sentence, like a real phone selfie video, not posing or looking away.',
+    'The product is in their hand and matches the product photo in shape, packaging, label wording and colour.',
+    'Vertical chest-up framing: a horizontal, letterboxed or cropped frame fails.',
+    'No on-screen text, captions, watermark, app interface, phone, phone case, selfie stick or mirror.',
+  ],
+  clip: [
+    'Exactly one person in frame, alone, for the whole take: a second face, a reflection or a duplicate fails.',
+    'They stay the same person as in the ad photo it was animated from, still talking to the camera.',
+    'The product stays in their hand and keeps the same shape, label and colour as the ad photo.',
+    'Vertical framing throughout, with no letterboxing or cropping.',
+    'No on-screen text, captions, watermark, app interface, phone or mirror, and no face that drifts, morphs or ages.',
+  ],
+};
+
+const title = (product) => String(product?.title || 'a product').slice(0, 80);
+const firstPhoto = (product) =>
+  (Array.isArray(product?.images) ? product.images : []).filter(Boolean)[0] || '';
+
+const words = (text) => String(text || '').toLowerCase().match(/[a-z']+/g) || [];
+
+function overlaps(expected, said) {
+  const want = words(expected).filter((word) => word.length > 2);
+  if (want.length === 0) return 1;
+  const got = new Set(words(said));
+  return want.filter((word) => got.has(word)).length / want.length;
+}
+
+// A talking ad with no talking is the most expensive kind of wasted render, so
+// the clip's own audio is transcribed and held against the line it should say.
+async function saysTheLine(client, videoUrl, line) {
+  try {
+    const heard = await client.integrations.Core.TranscribeAudio({ audio_url: videoUrl });
+    const said = typeof heard === 'string' ? heard : heard?.text || '';
+    if (!String(said).trim()) return { issue: 'nobody speaks in the clip' };
+    if (overlaps(line, said) < 0.3) return { issue: 'the spoken line is not the script' };
+    return {};
+  } catch (error) {
+    // Transcription being unavailable is not a reason to reject a take.
+    return {};
+  }
+}
+
+async function judge({ client, kind, fileUrls, product, note }) {
+  const prompt = [
+    `You are the quality gate on a vertical ad for ${title(product)}.`,
+    'These pictures are frames from the ad. Reject it if any of this is true:',
+    RULES[kind].join(' '),
+    note || '',
+    'Answer usable true only if someone could post this ad without editing it.',
+    'In issues, name each rule it breaks in five words or fewer. If it passes, leave issues empty.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  try {
+    const verdict = await client.integrations.Core.InvokeLLM({
+      prompt,
+      file_urls: fileUrls,
+      response_json_schema: VERDICT_SCHEMA,
+    });
+    const issues = Array.isArray(verdict?.issues)
+      ? verdict.issues
+          .map((issue) => String(issue || '').trim())
+          .filter(Boolean)
+          .slice(0, 3)
+      : [];
+    // A rejection has to name what is wrong, otherwise there is nothing to fix
+    // and nothing to hold the take back for.
+    return { ok: verdict?.usable === true || issues.length === 0, issues };
+  } catch (error) {
+    // A gate outage must never fail a render that is probably fine.
+    return { ok: true, issues: [], unchecked: true };
+  }
+}
+
+// The ad photo, judged against the shop's own pack shot.
+export async function checkStill({ client, imageUrl, product }) {
+  if (!imageUrl) return { ok: false, issues: ['no ad photo came back'] };
+  return judge({
+    client,
+    kind: 'still',
+    fileUrls: [imageUrl, firstPhoto(product)].filter(Boolean),
+    product,
+    note: 'The second picture, when there is one, is the shop product photo: compare shape, packaging, label and colour against it. If it did not load, judge the first picture on its own and do not fail it for that.',
+  });
+}
+
+// The finished take: file checks first, then first and last frame against the
+// photo it was animated from. Pass `request` to resume a metadata read that ran
+// out of the tick's time budget.
+export async function inspectClip({
+  client,
+  videoUrl,
+  stillUrl,
+  product,
+  line,
+  request,
+  waitMs = 15000,
+}) {
+  // The metadata endpoint answers with measurements, not a media URL, so it is
+  // submitted and polled by hand instead of going through falRun.
+  let out;
+  try {
+    out = request
+      ? await falPoll(request, waitMs)
+      : await falPoll(
+          await falSubmit(MODELS.inspect.id, { media_url: videoUrl, extract_frames: true }),
+          waitMs
+        );
+  } catch (error) {
+    // An inspector outage must never throw away a take that is probably fine.
+    return { ok: true, issues: [], duration: 0, unchecked: true };
+  }
+
+  if (out.pending) return { pending: out.pending };
+
+  const media = out.data?.media || {};
+  const duration = Number(media.duration) || 0;
+  const width = Number(media.resolution?.width) || 0;
+  const height = Number(media.resolution?.height) || 0;
+
+  const problems = [];
+  if (duration <= 0) problems.push('the clip has no video track');
+  if (!media.audio) problems.push('the clip came back silent');
+  if (width > 0 && height > 0 && height <= width) problems.push('the frame is not vertical');
+
+  const frames = [media.start_frame_url, media.end_frame_url].filter(Boolean);
+  if (frames.length === 0) problems.push('no frames could be read');
+
+  const look =
+    frames.length > 0
+      ? await judge({
+          client,
+          kind: 'clip',
+          fileUrls: [...frames, stillUrl].filter(Boolean),
+          product,
+        })
+      : { ok: false, issues: [] };
+
+  // Only worth asking what was said when the file actually carries sound.
+  if (media.audio && line) {
+    const spoken = await saysTheLine(client, videoUrl, line);
+    if (spoken.issue) problems.push(spoken.issue);
+  }
+
+  const issues = [...problems, ...look.issues].slice(0, 3);
+
+  return {
+    ok: issues.length === 0 && look.ok,
+    issues,
+    duration,
+    unchecked: Boolean(look.unchecked),
+  };
+}

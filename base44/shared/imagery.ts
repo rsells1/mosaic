@@ -20,7 +20,16 @@ const CAST_SETTINGS = {
     'Setting: outdoors on a quiet city street in natural daylight, with a softly blurred background. Candid, not a studio.',
 };
 
-export function ugcFramePrompt({ creator, product, script, brand, hasCreator, hasProduct, setting }) {
+export function ugcFramePrompt({
+  creator,
+  product,
+  script,
+  brand,
+  hasCreator,
+  hasProduct,
+  setting,
+  fixes,
+}) {
   const brief = product?.brief || {};
   const hook = String(script?.hook || '').trim();
   const benefits = Array.isArray(brief.benefits) ? brief.benefits.slice(0, 3).join(', ') : '';
@@ -44,6 +53,9 @@ export function ugcFramePrompt({ creator, product, script, brand, hasCreator, ha
     `Brand feel: ${tone}.`,
     'Chest-up framing, camera slightly above eye level, they are mid-sentence looking straight into the lens, mouth relaxed and open, natural blink, real skin texture.',
     CAST_SETTINGS[setting] || HOME_SETTING,
+    fixes?.length
+      ? `An earlier attempt at this photo was rejected: ${fixes.join('; ')}. This photo has to be free of all of that.`
+      : '',
     'Photorealistic, phone camera look, natural colour, light grain.',
     'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
   ]
@@ -61,6 +73,7 @@ export async function generateUgcFrame({
   brand,
   name,
   setting,
+  fixes,
   waitMs = 20000,
 }) {
   const creatorRef = portrait || creator?.avatar_image || '';
@@ -74,6 +87,7 @@ export async function generateUgcFrame({
     hasCreator: Boolean(creatorRef),
     hasProduct: Boolean(photos[0]),
     setting,
+    fixes,
   });
 
   if (refs.length === 0) {

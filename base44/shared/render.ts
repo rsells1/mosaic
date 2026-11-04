@@ -1,6 +1,7 @@
 import { MODELS } from './models.ts';
 import { falRun, falPoll, storeFile } from './fal.ts';
 import { generateUgcFrame } from './imagery.ts';
+import { checkStill, inspectClip } from './qa.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -73,7 +74,7 @@ const DELIVERY = {
   hype: 'Their delivery is high energy and upbeat, with a quick pace and big expression. ',
 };
 
-export function performancePrompt({ creator, product, line, elementLabel, casting }) {
+export function performancePrompt({ creator, product, line, casting, fixes }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -83,24 +84,30 @@ export function performancePrompt({ creator, product, line, elementLabel, castin
     .join(' ');
   const voice = creator?.voice_style || 'warm and conversational';
 
-  // The angle shots ride along as a named element, so the model can check the
-  // face from more than one view and never morphs or clones the person.
-  const identity = elementLabel
-    ? `The only person in shot is ${elementLabel}: the same individual as those reference angles, same face, hair and build.`
-    : 'The only person in shot is the one from the opening frame.';
+  // The opening frame already carries the face and the product, so the model
+  // only has to keep them: no second person and no reference elements.
+  const identity =
+    'The only person in shot is the one from the opening frame: same face, same hair, same skin tone, same build.';
 
   return [
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
     `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
     `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They speak in a ${voice} English voice, natural and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
     'One continuous shot, no cuts, no camera moves, no on-screen text.',
+    fixes?.length
+      ? `An earlier take was rejected: ${fixes.join('; ')}. This take has to be free of all of that.`
+      : '',
     `They say: "${line}"`,
-  ].join(' ');
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 const PHASE = {
-  still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'creator' },
-  creator: { status: 'rendering_creator', progress: 55, label: 'Performing the script', next: 'broll' },
+  still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'still_qa' },
+  still_qa: { status: 'rendering_still', progress: 22, label: 'Reviewing the ad photo', next: 'creator' },
+  creator: { status: 'rendering_creator', progress: 55, label: 'Performing the script', next: 'clip_qa' },
+  clip_qa: { status: 'rendering_creator', progress: 68, label: 'Reviewing the take', next: 'broll' },
   broll: { status: 'rendering_broll', progress: 78, label: 'Rendering b-roll', next: 'assemble' },
   assemble: { status: 'assembling', progress: 92, label: 'Assembling the cut', next: 'done' },
 };
@@ -109,7 +116,7 @@ const PHASE = {
 // is copied into Base44 storage immediately and its cost is added to the job.
 export async function advanceRender({ client, db, job, script, creator, product, brand, casting, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
-  if (!render.step) render.step = job.image_url ? 'creator' : 'still';
+  if (!render.step) render.step = job.image_url ? 'still_qa' : 'still';
   // Jobs started before the single-model pipeline may still sit on the old
   // voice step; they go straight to the performance.
   if (render.step === 'voice') render.step = 'creator';
@@ -141,8 +148,9 @@ export async function advanceRender({ client, db, job, script, creator, product,
   if (render.step === 'still') {
     if (job.image_url) {
       render.frame_url = render.frame_url || job.image_url;
-      render.step = 'creator';
-      return save('creator');
+      render.image_url = job.image_url;
+      render.step = 'still_qa';
+      return save('still_qa');
     }
 
     const name = `${job.id}-ad`;
@@ -204,6 +212,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
         brand,
         name,
         setting: casting?.setting,
+        fixes: render.qa?.still?.ok === false ? render.qa.still.issues || [] : [],
         waitMs: budget(),
       });
       if (frame.pending) {
@@ -218,14 +227,55 @@ export async function advanceRender({ client, db, job, script, creator, product,
     render.frame_url = frameUrl;
     render.image_url = frameUrl;
     await db.VideoJob.update(job.id, { image_url: frameUrl }).catch(() => {});
-    render.step = 'creator';
-    return save('creator');
+    render.step = 'still_qa';
+    return save('still_qa');
+  }
+
+  // Review the photo before any video money is spent on it. A photo that fails
+  // is rolled once more with the notes, then the job stops instead of animating
+  // something unusable.
+  if (render.step === 'still_qa') {
+    const imageUrl = render.image_url || job.image_url || '';
+    if (!imageUrl) {
+      render.step = 'still';
+      return save('still');
+    }
+
+    const state = render.qa?.still || {};
+    if (state.ok && state.for === imageUrl) {
+      render.step = 'creator';
+      return save('creator');
+    }
+
+    const verdict = await checkStill({ client, imageUrl, product });
+
+    if (verdict.ok) {
+      render.qa = { ...(render.qa || {}), still: { ok: true, for: imageUrl, issues: [] } };
+      render.step = 'creator';
+      return save('creator');
+    }
+
+    const attempts = (Number(state.attempts) || 0) + 1;
+    if (attempts >= 2) {
+      throw new Error(`The ad photo failed review: ${verdict.issues.join('; ')}.`);
+    }
+
+    render.qa = {
+      ...(render.qa || {}),
+      still: { ok: false, attempts, issues: verdict.issues, for: imageUrl },
+    };
+    render.image_url = '';
+    render.frame_url = '';
+    job.image_url = '';
+    await db.VideoJob.update(job.id, { image_url: '' }).catch(() => {});
+    render.step = 'still';
+    return save('still');
   }
 
   if (render.step === 'creator') {
     if (render.creator_clip_url) {
-      render.step = 'broll';
-      return save('broll');
+      render.step = 'clip_qa';
+      return save('clip_qa');
     }
 
     const frame = render.frame_url || job.image_url || creator?.avatar_image || '';
@@ -236,29 +286,18 @@ export async function advanceRender({ client, db, job, script, creator, product,
     const words = line.split(/\s+/).filter(Boolean).length;
     const seconds = words <= 14 ? 5 : MODELS.performance.seconds;
 
-    // The creator's other angles are sent as a custom element: three more views
-    // of the same face, so the clip cannot drift into a second person.
-    const angles = (Array.isArray(creator?.angle_images) ? creator.angle_images : [])
-      .filter(Boolean)
-      .slice(0, 3);
-    const elementLabel = angles.length > 0 ? '@Element1' : '';
+    // FLUX 3 Max animates the ad photo itself, so the face and the product come
+    // out of the frame that already passed review, not out of reference images.
+    const fixes = render.qa?.clip?.ok === false ? render.qa.clip.issues || [] : [];
 
-    // Kling 3.0 Omni (o3) takes the start frame as image_url, unlike the v3
-    // endpoints. Same shape for the pro and standard tiers.
     const input = {
-      prompt: performancePrompt({ creator, product, line, elementLabel, casting }),
+      prompt: performancePrompt({ creator, product, line, casting, fixes }),
       image_url: frame,
-      duration: String(seconds),
+      duration: seconds,
+      aspect_ratio: MODELS.performance.aspect_ratio,
+      resolution: MODELS.performance.resolution,
       generate_audio: true,
     };
-    if (angles.length > 0) {
-      input.elements = [
-        {
-          frontal_image_url: creator?.avatar_image || frame,
-          reference_image_urls: angles,
-        },
-      ];
-    }
 
     let clip;
     try {
@@ -269,11 +308,19 @@ export async function advanceRender({ client, db, job, script, creator, product,
         clip = await falRun(MODELS.performance.id, input, budget());
       }
     } catch (error) {
-      // The standard tier takes no custom elements, so the angles are dropped.
-      const plain = { ...input };
-      delete plain.elements;
+      // The backup model takes the same start frame, but wants the duration as
+      // a string and knows nothing about aspect or resolution fields.
       render.performance_model = MODELS.performance.fallback.id;
-      clip = await falRun(MODELS.performance.fallback.id, plain, budget());
+      clip = await falRun(
+        MODELS.performance.fallback.id,
+        {
+          prompt: input.prompt,
+          image_url: input.image_url,
+          duration: String(seconds),
+          generate_audio: true,
+        },
+        budget()
+      );
     }
 
     if (clip.pending) {
@@ -285,8 +332,63 @@ export async function advanceRender({ client, db, job, script, creator, product,
     render.creator_seconds = seconds;
     render.pending = null;
     spend(performanceCost(seconds, render.performance_model));
-    render.step = 'broll';
-    return save('broll');
+    render.step = 'clip_qa';
+    return save('clip_qa');
+  }
+
+  // Review the finished take before it is assembled: the file has to carry
+  // sound and stay vertical, and the first and last frame have to show the same
+  // person with the same product as the photo we started from. One more take is
+  // allowed, then the job stops rather than deliver a broken ad.
+  if (render.step === 'clip_qa') {
+    const clipUrl = render.creator_clip_url || '';
+    if (!clipUrl) {
+      render.step = 'creator';
+      return save('creator');
+    }
+
+    const state = render.qa?.clip || {};
+    if (state.ok && state.for === clipUrl) {
+      render.step = 'broll';
+      return save('broll');
+    }
+
+    const out = await inspectClip({
+      client,
+      videoUrl: clipUrl,
+      stillUrl: render.frame_url || render.image_url || job.image_url || '',
+      product,
+      request: render.pending?.kind === 'clip-check' ? render.pending.request : null,
+      waitMs: budget(),
+    });
+
+    if (out.pending) {
+      render.pending = { kind: 'clip-check', request: out.pending };
+      return save('clip_qa');
+    }
+
+    render.pending = null;
+    // The review reads the real length, so the finished ad reports it.
+    if (out.duration > 0) render.creator_seconds = Math.round(out.duration);
+
+    if (out.ok) {
+      render.qa = { ...(render.qa || {}), clip: { ok: true, for: clipUrl, issues: [] } };
+      render.step = 'broll';
+      return save('broll');
+    }
+
+    const attempts = (Number(state.attempts) || 0) + 1;
+    if (attempts >= 2) {
+      throw new Error(`The take failed review: ${out.issues.join('; ')}.`);
+    }
+
+    render.qa = {
+      ...(render.qa || {}),
+      clip: { ok: false, attempts, issues: out.issues, for: clipUrl },
+    };
+    render.creator_clip_url = '';
+    render.step = 'creator';
+    return save('creator');
   }
 
   if (render.step === 'broll') {
