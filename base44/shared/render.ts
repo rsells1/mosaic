@@ -74,6 +74,36 @@ const DELIVERY = {
   hype: 'Their delivery is high energy and upbeat, with a quick pace and big expression. ',
 };
 
+const VOICE_REGISTER = {
+  woman: 'female',
+  man: 'male',
+  nonbinary: 'gender-neutral',
+};
+
+const VOICE_AGE = {
+  '20s': 'in their early twenties',
+  '30s': 'in their thirties',
+  '40s': 'in their forties',
+  '50s': 'in their fifties',
+  '60s': 'in their sixties',
+};
+
+// The creator's own voice, spelled out for the video model. The take carries
+// the performance, so the voice is directed here rather than generated apart.
+export function voiceDirection(creator) {
+  const register = VOICE_REGISTER[creator?.gender] || '';
+  const age = VOICE_AGE[creator?.age_range] || '';
+  const timbre = creator?.voice_style || 'warm and conversational';
+
+  const who = register
+    ? `a ${register} voice${age ? ` ${age}` : ''}`
+    : age
+      ? `an adult voice ${age}`
+      : 'an adult voice';
+
+  return `Voice: ${who}, ${timbre} delivery, general American accent. That voice is the only voice in the ad and it stays identical from the first word to the last: no narrator, no separate voice-over, no change of pitch, timbre or accent mid-clip.`;
+}
+
 export function performancePrompt({ creator, product, line, casting, fixes }) {
   const energy = [
     creator?.gender,
@@ -82,7 +112,6 @@ export function performancePrompt({ creator, product, line, casting, fixes }) {
   ]
     .filter(Boolean)
     .join(' ');
-  const voice = creator?.voice_style || 'warm and conversational';
 
   // The opening frame already carries the face and the product, so the model
   // only has to keep them: no second person and no reference elements.
@@ -92,7 +121,7 @@ export function performancePrompt({ creator, product, line, casting, fixes }) {
   return [
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
     `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
-    `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They speak in a ${voice} English voice, natural and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
+    `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}${voiceDirection(creator)} They speak naturally and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
     'One continuous shot, no cuts, no camera moves, no on-screen text.',
     fixes?.length
       ? `An earlier take was rejected: ${fixes.join('; ')}. This take has to be free of all of that.`
