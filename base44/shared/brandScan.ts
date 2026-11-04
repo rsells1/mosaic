@@ -245,7 +245,9 @@ function findLogos(html, site, ld, brandHint) {
     if (inRegion(regions, index)) score += 3;
     if (isHomeLink(link, site)) score += 3;
     if (attrs.alt && (attrs.alt.toLowerCase().includes(hint) || attrs.alt === brandHint)) score += 1;
-    if (score >= 5) found.push({ url: url.href, score, text, origin: 'site header' });
+    if (score >= 5) {
+      found.push({ url: url.href, score, text, origin: 'site header', home: isHomeLink(link, site) });
+    }
   }
 
   for (const { svg, index, attrs } of inlineSvgs(html)) {
@@ -259,23 +261,29 @@ function findLogos(html, site, ld, brandHint) {
     if (/logo/i.test(text)) score += 5;
     if (isHomeLink(link, site)) score += 4;
     if (inRegion(regions, index) && !/icon/i.test(text)) score += 1;
-    if (score >= 5) found.push({ svg: cleanSvg(svg), score, text, origin: 'site header' });
+    if (score >= 5) {
+      found.push({ svg: cleanSvg(svg), score, text, origin: 'site header', home: isHomeLink(link, site) });
+    }
   }
 
   // Menus often hold customer logos that score almost as well as the real one, so
   // anything well below the best match has to name the brand to stay.
   const seen = new Set();
   const best = Math.max(0, ...found.map((item) => item.score));
+  const hasHomeLogo = found.some((item) => item.home);
   return found
     .sort((a, b) => b.score - a.score)
     .filter((item) => {
       const key = item.url || item.svg.slice(0, 400);
       if (seen.has(key)) return false;
       seen.add(key);
-      if (item.origin === 'structured data' || item.score >= best - 1) return true;
+      if (item.origin === 'structured data') return true;
+      // A logo that links home is the real one. Other logos in the header are not.
+      if (hasHomeLogo) return item.home;
+      if (item.score >= best - 1) return true;
       return item.score >= best - 3 && item.text.toLowerCase().includes(hint);
     })
-    .slice(0, 4)
+    .slice(0, 3)
     .map((item) => ({
       ...item,
       kind: logoKind(item.text),
@@ -457,7 +465,7 @@ export function pickPalette(css, meta) {
 /* ---------- fonts ---------- */
 
 const NOT_A_BRAND_FONT =
-  /(glyph|icon|videojs|clamp\(|calc\()|^[^a-z]|^(normal|bold|italic|inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf mono|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
+  /(glyph|icon|videojs|arabic|hebrew|thai|cjk|clamp\(|calc\()|^[^a-z]|^(normal|bold|italic|inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf mono|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
 
 const firstFamily = (stack) =>
   String(stack).split(',')[0].trim().replace(/^["']|["']$/g, '').replace(/!important/, '').trim();
@@ -634,7 +642,8 @@ function productFromPage(html, pageUrl) {
   const amount = offer?.price || meta['product:price:amount'] || '';
   const currency = offer?.priceCurrency || meta['product:price:currency'] || '';
   return {
-    name: decode(String(name)).slice(0, 160),
+    // Page titles usually end with the site name: "Oat Drink | Oatly".
+    name: decode(String(name)).split(/\s+[|–—]\s+/)[0].replace(/\s+-\s+Products?$/i, '').trim().slice(0, 160),
     price: amount ? `${currency ? `${currency} ` : ''}${amount}` : '',
     url: pageUrl,
     images: images.slice(0, 6),
