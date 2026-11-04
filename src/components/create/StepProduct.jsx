@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Image } from '@/components/ui/image';
@@ -22,7 +22,12 @@ const TABS = [
 const FAILED_LINK = "That link didn't load. Paste the product page URL, or upload photos instead.";
 
 export default function StepProduct({ product, onProduct, onNext }) {
-  const [tab, setTab] = useState('link');
+  // /create?brand=<id>&product=<index> comes from "Use in a video" on a brand kit.
+  const [linked] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return { brand: params.get('brand') || '', product: params.get('product') };
+  });
+  const [tab, setTab] = useState(linked.brand ? 'brand' : 'link');
   const [url, setUrl] = useState('');
   const [description, setDescription] = useState('');
   const [images, setImages] = useState([]);
@@ -50,7 +55,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
   const patch = (changes) => setDraft((prev) => ({ ...prev, ...changes }));
 
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: fetchBrands });
-  const [brandId, setBrandId] = useState('');
+  const [brandId, setBrandId] = useState(linked.brand);
   const activeBrand = brands.find((item) => item.id === brandId) || brands[0] || null;
 
   const applyBrandProduct = async (item) => {
@@ -61,8 +66,8 @@ export default function StepProduct({ product, onProduct, onNext }) {
       const created = await base44.entities.Product.create({
         title: item.name,
         source_url: item.url || activeBrand.website_url || '',
-        images: item.image ? [item.image] : [],
-        description: activeBrand.tagline || item.name,
+        images: item.images?.length ? item.images.slice(0, MAX_IMAGES) : item.image ? [item.image] : [],
+        description: item.description || activeBrand.tagline || item.name,
         brief: {
           benefits: activeBrand.key_claims || [],
           audience: activeBrand.audience || '',
@@ -80,6 +85,17 @@ export default function StepProduct({ product, onProduct, onNext }) {
       setBusy(false);
     }
   };
+
+  const appliedLink = useRef(false);
+  useEffect(() => {
+    if (appliedLink.current || product || linked.product === null || !activeBrand) return;
+    const item = activeBrand.products?.[Number(linked.product)];
+    if (activeBrand.id === linked.brand && item) {
+      appliedLink.current = true;
+      applyBrandProduct(item);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBrand, product]);
 
   const extract = async (payload) => {
     setBusy(true);
