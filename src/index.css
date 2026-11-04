@@ -309,6 +309,65 @@
   }
 }
 
+@keyframes cast-talk {
+  0%,
+  100% {
+    transform: scale(1.03) translateY(0);
+  }
+  50% {
+    transform: scale(1.03) translateY(-1.6px);
+  }
+}
+
+.cast-talk {
+  animation: cast-talk 0.85s ease-in-out infinite;
+}
+
+.cast-energy-calm .cast-talk {
+  animation-duration: 1.5s;
+}
+
+.cast-energy-hype .cast-talk {
+  animation-duration: 0.42s;
+}
+
+@keyframes cast-wave {
+  0%,
+  100% {
+    transform: scaleY(0.18);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.cast-wave {
+  animation: cast-wave 0.9s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@keyframes cast-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+.cast-breathe {
+  animation: cast-breathe 3.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cast-talk,
+  .cast-wave,
+  .cast-breathe {
+    animation: none;
+  }
+}
+
 .logo-tile-ink {
   fill: #121218;
 }
