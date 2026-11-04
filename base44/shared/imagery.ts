@@ -205,25 +205,34 @@ export async function generateImageAd({
   waitMs = 30000,
 }) {
   const creatorRef = angle || creator?.avatar_image || '';
-  const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean).slice(0, 2);
-  const refs = [creatorRef, ...photos].filter(Boolean);
-
-  const prompt = imageAdPrompt({
-    creator,
-    product,
-    brand,
-    headline,
-    caption_style,
-    hasProduct: photos.length > 0,
-  });
 
   let out;
   if (pending) {
     out = await falPoll(pending, waitMs);
   } else {
+    // The selected pack shot is what the ad is about, and shops often refuse a
+    // second fetch of their files, so the render works from our own copy.
+    const photo = (Array.isArray(product?.images) ? product.images : []).filter(Boolean)[0] || '';
+    const productRef = photo ? await storeFile(client, photo, `${name}-product`) : '';
+    const refs = [creatorRef, productRef].filter(Boolean);
+
+    const prompt = imageAdPrompt({
+      creator,
+      product,
+      brand,
+      headline,
+      caption_style,
+      hasProduct: Boolean(productRef),
+    });
+
     out = await falRun(
-      MODELS.edit.id,
-      { prompt, image_urls: refs, image_size: MODELS.edit.image_size, num_images: 1 },
+      MODELS.imageAd.id,
+      {
+        prompt,
+        image_urls: refs,
+        num_images: 1,
+        aspect_ratio: MODELS.imageAd.aspect_ratio,
+      },
       waitMs
     );
   }
@@ -233,6 +242,6 @@ export async function generateImageAd({
 
   return {
     url: await storeFile(client, out.url, name),
-    cost_usd: round(MODELS.edit.usd_per_image),
+    cost_usd: round(MODELS.imageAd.usd_per_image),
   };
 }
