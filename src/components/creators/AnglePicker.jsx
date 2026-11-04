@@ -1,6 +1,6 @@
 import { Image } from '@/components/ui/image';
 
-const ANGLE_LABELS = ['Front', '3/4 left', '3/4 right', 'Profile'];
+export const ANGLE_LABELS = ['Front', '3/4 left', '3/4 right', 'Profile'];
 
 export function creatorShots(creator) {
   if (!creator) return [];
