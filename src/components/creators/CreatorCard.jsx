@@ -89,7 +89,7 @@ export default function CreatorCard({
               {shots.length > 1 ? `${shots.length} shots · all go to the model` : 'More angles on the way'}
             </span>
           </div>
-          <AngleStrip creator={creator} />
+          <AngleStrip key={creator.id} creator={creator} />
         </div>
 
         <div className="flex min-w-0 flex-col gap-4">
