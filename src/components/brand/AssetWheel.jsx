@@ -27,10 +27,10 @@ export default function AssetWheel({ assets, wheel }) {
       style={{ flex: '999 1 560px', touchAction: 'pan-y', cursor: dragging ? 'grabbing' : 'grab' }}
     >
       <div
-        className="absolute left-4 right-4 top-4 flex flex-wrap items-center justify-between gap-2"
+        className="absolute left-4 right-4 top-4 flex flex-wrap items-center justify-end gap-2 sm:justify-between"
         style={{ zIndex: 2000 }}
       >
-        <span className="inline-flex items-center gap-2 rounded-chip border border-line bg-raised px-2.5 py-1.5 t-caption text-ink-muted">
+        <span className="hidden items-center gap-2 rounded-chip border border-line bg-raised px-2.5 py-1.5 t-caption text-ink-muted sm:inline-flex">
           <MoveHorizontal size={14} strokeWidth={1.75} />
           Drag to spin · click any asset
         </span>
