@@ -68,7 +68,12 @@ export function fitLine(text) {
 
 // The prompt is the whole direction: what the creator says and how they say
 // it. The model does the voice, the lip sync and the acting in one pass.
-export function performancePrompt({ creator, product, line, elementLabel }) {
+const DELIVERY = {
+  calm: 'Their delivery is calm and unhurried, with an even pace. ',
+  hype: 'Their delivery is high energy and upbeat, with a quick pace and big expression. ',
+};
+
+export function performancePrompt({ creator, product, line, elementLabel, casting }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -87,7 +92,7 @@ export function performancePrompt({ creator, product, line, elementLabel }) {
   return [
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
     `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
-    `${energy ? `${energy} energy. ` : ''}They speak in a ${voice} English voice, natural and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
+    `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They speak in a ${voice} English voice, natural and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
     'One continuous shot, no cuts, no camera moves, no on-screen text.',
     `They say: "${line}"`,
   ].join(' ');
@@ -102,7 +107,7 @@ const PHASE = {
 
 // Drives one job as far as the tick's time budget allows. Every finished file
 // is copied into Base44 storage immediately and its cost is added to the job.
-export async function advanceRender({ client, db, job, script, creator, product, brand, deadline }) {
+export async function advanceRender({ client, db, job, script, creator, product, brand, casting, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
   if (!render.step) render.step = job.image_url ? 'creator' : 'still';
   // Jobs started before the single-model pipeline may still sit on the old
@@ -198,6 +203,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
         script,
         brand,
         name,
+        setting: casting?.setting,
         waitMs: budget(),
       });
       if (frame.pending) {
@@ -240,7 +246,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
     // Kling 3.0 Omni (o3) takes the start frame as image_url, unlike the v3
     // endpoints. Same shape for the pro and standard tiers.
     const input = {
-      prompt: performancePrompt({ creator, product, line, elementLabel }),
+      prompt: performancePrompt({ creator, product, line, elementLabel, casting }),
       image_url: frame,
       duration: String(seconds),
       generate_audio: true,
