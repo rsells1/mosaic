@@ -1004,17 +1004,59 @@ export async function scanSite(site) {
   });
   const allCss = sheets.map((sheet) => sheet.css).join('\n');
 
-  let products = [];
-  if (platform === 'shopify') products = await shopifyProducts(origin, html);
-  if (!products.length && platform === 'woocommerce') products = await wooProducts(origin);
+  let catalog = [];
+  if (platform === 'shopify') catalog = await shopifyProducts(origin, html);
+  if (!catalog.length && platform === 'woocommerce') catalog = await wooProducts(origin);
 
   let pagesRead = 1 + sheets.length - 1;
+  const productTexts = [];
+
+  // Shop pages first: "best sellers", "new arrivals" and "shop all" is where a
+  // storefront puts the product photos it sells with.
+  const listingProducts = [];
+  const shopLinks = listingLinks(html, base).filter((link) =>
+    allowedBy(rules, new URL(link.url).pathname)
+  );
+  const listings = await Promise.all(
+    shopLinks.map(async (link) => {
+      const pathname = new URL(link.url).pathname;
+      if (platform === 'shopify') {
+        const fromCollection = await shopifyCollectionProducts(
+          origin,
+          pathname,
+          shopifyCurrency(html)
+        );
+        if (fromCollection.length) {
+          return { products: fromCollection, text: '', read: false, label: link.text };
+        }
+      }
+      const page = await fetchText(link.url).catch(() => null);
+      if (!page?.ok) return null;
+      return {
+        products: productsFromListing(page.text, page.url || link.url),
+        text: pageText(page.text).slice(0, 1200),
+        read: true,
+        label: link.text,
+      };
+    })
+  );
+  for (const listing of listings.filter(Boolean)) {
+    if (listing.read) pagesRead += 1;
+    if (listing.text) productTexts.push(`SHOP PAGE (${listing.label || 'store'}): ${listing.text}`);
+    const tag = listing.label ? listing.label.slice(0, 30) : '';
+    listingProducts.push(
+      ...listing.products.map((product) => ({ ...product, tags: tag ? [tag] : product.tags }))
+    );
+  }
+
+  let products = mergeProducts(listingProducts);
+
   const ldProducts = ld.filter((node) => ldType(node, 'Product'));
   if (!products.length && ldProducts.length) {
     const fromHome = productFromPage(html, base);
     if (fromHome) products.push(fromHome);
   }
-  const productTexts = [];
+
   if (products.length < 3) {
     const links = productLinks(html, base)
       .filter((link) => allowedBy(rules, new URL(link).pathname))
@@ -1025,9 +1067,13 @@ export async function scanSite(site) {
       pagesRead += 1;
       productTexts.push(pageText(page.text).slice(0, 1500));
       const product = productFromPage(page.text, links[index]);
-      if (product && !products.some((item) => item.name === product.name)) products.push(product);
+      if (product) products.push(product);
     });
+    products = mergeProducts(products);
   }
+
+  // The store catalog fills in whatever the shop pages did not show.
+  products = mergeProducts([...products, ...catalog]);
 
   const orgName =
     ld.find((node) => ldType(node, 'Organization'))?.name ||
