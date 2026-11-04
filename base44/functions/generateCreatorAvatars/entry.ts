@@ -11,6 +11,7 @@ function portraitPrompt(creator) {
     creator.tagline ? `They make videos about: ${creator.tagline}.` : '',
     creator.vibe ? `On-camera energy: ${creator.vibe}.` : '',
     'Natural window light, plain home or studio background, realistic skin texture, relaxed friendly expression, looking at the camera, chest-up framing.',
+    'Exactly one person in the frame, alone, hands not in shot. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face.',
     'No text, no logos, no watermarks, nothing with lettering in frame. Photorealistic, candid, not a studio headshot.',
   ]
     .filter(Boolean)

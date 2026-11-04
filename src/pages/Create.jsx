@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { base44 } from '@/api/base44Client';
 import Stepper from '@/components/Stepper';
+import ModeSwitch from '@/components/create/ModeSwitch';
 import StepProduct from '@/components/create/StepProduct';
 import StepStyle from '@/components/create/StepStyle';
 import StepVideos from '@/components/create/StepVideos';
@@ -45,7 +46,10 @@ export default function Create() {
 
   return (
     <div className="mx-auto max-w-[920px]">
-      <Stepper step={activeStep} />
+      <ModeSwitch mode="video" />
+      <div className="mt-5">
+        <Stepper step={activeStep} />
+      </div>
       <div className="mt-6 rounded-panel border border-line bg-raised p-5 md:p-8 lg:p-10">
         {activeStep === 1 ? (
           <StepProduct

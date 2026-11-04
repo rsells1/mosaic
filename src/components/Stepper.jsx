@@ -1,11 +1,11 @@
 import { Check } from 'lucide-react';
 
-const STEPS = ['Product', 'Style & creator', 'Videos'];
+const DEFAULT_STEPS = ['Product', 'Style & creator', 'Videos'];
 
-export default function Stepper({ step }) {
+export default function Stepper({ step, steps = DEFAULT_STEPS }) {
   return (
     <ol className="flex flex-wrap items-center gap-2 md:gap-3">
-      {STEPS.map((label, index) => {
+      {steps.map((label, index) => {
         const number = index + 1;
         const active = number === step;
         const done = number < step;
@@ -22,10 +22,14 @@ export default function Stepper({ step }) {
             >
               {done ? <Check size={13} strokeWidth={2.5} /> : number}
             </span>
-            <span className={`t-body-sm ${active ? 'text-ink' : 'text-ink-muted'} ${number === 2 ? 'hidden sm:inline' : ''}`}>
+            <span
+              className={`t-body-sm ${active ? 'text-ink' : 'text-ink-muted'} ${number === 2 ? 'hidden sm:inline' : ''}`}
+            >
               {label}
             </span>
-            {index < STEPS.length - 1 ? <span className="h-px w-4 bg-line md:w-8" aria-hidden="true" /> : null}
+            {index < steps.length - 1 ? (
+              <span className="h-px w-4 bg-line md:w-8" aria-hidden="true" />
+            ) : null}
           </li>
         );
       })}

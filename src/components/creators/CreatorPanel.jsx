@@ -7,6 +7,8 @@ import { errorMessage, invoke } from '@/lib/api';
 import { FORMAT_NAMES } from '@/lib/creators';
 import Btn from '@/components/Btn';
 
+const ANGLE_LABELS = ['Front', '3/4 left', '3/4 right', 'Profile'];
+
 export default function CreatorPanel({ creator, open, favorite, onFavorite, onClose }) {
   const navigate = useNavigate();
   const audioRef = useRef(null);
@@ -20,6 +22,8 @@ export default function CreatorPanel({ creator, open, favorite, onFavorite, onCl
   }, [creator?.id, creator?.voice_sample_url]);
 
   if (!creator) return null;
+
+  const shots = [creator.avatar_image, ...(creator.angle_images || [])].filter(Boolean);
 
   const preview = async () => {
     setError('');
@@ -116,6 +120,34 @@ export default function CreatorPanel({ creator, open, favorite, onFavorite, onCl
                 {(creator.recommended_formats || []).map((format) => FORMAT_NAMES[format] || format).join(', ') ||
                   'Any format'}
               </p>
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="t-caption text-ink-muted">Angles</p>
+                <p className="t-caption text-ink-muted">
+                  {shots.length > 1
+                    ? 'Every angle is sent to the model with your render.'
+                    : 'Angles are being generated.'}
+                </p>
+              </div>
+              <div className="mt-1.5 grid grid-cols-4 gap-2">
+                {shots.map((src, index) => (
+                  <div
+                    key={src}
+                    className="relative aspect-[9/16] overflow-hidden rounded-chip border border-line bg-tint"
+                  >
+                    <Image
+                      src={src}
+                      alt={`${creator.name}, angle ${index + 1}`}
+                      className="absolute inset-0 h-full w-full object-cover"
+                    />
+                    <span className="absolute inset-x-0 bottom-0 bg-[#121218]/72 py-0.5 text-center t-caption text-white">
+                      {ANGLE_LABELS[index] || 'Angle'}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
 
             <div className="rounded-card border border-line bg-canvas p-3">

@@ -7,6 +7,7 @@ import { FILTER_GROUPS, matchesFilters } from '@/lib/creators';
 import CreatorCard from '@/components/creators/CreatorCard';
 import CreatorFilters from '@/components/creators/CreatorFilters';
 import CreatorPanel from '@/components/creators/CreatorPanel';
+import AngleBuilder from '@/components/creators/AngleBuilder';
 import Btn from '@/components/Btn';
 
 const emptyFilters = Object.fromEntries(FILTER_GROUPS.map((group) => [group.key, []]));
@@ -64,9 +65,12 @@ export default function Creators() {
             for a real person.
           </p>
         </div>
-        <Btn as={Link} to="/create">
-          Create an ad
-        </Btn>
+        <div className="flex flex-wrap items-center gap-3">
+          <AngleBuilder />
+          <Btn as={Link} to="/create">
+            Create an ad
+          </Btn>
+        </div>
       </header>
 
       <div className="flex flex-wrap items-center gap-3">

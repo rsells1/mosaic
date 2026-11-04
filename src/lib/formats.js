@@ -35,6 +35,7 @@ export const PACKS = [
 ];
 
 export const CREDITS_PER_VIDEO = 10;
+export const CREDITS_PER_IMAGE = 4;
 
 export const STATUS_LABELS = {
   draft: 'Draft',

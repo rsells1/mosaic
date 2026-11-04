@@ -12,6 +12,7 @@ import Pricing from '@/pages/Pricing';
 import AppShell from '@/components/AppShell';
 import Projects from '@/pages/Projects';
 import Create from '@/pages/Create';
+import CreateImage from '@/pages/CreateImage';
 import ProjectDetail from '@/pages/ProjectDetail';
 import Credits from '@/pages/Credits';
 import Settings from '@/pages/Settings';
@@ -55,6 +56,7 @@ const AuthenticatedApp = () => {
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:id" element={<ProjectDetail />} />
         <Route path="/create" element={<Create />} />
+        <Route path="/create/image" element={<CreateImage />} />
         <Route path="/creators" element={<Creators />} />
         <Route path="/brand-kits" element={<BrandKits />} />
         <Route path="/library" element={<Library />} />

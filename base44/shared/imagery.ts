@@ -32,7 +32,7 @@ export function ugcFramePrompt({ creator, product, script, brand, hasCreator, ha
     'Chest-up framing, camera slightly above eye level, they are mid-sentence looking straight into the lens, mouth relaxed and open, natural blink, real skin texture.',
     'Setting: a real, lived-in home interior with soft daylight from one side and a gentle shadow on the wall. Slightly imperfect and candid, not a studio.',
     'Photorealistic, phone camera look, natural colour, light grain.',
-    'Exactly one person in the frame, standing alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
+    'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -119,8 +119,9 @@ export function anglePrompt(creator, kind) {
     'Keep this exact individual: identical face, eyes, nose, mouth, hair, skin tone, build and clothing. Do not restyle, beautify, age or otherwise change who this is.',
     creator?.vibe ? `On-camera energy: ${creator.vibe}.` : '',
     ANGLE_TURN[kind] || ANGLE_TURN.three_quarter_left,
-    'Same plain home background and same soft natural window light as the reference, vertical 9:16, chest-up framing, relaxed friendly expression, realistic skin texture, phone camera look.',
-    'One person only, alone in the frame. No phone, no phone case, no mirror, no reflection, no second person, no duplicated face, no extra hands. No text, no logos, no watermark.',
+    'Same plain home background and same soft natural window light as the reference, vertical 9:16, head and shoulders only, relaxed friendly expression, realistic skin texture, phone camera look.',
+    'Their hands and arms are out of frame and nothing is held in front of them.',
+    'One person only, alone in the frame. Nothing else appears in the picture: no phone, no phone case, no hand, no arm, no mirror, no reflection, no second person, no duplicated face. No text, no logos, no watermark.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -185,7 +186,7 @@ export function imageAdPrompt({ creator, product, brand, headline, caption_style
     words
       ? `The frame carries one headline, rendered as real typography: "${words}". Spell every word exactly as written, letter for letter, and add no other words anywhere. Bold condensed sans-serif, white, all caps, tight tracking, two lines at most, soft drop shadow so it stays readable. ${CAPTION_PLACE[caption_style] || CAPTION_PLACE.top}`
       : 'No text, no captions, no letters or numbers anywhere in the frame.',
-    'Exactly one person in the frame, standing alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No logos, no watermarks, no collage, no split screen.',
+    'Exactly one person in the frame, standing alone. The only thing in their hand is the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, no hand or arm crossing the bottom corners. No logos, no watermarks, no collage, no split screen.',
   ]
     .filter(Boolean)
     .join(' ');
