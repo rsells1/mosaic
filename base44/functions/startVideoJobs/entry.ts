@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { CREDITS_PER_VIDEO, getBalance, isUnlimited } from '../../shared/credits.ts';
+import { readCasting, readSeconds } from '../../shared/casting.ts';
 
 export default async function (req) {
   try {
@@ -17,6 +18,15 @@ export default async function (req) {
       .get(projectId)
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
     if (!project) return Response.json({ error: 'Project not found.' }, { status: 404 });
+
+    // Length and direction can still change right up to the moment the videos start.
+    const patch = {};
+    if (data.casting) patch.casting = readCasting(data.casting);
+    if (data.target_seconds) patch.target_seconds = readSeconds(data.target_seconds);
+    if (Object.keys(patch).length > 0) {
+      Object.assign(project, patch);
+      await db.Project.update(projectId, patch);
+    }
 
     const scriptPage = await db.Script.filter({ id: { $in: scriptIds } }, { limit: 4 });
     const scripts = Array.isArray(scriptPage) ? scriptPage : scriptPage.items || [];

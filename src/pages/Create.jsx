@@ -15,7 +15,7 @@ export default function Create() {
     () => new URLSearchParams(window.location.search).get('creator') || ''
   );
   // Direction from the casting page: /create?creator=&line=&energy=&setting=
-  const [casting] = useState(() => {
+  const [casting, setCasting] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return {
       line: (params.get('line') || '').slice(0, 120),
@@ -25,6 +25,7 @@ export default function Create() {
   });
   const [project, setProject] = useState(null);
   const [scripts, setScripts] = useState([]);
+  const [seconds, setSeconds] = useState(10);
 
   // /create?image=<image ad> starts a video project from a picture already made.
   const [imageAdId] = useState(
@@ -105,6 +106,9 @@ export default function Create() {
             creatorId={creatorId}
             accent={accent}
             casting={casting}
+            onCasting={(patch) => setCasting((prev) => ({ ...prev, ...patch }))}
+            seconds={seconds}
+            onSeconds={setSeconds}
             imageAdId={startFrameId}
             onSelect={(patch) => {
               if (patch.format) setFormat(patch.format);

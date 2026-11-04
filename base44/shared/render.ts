@@ -67,6 +67,52 @@ export function fitLine(text) {
   return kept.join(' ').trim();
 }
 
+const MAX_AD_SECONDS = 30;
+const SHORT_CLIP_SECONDS = 5;
+
+export function targetSeconds(project) {
+  const value = Math.round(Number(project?.target_seconds) || 10);
+  const clamped = Math.min(MAX_AD_SECONDS, Math.max(SHORT_CLIP_SECONDS, value));
+  return Math.round(clamped / 5) * 5;
+}
+
+// The performance model returns 10s takes, so a longer ad is several takes of
+// the same performance merged into one file, with a 5s tail when the length
+// ends in five.
+function clipLengths(total) {
+  const lengths = [];
+  let left = total;
+  while (left > 0) {
+    if (left >= MODELS.performance.seconds) {
+      lengths.push(MODELS.performance.seconds);
+      left -= MODELS.performance.seconds;
+    } else {
+      lengths.push(SHORT_CLIP_SECONDS);
+      left = 0;
+    }
+  }
+  return lengths;
+}
+
+// Spreads the spoken copy across the takes so each one carries its share.
+export function splitLine(text, lengths) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return lengths.map(() => '');
+  const total = lengths.reduce((sum, value) => sum + value, 0) || 1;
+  const parts = [];
+  let cursor = 0;
+  lengths.forEach((length, index) => {
+    const share =
+      index === lengths.length - 1
+        ? words.length - cursor
+        : Math.round((words.length * length) / total);
+    const safe = Math.max(0, share);
+    parts.push(words.slice(cursor, cursor + safe).join(' '));
+    cursor += safe;
+  });
+  return parts;
+}
+
 // The prompt is the whole direction: what the creator says and how they say
 // it. The model does the voice, the lip sync and the acting in one pass.
 const DELIVERY = {
@@ -104,7 +150,7 @@ export function voiceDirection(creator) {
   return `Voice: ${who}, ${timbre} delivery, general American accent. That voice is the only voice in the ad and it stays identical from the first word to the last: no narrator, no separate voice-over, no change of pitch, timbre or accent mid-clip.`;
 }
 
-export function performancePrompt({ creator, product, line, casting, fixes }) {
+export function performancePrompt({ creator, product, line, casting, fixes, part }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -118,15 +164,24 @@ export function performancePrompt({ creator, product, line, casting, fixes }) {
   const identity =
     'The only person in shot is the one from the opening frame: same face, same hair, same skin tone, same build.';
 
+  // A guided prompt from the user: what they want the creator to do on camera.
+  const direction = String(casting?.direction || '').trim();
+
   return [
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
     `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
     `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}${voiceDirection(creator)} They speak naturally and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
+    part && part.total > 1
+      ? `This is part ${part.index} of ${part.total} of one continuous take: it carries on the same performance, same framing, same voice and energy as the part before it.`
+      : '',
+    direction ? `Stage direction to follow: ${direction}.` : '',
     'One continuous shot, no cuts, no camera moves, no on-screen text.',
     fixes?.length
       ? `An earlier take was rejected: ${fixes.join('; ')}. This take has to be free of all of that.`
       : '',
-    `They say: "${line}"`,
+    line
+      ? `They say: "${line}"`
+      : 'They say nothing in this part: they hold the product up to the camera and react to it, no speech, no voice-over.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -143,7 +198,7 @@ const PHASE = {
 
 // Drives one job as far as the tick's time budget allows. Every finished file
 // is copied into Base44 storage immediately and its cost is added to the job.
-export async function advanceRender({ client, db, job, script, creator, product, brand, casting, deadline }) {
+export async function advanceRender({ client, db, job, script, creator, product, brand, casting, project, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
   if (!render.step) render.step = job.image_url ? 'still_qa' : 'still';
   // Jobs started before the single-model pipeline may still sit on the old
@@ -302,7 +357,13 @@ export async function advanceRender({ client, db, job, script, creator, product,
   }
 
   if (render.step === 'creator') {
-    if (render.creator_clip_url) {
+    // A long ad is several 10s takes of the same performance, merged later.
+    const lengths = clipLengths(targetSeconds(project));
+    const clips = Array.isArray(render.creator_clips) ? [...render.creator_clips] : [];
+
+    if (clips.length >= lengths.length) {
+      render.creator_clip_url = clips[0];
+      render.creator_seconds = lengths.reduce((sum, value) => sum + value, 0);
       render.step = 'clip_qa';
       return save('clip_qa');
     }
@@ -310,17 +371,26 @@ export async function advanceRender({ client, db, job, script, creator, product,
     const frame = render.frame_url || job.image_url || creator?.avatar_image || '';
     if (!frame) throw new Error('That ad has no photo to animate.');
 
-    const line = fitLine(scriptText(script)) || `You have to try ${product?.title || 'this'}.`;
-    // A short hook only needs the 5s clip; a fuller line gets the 10s one.
-    const words = line.split(/\s+/).filter(Boolean).length;
-    const seconds = words <= 14 ? 5 : MODELS.performance.seconds;
+    // One take for a short ad; the copy is split across takes for a long one.
+    const index = clips.length;
+    const seconds = lengths[index];
+    const spoken = lengths.length > 1 ? scriptText(script) : fitLine(scriptText(script));
+    const parts = splitLine(spoken, lengths);
+    const line = parts[index] || (index === 0 ? `You have to try ${product?.title || 'this'}.` : '');
 
     // FLUX 3 Max animates the ad photo itself, so the face and the product come
     // out of the frame that already passed review, not out of reference images.
     const fixes = render.qa?.clip?.ok === false ? render.qa.clip.issues || [] : [];
 
     const input = {
-      prompt: performancePrompt({ creator, product, line, casting, fixes }),
+      prompt: performancePrompt({
+        creator,
+        product,
+        line,
+        casting,
+        fixes,
+        part: { index: index + 1, total: lengths.length },
+      }),
       image_url: frame,
       duration: seconds,
       aspect_ratio: MODELS.performance.aspect_ratio,
@@ -330,7 +400,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     let clip;
     try {
-      if (render.pending?.kind === 'creator') {
+      if (render.pending?.kind === `creator-${index}`) {
         clip = await falPoll(render.pending.request, budget());
       } else {
         render.performance_model = MODELS.performance.id;
@@ -353,14 +423,17 @@ export async function advanceRender({ client, db, job, script, creator, product,
     }
 
     if (clip.pending) {
-      render.pending = { kind: 'creator', request: clip.pending };
+      render.pending = { kind: `creator-${index}`, request: clip.pending };
       return save('creator');
     }
 
-    render.creator_clip_url = await storeFile(client, clip.url, `${job.id}-creator`);
-    render.creator_seconds = seconds;
+    clips.push(await storeFile(client, clip.url, `${job.id}-creator-${index + 1}`));
+    render.creator_clips = clips;
+    render.creator_seconds = lengths.slice(0, clips.length).reduce((sum, value) => sum + value, 0);
     render.pending = null;
     spend(performanceCost(seconds, render.performance_model));
+    if (clips.length < lengths.length) return save('creator');
+    render.creator_clip_url = clips[0];
     render.step = 'clip_qa';
     return save('clip_qa');
   }
@@ -404,7 +477,9 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     render.pending = null;
     // The review reads the real length, so the finished ad reports it.
-    if (out.duration > 0) render.creator_seconds = Math.round(out.duration);
+    if (out.duration > 0 && (render.creator_clips || []).length <= 1) {
+      render.creator_seconds = Math.round(out.duration);
+    }
 
     if (out.ok) {
       render.qa = { ...(render.qa || {}), clip: { ok: true, for: clipUrl, issues: [] } };
@@ -422,6 +497,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
       clip: { ok: false, attempts, issues: out.issues, for: clipUrl },
     };
     render.creator_clip_url = '';
+    render.creator_clips = [];
     render.step = 'creator';
     return save('creator');
   }
@@ -484,12 +560,15 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
   // assemble
   const broll = Array.isArray(render.broll_urls) ? render.broll_urls : [];
-  const creatorClip = render.creator_clip_url || '';
+  const creatorClips =
+    Array.isArray(render.creator_clips) && render.creator_clips.length > 0
+      ? render.creator_clips
+      : [render.creator_clip_url].filter(Boolean);
   const firstScene = (Array.isArray(script?.scenes) ? script.scenes : [])[0];
   const order =
     firstScene?.type === 'broll' && broll.length > 0
-      ? [broll[0], creatorClip, ...broll.slice(1)]
-      : [creatorClip, ...broll];
+      ? [broll[0], ...creatorClips, ...broll.slice(1)]
+      : [...creatorClips, ...broll];
   const clips = order.filter(Boolean);
 
   if (clips.length === 0) throw new Error('That script has no scenes to render.');

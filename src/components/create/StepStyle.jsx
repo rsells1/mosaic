@@ -8,6 +8,7 @@ import Btn from '@/components/Btn';
 import FormatDiagram from '@/components/format/FormatDiagram';
 import CreatorTile from '@/components/create/CreatorTile';
 import ScriptCard from '@/components/create/ScriptCard';
+import DirectionPanel from '@/components/create/DirectionPanel';
 import ErrorLine from '@/components/create/ErrorLine';
 
 export default function StepStyle({
@@ -16,6 +17,9 @@ export default function StepStyle({
   creatorId,
   accent,
   casting,
+  onCasting,
+  seconds,
+  onSeconds,
   imageAdId,
   onSelect,
   project,
@@ -74,6 +78,7 @@ export default function StepStyle({
         format,
         creator_id: creatorId,
         casting,
+        target_seconds: seconds,
         image_ad_id: imageAdId || '',
       });
       onScriptsReady(result.project, result.scripts);
@@ -95,6 +100,8 @@ export default function StepStyle({
       await invoke('startVideoJobs', {
         project_id: project.id,
         script_ids: selected.map((script) => script.id),
+        casting,
+        target_seconds: seconds,
       });
       queryClient.invalidateQueries({ queryKey: ['account'] });
       onNext();
@@ -196,6 +203,14 @@ export default function StepStyle({
           </p>
         </section>
       ) : null}
+
+      <DirectionPanel
+        casting={casting}
+        onCasting={onCasting}
+        seconds={seconds}
+        onSeconds={onSeconds}
+        disabled={busy}
+      />
 
       {casting?.line || casting?.energy || casting?.setting ? (
         <section className="rounded-card border border-line bg-canvas px-4 py-3">

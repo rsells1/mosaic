@@ -37,6 +37,12 @@
       "default": "9:16",
       "title": "Aspect ratio"
     },
+    "target_seconds": {
+      "type": "number",
+      "default": 10,
+      "title": "Length (seconds)",
+      "description": "How long each finished video should be. Long ads are built from several takes merged into one file."
+    },
     "frame_url": {
       "type": "string",
       "title": "Opening frame",
@@ -62,7 +68,7 @@
     "casting": {
       "type": "object",
       "title": "Casting",
-      "description": "Direction from the casting page: the auditioned line, energy and setting",
+      "description": "Direction for the creator: the auditioned line, energy, setting, and any guided prompt from the user",
       "properties": {
         "line": {
           "type": "string"
@@ -72,6 +78,11 @@
         },
         "setting": {
           "type": "string"
+        },
+        "direction": {
+          "type": "string",
+          "title": "Direction",
+          "description": "What the user wants the creator to do on camera, passed to the video model"
         }
       }
     }
