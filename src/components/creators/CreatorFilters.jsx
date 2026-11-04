@@ -1,11 +1,11 @@
 import { FILTER_GROUPS } from '@/lib/creators';
 
-export default function CreatorFilters({ filters, onToggle, onClear }) {
+export default function CreatorFilters({ groups = FILTER_GROUPS, filters, onToggle, onClear }) {
   const activeCount = Object.values(filters).reduce((sum, list) => sum + list.length, 0);
 
   return (
     <div className="space-y-4">
-      {FILTER_GROUPS.map((group) => (
+      {groups.map((group) => (
         <div key={group.key}>
           <p className="t-caption text-ink-muted">{group.label}</p>
           <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto pb-1">
@@ -19,7 +19,7 @@ export default function CreatorFilters({ filters, onToggle, onClear }) {
                   onClick={() => onToggle(group.key, option.value)}
                   className={`shrink-0 rounded-chip border px-2.5 py-1 t-caption transition-colors ${
                     active
-                      ? 'border-transparent bg-ink text-white'
+                      ? 'border-transparent bg-ink text-canvas'
                       : 'border-line bg-raised text-ink-muted hover:text-ink'
                   }`}
                 >
