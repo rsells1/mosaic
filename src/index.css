@@ -254,6 +254,61 @@
   background-size: 22px 22px;
 }
 
+:root,
+[data-theme="light"] {
+  --reel-name: rgba(18, 18, 24, 0.2);
+  --reel-floor: rgba(18, 18, 24, 0.14);
+  --reel-shadow-front: 0 24px 56px rgba(18, 18, 24, 0.22);
+  --reel-shadow-back: 0 12px 32px rgba(18, 18, 24, 0.16);
+}
+
+[data-theme="dark"] {
+  --reel-name: rgba(245, 244, 240, 0.2);
+  --reel-floor: rgba(0, 0, 0, 0.7);
+  --reel-shadow-front: 0 30px 70px rgba(0, 0, 0, 0.6);
+  --reel-shadow-back: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+
+.reel-bigname {
+  color: transparent;
+  -webkit-text-stroke: 1.5px var(--reel-name);
+}
+
+@keyframes reel-live {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.reel-live {
+  animation: reel-live 1.2s ease-in-out infinite;
+}
+
+@keyframes reel-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.reel-shimmer {
+  background: linear-gradient(90deg, transparent, var(--tint), transparent);
+  animation: reel-shimmer 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reel-live,
+  .reel-shimmer {
+    animation: none;
+  }
+}
+
 .logo-tile-ink {
   fill: #121218;
 }
