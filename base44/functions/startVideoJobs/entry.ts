@@ -1,5 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { CREDITS_PER_VIDEO, getBalance } from '../../shared/credits.ts';
+import { CREDITS_PER_VIDEO, getBalance, isUnlimited } from '../../shared/credits.ts';
 
 export default async function (req) {
   try {
@@ -24,9 +24,11 @@ export default async function (req) {
       return Response.json({ error: 'Pick at least one script.' }, { status: 400 });
     }
 
+    const user = await base44.auth.me().catch(() => null);
+    const unlimited = isUnlimited(user);
     const cost = scripts.length * CREDITS_PER_VIDEO;
     const balance = await getBalance(base44.asServiceRole);
-    if (balance < cost) {
+    if (!unlimited && balance < cost) {
       return Response.json(
         { error: `You need ${cost} credits for ${scripts.length} videos.`, balance },
         { status: 400 }
@@ -45,18 +47,20 @@ export default async function (req) {
       }))
     );
 
-    await db.CreditLedger.bulkCreate(
-      jobs.map((job) => ({
-        delta: -CREDITS_PER_VIDEO,
-        reason: 'reserve',
-        job_id: job.id,
-        note: 'Reserved for one video',
-      }))
-    );
+    if (!unlimited) {
+      await db.CreditLedger.bulkCreate(
+        jobs.map((job) => ({
+          delta: -CREDITS_PER_VIDEO,
+          reason: 'reserve',
+          job_id: job.id,
+          note: 'Reserved for one video',
+        }))
+      );
+    }
 
     await db.Project.update(projectId, { status: 'generating' });
 
-    return Response.json({ jobs, balance: balance - cost });
+    return Response.json({ jobs, balance: unlimited ? balance : balance - cost });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }

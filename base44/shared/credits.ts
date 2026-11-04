@@ -1,6 +1,15 @@
 export const CREDITS_PER_VIDEO = 10;
 export const FREE_CREDITS = 30;
 
+// Accounts with unlimited credits: never blocked by a balance and never
+// written to the ledger.
+export const UNLIMITED_EMAILS = ['sellsronald@gmail.com'];
+
+export function isUnlimited(user) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  return email !== '' && UNLIMITED_EMAILS.includes(email);
+}
+
 export async function rows(client, name, limit = 400) {
   const res = await client.entities[name].filter({}, { limit });
   return Array.isArray(res) ? res : res?.items || [];

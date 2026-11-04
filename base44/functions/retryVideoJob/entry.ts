@@ -1,5 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { CREDITS_PER_VIDEO, getBalance } from '../../shared/credits.ts';
+import { CREDITS_PER_VIDEO, getBalance, isUnlimited } from '../../shared/credits.ts';
 
 export default async function (req) {
   try {
@@ -18,8 +18,10 @@ export default async function (req) {
       return Response.json({ error: 'Only a failed video can be retried.' }, { status: 400 });
     }
 
+    const user = await base44.auth.me().catch(() => null);
+    const unlimited = isUnlimited(user);
     const balance = await getBalance(base44.asServiceRole);
-    if (balance < CREDITS_PER_VIDEO) {
+    if (!unlimited && balance < CREDITS_PER_VIDEO) {
       return Response.json(
         { error: `You need ${CREDITS_PER_VIDEO} credits to try again.`, balance },
         { status: 400 }
@@ -36,16 +38,21 @@ export default async function (req) {
       cost_usd: 0,
     });
 
-    await db.CreditLedger.create({
-      delta: -CREDITS_PER_VIDEO,
-      reason: 'reserve',
-      job_id: jobId,
-      note: 'Reserved for a retry',
-    });
+    if (!unlimited) {
+      await db.CreditLedger.create({
+        delta: -CREDITS_PER_VIDEO,
+        reason: 'reserve',
+        job_id: jobId,
+        note: 'Reserved for a retry',
+      });
+    }
 
     await db.Project.update(job.project_id, { status: 'generating' });
 
-    return Response.json({ job: updated, balance: balance - CREDITS_PER_VIDEO });
+    return Response.json({
+      job: updated,
+      balance: unlimited ? balance : balance - CREDITS_PER_VIDEO,
+    });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }

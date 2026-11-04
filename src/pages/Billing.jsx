@@ -44,7 +44,7 @@ export default function Billing() {
 
       <div className="grid gap-3 sm:grid-cols-3">
         {[
-          ['Balance', `${balance} credits`],
+          ['Balance', account?.unlimited ? 'Unlimited' : `${balance} credits`],
           ['Used', `${spent} credits`],
           ['Entries', String(ledger.length)],
         ].map(([label, value]) => (

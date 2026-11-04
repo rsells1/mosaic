@@ -14,7 +14,7 @@ const navClass = ({ isActive }) =>
 export default function AppShell() {
   const { data } = useAccount();
   const balance = data?.balance;
-  const low = typeof balance === 'number' && balance < 20;
+  const low = !data?.unlimited && typeof balance === 'number' && balance < 20;
 
   return (
     <div className="min-h-screen bg-canvas">

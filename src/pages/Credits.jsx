@@ -17,6 +17,7 @@ export default function Credits() {
   });
 
   const balance = account?.balance ?? 0;
+  const unlimited = Boolean(account?.unlimited);
 
   return (
     <div className="space-y-10">
@@ -28,10 +29,14 @@ export default function Credits() {
       <section className="flex flex-wrap items-end justify-between gap-4 rounded-panel border border-line bg-raised p-6">
         <div>
           <p className="t-caption text-ink-muted">Balance</p>
-          <p className="mt-2 t-h1 text-ink">{balance} credits</p>
+          <p className="mt-2 t-h1 text-ink">{unlimited ? 'Unlimited' : `${balance} credits`}</p>
         </div>
         <p className="t-body-sm text-ink-muted">
-          That is about {Math.floor(balance / 10)} {Math.floor(balance / 10) === 1 ? 'video' : 'videos'}.
+          {unlimited
+            ? 'Your account never runs out of credits.'
+            : `That is about ${Math.floor(balance / 10)} ${
+                Math.floor(balance / 10) === 1 ? 'video' : 'videos'
+              }.`}
         </p>
       </section>
 

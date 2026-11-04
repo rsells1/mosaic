@@ -1,5 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { CREDITS_PER_VIDEO, getBalance } from '../../shared/credits.ts';
+import { CREDITS_PER_VIDEO, getBalance, isUnlimited } from '../../shared/credits.ts';
 
 export default async function (req) {
   try {
@@ -15,8 +15,10 @@ export default async function (req) {
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
     if (!script) return Response.json({ error: 'Script not found.' }, { status: 404 });
 
+    const user = await base44.auth.me().catch(() => null);
+    const unlimited = isUnlimited(user);
     const balance = await getBalance(base44.asServiceRole);
-    if (balance < CREDITS_PER_VIDEO) {
+    if (!unlimited && balance < CREDITS_PER_VIDEO) {
       return Response.json(
         { error: `You need ${CREDITS_PER_VIDEO} credits to make another video.`, balance },
         { status: 400 }
@@ -37,16 +39,22 @@ export default async function (req) {
       started_at: new Date().toISOString(),
     });
 
-    await db.CreditLedger.create({
-      delta: -CREDITS_PER_VIDEO,
-      reason: 'reserve',
-      job_id: job.id,
-      note: 'Reserved for another hook',
-    });
+    if (!unlimited) {
+      await db.CreditLedger.create({
+        delta: -CREDITS_PER_VIDEO,
+        reason: 'reserve',
+        job_id: job.id,
+        note: 'Reserved for another hook',
+      });
+    }
 
     await db.Project.update(script.project_id, { status: 'generating' });
 
-    return Response.json({ job, script: swapped, balance: balance - CREDITS_PER_VIDEO });
+    return Response.json({
+      job,
+      script: swapped,
+      balance: unlimited ? balance : balance - CREDITS_PER_VIDEO,
+    });
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }

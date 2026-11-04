@@ -23,12 +23,20 @@ export default async function (req) {
       error_message: 'Rendering stopped before this video finished.',
     });
 
-    await db.CreditLedger.create({
-      delta: CREDITS_PER_VIDEO,
-      reason: 'refund',
-      job_id: jobId,
-      note: 'Refund for a failed render',
-    });
+    // Only refund what was actually set aside — unlimited accounts reserve nothing.
+    const reserved = await db.CreditLedger.filter(
+      { job_id: jobId, reason: 'reserve' },
+      { limit: 1 }
+    );
+    const reserveRows = Array.isArray(reserved) ? reserved : reserved?.items || [];
+    if (reserveRows.length > 0) {
+      await db.CreditLedger.create({
+        delta: CREDITS_PER_VIDEO,
+        reason: 'refund',
+        job_id: jobId,
+        note: 'Refund for a failed render',
+      });
+    }
 
     const balance = await getBalance(base44.asServiceRole);
 
