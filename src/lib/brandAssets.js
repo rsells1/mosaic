@@ -74,7 +74,13 @@ export function brandAssets(brand) {
     };
   });
 
-  const logos = (brand.logos || []).map((logo, index) => ({
+  // Kits scanned before logos became a list only hold logo_url.
+  const logoList = brand.logos?.length
+    ? brand.logos
+    : brand.logo_url
+      ? [{ url: brand.logo_url, name: 'Logo', kind: 'primary', source: 'site' }]
+      : [];
+  const logos = logoList.map((logo, index) => ({
     id: `logo-${index}-${logo.url}`,
     ref: { field: 'logos', index },
     type: 'logo',
