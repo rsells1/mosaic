@@ -152,10 +152,17 @@ export default async function (req) {
     const products = scan.products
       .map((product) => ({ ...product, image: product.images[0] || '' }))
       .filter(notDismissed);
-
     const fontDetails = scan.fonts.filter((font) => !dismissed.has(font.family));
 
     const old = existing || {};
+    // A store can refuse a rescan (rate limits, bot blocks). When it does, the
+    // products the kit already found are kept instead of being wiped.
+    const keptProducts =
+      products.length > 0
+        ? keepUploads(old.products)
+        : Array.isArray(old.products)
+          ? old.products
+          : [];
     const record = {
       name: old.name || String(writing?.name || scan.orgName || scan.host).slice(0, 120),
       website_url: scan.url,
@@ -163,7 +170,7 @@ export default async function (req) {
       icons: dedupeBy([...keepUploads(old.icons), ...icons], 'url'),
       palette: dedupeBy([...keepUploads(old.palette), ...palette], 'hex'),
       font_details: dedupeBy([...keepUploads(old.font_details), ...fontDetails], 'family'),
-      products: dedupeBy([...keepUploads(old.products), ...products], 'name'),
+      products: dedupeBy([...keptProducts, ...products], 'name'),
       images: dedupeBy(
         [...keepUploads(old.images), ...scan.images.filter(notDismissed)],
         'url'
