@@ -248,7 +248,7 @@ function findLogos(html, site, ld, brandHint) {
     if (!url) continue;
     const link = parentLink(html, index);
     const text = `${url.pathname} ${attrs.alt || ''} ${attrs.class || ''} ${attrs.id || ''} ${linkText(link)}`;
-    if (NOT_OUR_LOGO.test(text)) continue;
+    if (NOT_OUR_LOGO.test(text) || NOT_A_BRAND_ICON.test(text)) continue;
     let score = 0;
     if (/logo/i.test(text)) score += 5;
     if (inRegion(regions, index)) score += 3;
