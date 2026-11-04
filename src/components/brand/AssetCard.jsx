@@ -1,5 +1,70 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Package, Sparkles } from 'lucide-react';
+
+const PAPER = '#F5F4F0';
+const INK = '#121218';
+const groundCache = new Map();
+
+// Scanned logos and icons are often white on transparent, and the file doesn't say so.
+// Samples the image and returns the ground it can be seen on, or '' if it can't be read
+// (the host doesn't allow it, or the image fills its own background).
+function readGround(url) {
+  if (groundCache.has(url)) return groundCache.get(url);
+  const pending = new Promise((resolve) => {
+    const image = new window.Image();
+    image.crossOrigin = 'anonymous';
+    image.onerror = () => resolve('');
+    image.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = 32;
+        canvas.height = 32;
+        const context = canvas.getContext('2d', { willReadFrequently: true });
+        context.drawImage(image, 0, 0, 32, 32);
+        const { data } = context.getImageData(0, 0, 32, 32);
+        let seen = 0;
+        let clear = 0;
+        let light = 0;
+        for (let at = 0; at < data.length; at += 4) {
+          if (data[at + 3] < 40) {
+            clear += 1;
+          } else {
+            seen += 1;
+            light += (0.299 * data[at] + 0.587 * data[at + 1] + 0.114 * data[at + 2]) / 255;
+          }
+        }
+        if (!seen || clear < 64) {
+          resolve('');
+        } else {
+          resolve(light / seen > 0.72 ? INK : PAPER);
+        }
+      } catch (error) {
+        resolve('');
+      }
+    };
+    image.src = url;
+  });
+  groundCache.set(url, pending);
+  return pending;
+}
+
+function useGround(asset) {
+  const url = asset.type === 'logo' || asset.type === 'icon' ? asset.imageUrl : '';
+  const [ground, setGround] = useState('');
+  useEffect(() => {
+    let live = true;
+    setGround('');
+    if (url) {
+      readGround(url).then((value) => {
+        if (live) setGround(value);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [url]);
+  return ground;
+}
 
 /**
  * One brand-kit asset, rendered as a card that fills its box.
@@ -7,6 +72,7 @@ import { Package, Sparkles } from 'lucide-react';
  * so the same component works in the wheel (210×280), grid and detail panel.
  */
 function AssetCard({ asset: a, width = '100%', height = 290, playing = false }) {
+  const ground = useGround(a);
   return (
     <div
       style={{
@@ -16,8 +82,8 @@ function AssetCard({ asset: a, width = '100%', height = 290, playing = false }) 
         containerType: 'size',
         borderRadius: 16,
         overflow: 'hidden',
-        background: a.bg,
-        color: a.ink,
+        background: ground || a.bg,
+        color: ground ? (ground === INK ? PAPER : INK) : a.ink,
         userSelect: 'none',
       }}
     >
