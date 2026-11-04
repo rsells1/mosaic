@@ -60,7 +60,7 @@ export default function CastingField({ creators, field, visibleCount, onClearFil
             key={creator.id}
             type="button"
             onClick={() => field.select(p.k)}
-            aria-label={`Audition ${creator.name}, AI creator${creator.vibe ? `, ${creator.vibe}` : ''}`}
+            aria-label={`${creator.name}, AI creator${creator.vibe ? `, ${creator.vibe}` : ''}`}
             tabIndex={p.match && p.scale > 0.6 ? 0 : -1}
             className="absolute left-1/2 top-1/2 rounded-full bg-transparent p-0"
             style={{
@@ -140,7 +140,7 @@ export default function CastingField({ creators, field, visibleCount, onClearFil
       <div className="pointer-events-none absolute inset-x-4 bottom-4 z-[1000] flex flex-wrap items-center justify-between gap-2">
         <span className="inline-flex items-center gap-2 rounded-chip border border-line bg-raised px-2.5 py-1.5 t-caption text-ink-muted">
           <Move size={14} strokeWidth={1.75} />
-          Drag anywhere to explore · whoever lands in frame auditions
+          Drag anywhere to explore · whoever lands in frame is up next
         </span>
         {hasMatch ? (
           <span className="t-caption text-ink-muted">

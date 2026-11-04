@@ -26,7 +26,10 @@ export default function CreatorCard({
 }) {
   const first = firstName(creator.name);
   const shots = creatorShots(creator);
-  const facts = [creator.age_range ? `${creator.age_range} years` : '', creator.gender ? capitalize(creator.gender) : '']
+  const facts = [
+    creator.age_range ? `in their ${creator.age_range}` : '',
+    creator.gender ? capitalize(creator.gender) : '',
+  ]
     .filter(Boolean)
     .join(' · ');
 
