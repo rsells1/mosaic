@@ -8,6 +8,7 @@ const MAX_HTML = 1500000;
 const MAX_CSS = 800000;
 const MAX_STYLESHEETS = 5;
 const MAX_PRODUCT_PAGES = 4;
+const MAX_LISTING_PAGES = 3;
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
 
 const PRIVATE_HOST =
@@ -67,6 +68,20 @@ function tagsOf(html, name) {
     tags.push({ attrs: attrsOf(match[0]), index: match.index });
   }
   return tags;
+}
+
+// A link carries its own label: "Best sellers" in the menu is how a shop names
+// the page worth reading.
+function anchorsOf(html) {
+  const anchors = [];
+  for (const match of html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)) {
+    anchors.push({
+      attrs: attrsOf(`<a ${match[1]}>`),
+      html: match[2],
+      text: pageText(match[2]).slice(0, 60),
+    });
+  }
+  return anchors;
 }
 
 function metaOf(html) {
@@ -590,13 +605,13 @@ function platformOf(html) {
 
 const clip = (value, length) => pageText(value).slice(0, length);
 
-async function shopifyProducts(origin, html) {
-  const data = await fetchJson(`${origin}/products.json?limit=12`);
-  const currency =
-    html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] ||
-    html.match(/"currencyCode":"([A-Z]{3})"/)?.[1] ||
-    '';
-  return (data?.products || []).map((product) => ({
+const shopifyCurrency = (html) =>
+  html.match(/Shopify\.currency\s*=\s*\{"active":"([A-Z]{3})"/)?.[1] ||
+  html.match(/"currencyCode":"([A-Z]{3})"/)?.[1] ||
+  '';
+
+function shopifyRecord(product, origin, currency) {
+  return {
     name: String(product.title || '').slice(0, 160),
     price: product.variants?.[0]?.price
       ? `${currency ? `${currency} ` : ''}${product.variants[0].price}`
@@ -608,6 +623,24 @@ async function shopifyProducts(origin, html) {
     // product type is safe to show.
     tags: product.product_type ? [String(product.product_type).slice(0, 30)] : [],
     source: 'catalog',
+  };
+}
+
+async function shopifyProducts(origin, html) {
+  const data = await fetchJson(`${origin}/products.json?limit=12`);
+  const currency = shopifyCurrency(html);
+  return (data?.products || []).map((product) => shopifyRecord(product, origin, currency));
+}
+
+// A collection is what a storefront calls "Best sellers", "New arrivals" or
+// "Shop all", and its public JSON lists exactly what that page shows.
+async function shopifyCollectionProducts(origin, pathname, currency) {
+  const handle = pathname.match(/\/collections\/([^/?#]+)/i)?.[1];
+  if (!handle) return [];
+  const data = await fetchJson(`${origin}/collections/${handle}/products.json?limit=12`);
+  return (data?.products || []).map((product) => ({
+    ...shopifyRecord(product, origin, currency),
+    source: 'listing',
   }));
 }
 
@@ -671,6 +704,129 @@ function productLinks(html, site) {
     if (links.size >= 12) break;
   }
   return [...links];
+}
+
+/* ---------- shop listings ---------- */
+
+const PRODUCT_PATH = /\/(products?|item|p)\/[^/?#]+/i;
+const LISTING_HINT =
+  /(best[\s-]?sell|bestsell|new[\s-]?arrival|new[\s-]?in|trending|popular|featured|shop[\s-]?all|all[\s-]?products|collection|category|gift|clearance|sale)/i;
+const SHOP_PATH =
+  /(collections?|categor(y|ies)|shop|store|products?|new-arrivals?|new-in|bestsellers?|best-sellers?|trending|featured|sale|clearance|gifts?)/i;
+const NOT_LISTING =
+  /(cart|basket|checkout|check-out|account|login|signin|register|wishlist|search|blog|news|about|contact|faq|shipping|returns|polic|store-?locator|locations?|privacy|terms)/i;
+
+// The shop pages worth reading, best sellers and new arrivals first.
+function listingLinks(html, site) {
+  const found = new Map();
+  for (const anchor of anchorsOf(html)) {
+    const url = anchor.attrs.href && safeUrl(anchor.attrs.href, site);
+    if (!url || hostOf(url.href) !== hostOf(site)) continue;
+    const pathname = url.pathname.replace(/\/+$/, '') || '/';
+    if (pathname === '/' || PRODUCT_PATH.test(pathname)) continue;
+    const label = `${anchor.text} ${anchor.attrs['aria-label'] || anchor.attrs.title || ''}`.trim();
+    const hay = `${pathname} ${label}`;
+    if (NOT_LISTING.test(hay) || !SHOP_PATH.test(hay)) continue;
+    const key = url.origin + pathname;
+    const score = (LISTING_HINT.test(hay) ? 5 : 1) + (label ? 1 : 0);
+    if (found.get(key)?.score >= score) continue;
+    found.set(key, { url: key, score, text: label.slice(0, 40) });
+  }
+  return [...found.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, MAX_LISTING_PAGES);
+}
+
+const GENERIC_ALT = /^(product|image|photo|picture|thumbnail|img|item)\b[\s\d]*$/i;
+
+const priceIn = (text) =>
+  (String(text).match(/[$£€¥]\s?\d[\d.,]*|\b(?:USD|EUR|GBP|CAD|AUD)\s?\d[\d.,]*/i) || [])[0] || '';
+
+const nameFromPath = (pathname) => {
+  const slug = pathname.split('/').filter(Boolean).pop() || '';
+  return decodeURIComponent(slug)
+    .replace(/\.(html?|php|aspx)$/i, '')
+    .split(/[-_+]/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+    .slice(0, 120);
+};
+
+const firstPhoto = (html, pageUrl) => {
+  const img = tagsOf(html, 'img')[0];
+  const src = img && imageSource(img.attrs);
+  return src && safeUrl(src, pageUrl)?.href;
+};
+
+// A shop grid is a page of product cards: each card a link to its product with
+// the product photo inside it.
+function productsFromListing(html, pageUrl) {
+  const found = [];
+
+  for (const node of jsonLdOf(html)) {
+    if (!ldType(node, 'ItemList')) continue;
+    for (const entry of [].concat(node.itemListElement || [])) {
+      const item = entry?.item || {};
+      if (!item?.name) continue;
+      const offer = [].concat(item.offers || [])[0] || {};
+      found.push({
+        name: decode(String(item.name)).split(/\s+[|–—]\s+/)[0].trim().slice(0, 160),
+        price: offer.price
+          ? `${offer.priceCurrency ? `${offer.priceCurrency} ` : ''}${offer.price}`
+          : '',
+        url: safeUrl(item.url, pageUrl)?.href || '',
+        images: []
+          .concat(item.image || [])
+          .map((value) => safeUrl(ldImage(value), pageUrl)?.href)
+          .filter(Boolean)
+          .slice(0, 6),
+        description: '',
+        tags: [],
+        source: 'listing',
+      });
+    }
+  }
+
+  for (const anchor of anchorsOf(html)) {
+    const url = anchor.attrs.href && safeUrl(anchor.attrs.href, pageUrl);
+    if (!url || hostOf(url.href) !== hostOf(pageUrl) || !PRODUCT_PATH.test(url.pathname)) continue;
+    const image = firstPhoto(anchor.html, pageUrl);
+    if (!image) continue;
+    const alt = String(tagsOf(anchor.html, 'img')[0]?.attrs.alt || '').trim();
+    const name = alt && !GENERIC_ALT.test(alt) ? alt : anchor.attrs.title || nameFromPath(url.pathname);
+    found.push({
+      name: name.slice(0, 160),
+      price: priceIn(pageText(anchor.html)),
+      url: url.origin + url.pathname,
+      images: [image],
+      description: '',
+      tags: [],
+      source: 'listing',
+    });
+  }
+
+  return found;
+}
+
+// One row per product, carrying every photo the shop showed for it.
+function mergeProducts(list) {
+  const byName = new Map();
+  for (const product of list) {
+    if (!product?.name) continue;
+    const key = product.name.trim().toLowerCase();
+    const current = byName.get(key);
+    if (!current) {
+      byName.set(key, { ...product, images: [...(product.images || [])] });
+      continue;
+    }
+    current.images = [...new Set([...current.images, ...(product.images || [])])].slice(0, 6);
+    current.price = current.price || product.price || '';
+    current.description = current.description || product.description || '';
+    current.url = current.url || product.url || '';
+    current.tags = [...new Set([...(current.tags || []), ...(product.tags || [])])];
+  }
+  return [...byName.values()];
 }
 
 /* ---------- brand images and footage ---------- */
