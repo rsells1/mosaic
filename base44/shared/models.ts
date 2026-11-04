@@ -14,6 +14,14 @@ export const MODELS = {
     usd_per_image: 0.04,
     image_size: 'portrait_16_9',
   },
+  // Image ads: Gemini Flash Image ("nano banana"). The cheapest model here and
+  // the strongest at setting real words into a photo while keeping a product
+  // exactly as it was photographed, so the ad uses the real pack shot.
+  imageAd: {
+    id: 'fal-ai/nano-banana/edit',
+    usd_per_image: 0.039,
+    aspect_ratio: '9:16',
+  },
   // Creator angle shots and image-first UGC. Seedream 4.5 edits the reference
   // photo instead of inventing a scene, and it is the strongest of the image
   // models Mosaic uses at rendering real words inside the frame.

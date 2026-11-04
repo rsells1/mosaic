@@ -170,7 +170,7 @@ export function imageAdPrompt({ creator, product, brand, headline, caption_style
     'Reference 1 is the creator exactly as shot from this angle: keep this exact person — same face, same hair, same skin tone, same features, same build.';
 
   const productLine = hasProduct
-    ? 'They hold the product shown in the other reference images in one hand at chest height, label facing the lens, packaging keeping its exact shape, colours and label.'
+    ? 'Reference 2 is the product photo. The object in their hand is that exact product: same shape, same packaging, same label wording, same colours, same proportions. It is a real object in the scene, not a pasted picture.'
     : `They present ${product?.title || 'the product'} to the camera at chest height.`;
 
   return [
