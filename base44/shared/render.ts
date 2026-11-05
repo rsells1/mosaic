@@ -683,18 +683,22 @@ export async function advanceRender({ client, db, job, script, creator, product,
     if (render.fallback_clip) {
       clips.push(render.fallback_clip);
     } else {
-      const made =
-        render.pending?.kind === 'fallback-clip'
-          ? await falPoll(render.pending.request, budget())
-          : await falRun(
-              MODELS.broll.turbo.id,
-              {
-                image_url: frame,
-                prompt:
-                  'Subtle natural motion only, handheld phone camera: the person breathes and blinks and holds the product to the lens.',
-              },
-              budget()
-            );
+      const motion = {
+        image_url: frame,
+        prompt:
+          'Subtle natural motion only, handheld phone camera: the person breathes and blinks and holds the product to the lens.',
+      };
+
+      let made;
+      if (render.pending?.kind === 'fallback-clip') {
+        made = await falPoll(render.pending.request, budget());
+      } else {
+        try {
+          made = await falRun(MODELS.broll.turbo.id, motion, budget());
+        } catch (error) {
+          made = await falRun(MODELS.broll.fallback.id, motion, budget());
+        }
+      }
 
       if (made.pending) {
         render.pending = { kind: 'fallback-clip', request: made.pending };

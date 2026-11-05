@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Download, Info, RotateCcw } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
-import { fetchCreators, invoke, listOf } from '@/lib/api';
+import { errorMessage, fetchCreators, invoke, listOf } from '@/lib/api';
+import { CREDITS_PER_IMAGE } from '@/lib/formats';
+import ImageAdOffer from '@/components/create/ImageAdOffer';
+import ImageAdSet from '@/components/create/ImageAdSet';
 import { formatDuration, formatDate } from '@/lib/format';
 import { formatName } from '@/lib/formats';
 import Btn from '@/components/Btn';
@@ -48,6 +51,38 @@ export default function ProjectDetail() {
   const creator = creators.find((item) => item.id === data?.project?.creator_id);
   const jobs = data?.jobs || [];
   const ready = jobs.filter((job) => job.status === 'complete' && job.video_url);
+  const ads = data?.images || [];
+  const renderingAds = ads.filter((ad) => ad.status !== 'ready' || !ad.image_url);
+  const readyAds = ads.filter((ad) => ad.image_url);
+  const rendering = jobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
+
+  const [offerOpen, setOfferOpen] = useState(false);
+  const [offerBusy, setOfferBusy] = useState(false);
+  const [offerError, setOfferError] = useState('');
+  const offered = useRef(false);
+
+  // Offered once, while the videos are still rendering: four image ads land in
+  // this project in seconds, so there is something to post straight away.
+  useEffect(() => {
+    if (offered.current || !rendering) return;
+    offered.current = true;
+    if (ads.length === 0) setOfferOpen(true);
+  }, [rendering, ads.length]);
+
+  const makeImageAds = async () => {
+    setOfferBusy(true);
+    setOfferError('');
+    try {
+      await invoke('generateAdSet', { project_id: id });
+      setOfferOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['account'] });
+      refetch();
+    } catch (error) {
+      setOfferError(errorMessage(error, 'Those image ads could not start.'));
+    } finally {
+      setOfferBusy(false);
+    }
+  };
 
   const download = (url, index) => {
     const anchor = document.createElement('a');
@@ -83,7 +118,7 @@ export default function ProjectDetail() {
     );
   }
 
-  const { project, product, scripts, images = [] } = data;
+  const { project, product, scripts } = data;
   const brief = product?.brief || {};
 
   return (
@@ -199,7 +234,9 @@ export default function ProjectDetail() {
         </div>
       </section>
 
-      {images.length > 0 ? (
+      {renderingAds.length > 0 ? <ImageAdSet ads={renderingAds} /> : null}
+
+      {readyAds.length > 0 ? (
         <section>
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="t-h3 text-ink">Images in this project</h2>
@@ -208,7 +245,7 @@ export default function ProjectDetail() {
             </Link>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-            {images.map((image) => (
+            {readyAds.map((image) => (
               <a
                 key={image.id}
                 href={image.image_url}
@@ -285,6 +322,15 @@ export default function ProjectDetail() {
       </p>
 
       <VideoPlayerDialog videoUrl={player} open={Boolean(player)} onOpenChange={(open) => !open && setPlayer(null)} />
+
+      <ImageAdOffer
+        open={offerOpen}
+        onOpenChange={setOfferOpen}
+        onAccept={makeImageAds}
+        busy={offerBusy}
+        error={offerError}
+        cost={4 * CREDITS_PER_IMAGE}
+      />
     </div>
   );
 }

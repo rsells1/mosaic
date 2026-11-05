@@ -83,6 +83,27 @@ export default async function (req) {
             continue;
           }
 
+          // Out of goes: the ad is assembled from whatever clips it already
+          // has, and the assembly step turns the ad photo into a moving clip
+          // when there are none. A video still comes back.
+          if (!base.recovered) {
+            await db.VideoJob
+              .update(job.id, {
+                error_message: '',
+                current_step_label: 'Saving what we have',
+                render: {
+                  ...base,
+                  step: 'assemble',
+                  attempts: 0,
+                  recovered: true,
+                  pending: null,
+                  locked_at: 0,
+                },
+              })
+              .catch(() => {});
+            continue;
+          }
+
           await db.VideoJob
             .update(job.id, {
               status: 'failed',
