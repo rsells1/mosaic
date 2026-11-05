@@ -5,6 +5,7 @@ import { ArrowLeft, Download, Info, RotateCcw } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, fetchCreators, invoke, listOf } from '@/lib/api';
 import { CREDITS_PER_IMAGE } from '@/lib/formats';
+import AdProductionCard from '@/components/create/AdProductionCard';
 import ImageAdOffer from '@/components/create/ImageAdOffer';
 import ImageAdSet from '@/components/create/ImageAdSet';
 import { formatDuration, formatDate } from '@/lib/format';
@@ -59,19 +60,38 @@ export default function ProjectDetail() {
   const ads = data?.images || [];
   const renderingAds = ads.filter((ad) => ad.status !== 'ready' || !ad.image_url);
   const readyAds = ads.filter((ad) => ad.image_url);
-  const rendering = jobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
+  // Storyboarding waits on the user, so nothing is rendering and nothing should
+  // pop up over the scenes they are about to review.
+  const rendering = jobs.some(
+    (job) => job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard'
+  );
   const storyboarded = jobs.filter((job) => job.status === 'storyboard');
+  const inGrid = jobs.filter((job) => job.status !== 'storyboard');
 
   const [building, setBuilding] = useState('');
+  const [error, setError] = useState('');
 
   // The scenes are approved by the user, so the video only starts on their say.
   const build = async (jobId) => {
     setBuilding(jobId);
+    setError('');
     try {
       await invoke('buildVideo', { job_id: jobId, project_id: id });
       refetch();
+    } catch (err) {
+      setError(errorMessage(err, 'That video could not start.'));
     } finally {
       setBuilding('');
+    }
+  };
+
+  const redrawScene = async (jobId, sceneIndex) => {
+    setError('');
+    try {
+      await invoke('regenerateScene', { job_id: jobId, scene_index: sceneIndex });
+      refetch();
+    } catch (err) {
+      setError(errorMessage(err, 'That scene could not be redrawn.'));
     }
   };
 
@@ -170,15 +190,31 @@ export default function ProjectDetail() {
 
       <section>
         {storyboarded.length > 0 ? (
-          <p className="mb-3 t-body-sm text-ink-muted">
-            {storyboarded.length === 1
-              ? 'One ad is storyboarded: every scene is drawn.'
-              : `${storyboarded.length} ads are storyboarded: every scene is drawn.`}{' '}
-            Build the video when the scenes look right to you.
-          </p>
+          <>
+            <p className="mb-3 t-body-sm text-ink-muted">
+              {storyboarded.length === 1
+                ? 'One ad is storyboarded: every scene is drawn.'
+                : `${storyboarded.length} ads are storyboarded: every scene is drawn.`}{' '}
+              Redraw any scene you want changed, then build the video.
+            </p>
+            {error ? <p className="mb-3 t-body-sm text-danger">{error}</p> : null}
+            <div className="mb-6 space-y-4">
+              {storyboarded.map((job) => (
+                <AdProductionCard
+                  key={job.id}
+                  job={job}
+                  index={jobs.indexOf(job)}
+                  headline={scripts.find((item) => item.id === job.script_id)?.hook || ''}
+                  building={building === job.id}
+                  onBuild={() => build(job.id)}
+                  onRedraw={(sceneIndex) => redrawScene(job.id, sceneIndex)}
+                />
+              ))}
+            </div>
+          </>
         ) : null}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4">
-          {jobs.map((job, index) => {
+          {inGrid.map((job, index) => {
             const script = scripts.find((item) => item.id === job.script_id);
             return (
               <div key={job.id} className="space-y-2">
@@ -232,16 +268,6 @@ export default function ProjectDetail() {
                 )}
                 {job.status === 'failed' && job.error_message ? (
                   <p className="t-caption text-danger">{job.error_message}</p>
-                ) : null}
-                {job.status === 'storyboard' ? (
-                  <Btn
-                    size="sm"
-                    className="w-full"
-                    onClick={() => build(job.id)}
-                    disabled={building === job.id}
-                  >
-                    {building === job.id ? 'Starting…' : 'Build video'}
-                  </Btn>
                 ) : null}
                 {job.status === 'complete' ? (
                   <div className="flex items-center justify-between gap-2">
