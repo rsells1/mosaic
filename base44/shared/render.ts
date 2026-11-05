@@ -1,7 +1,7 @@
 import { MODELS } from './models.ts';
-import { falPoll, falRun, falSubmit, storeFile } from './fal.ts';
+import { falPoll, falRun, storeFile } from './fal.ts';
 import { generateUgcFrame } from './imagery.ts';
-import { checkStill, inspectClip } from './qa.ts';
+import { inspectClip } from './qa.ts';
 import { buildShotPlan } from './shots.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
@@ -44,46 +44,6 @@ export function voiceScript(script) {
     .join(' ');
 }
 
-// About 150 words a minute: the pace of someone talking to a friend.
-const WORDS_PER_SECOND = 2.6;
-
-function estimateSeconds(text) {
-  const words = String(text || '').trim().split(/\s+/).filter(Boolean).length;
-  return Math.max(5, Math.round((words / WORDS_PER_SECOND + 0.8) * 10) / 10);
-}
-
-// The length of the read, measured off the file itself rather than guessed.
-async function measureSeconds(client, url, waitMs = 15000) {
-  const request = await falSubmit(MODELS.inspect.id, { media_url: url });
-  const out = await falPoll(request, waitMs);
-  if (out.pending) return 0;
-  return Number(out.data?.media?.duration) || 0;
-}
-
-// The video models film in five and ten second blocks, so the read is handed
-// out in those blocks: each scene runs for its own share of the voiceover.
-const MIN_SCENE_SECONDS = 5;
-const MAX_SCENE_SECONDS = 10;
-
-function sceneLengths(shots, voiceSeconds) {
-  const weights = shots.map((shot) => Number(shot.seconds) || MIN_SCENE_SECONDS);
-  const total = weights.reduce((sum, value) => sum + value, 0) || 1;
-  const lengths = weights.map((weight) =>
-    Math.min(
-      MAX_SCENE_SECONDS,
-      Math.max(MIN_SCENE_SECONDS, Math.round((voiceSeconds * weight) / total / 5) * 5)
-    )
-  );
-
-  // The film has to cover the whole read, so a short scene list grows to fit.
-  for (let index = lengths.length - 1; index >= 0; index -= 1) {
-    if (lengths.reduce((sum, value) => sum + value, 0) >= voiceSeconds + 0.4) break;
-    lengths[index] = MAX_SCENE_SECONDS;
-  }
-
-  return lengths;
-}
-
 // Spreads the spoken copy across the takes so each one carries its share.
 export function splitLine(text, lengths) {
   const words = String(text || '').trim().split(/\s+/).filter(Boolean);
@@ -107,9 +67,6 @@ const DELIVERY = {
   calm: 'Their delivery is calm and unhurried, with an even pace. ',
   hype: 'Their delivery is high energy and upbeat, with a quick pace and big expression. ',
 };
-
-// How steady the read stays for each Energy setting, in the creator's own voice.
-export const VOICE_STABILITY = { calm: 0.6, natural: 0.45, hype: 0.3 };
 
 // One scene, brought to life. The clip is a few seconds of silent phone footage:
 // the ad's words are recorded once as a voiceover and laid over the finished
