@@ -250,6 +250,7 @@ export function imageAdPrompt({
   pills,
   hasProduct,
   styleRefs = [],
+  fixes = [],
 }) {
   const tokens = brandCreative(brand);
   const brief = product?.brief || {};
@@ -303,7 +304,10 @@ export function imageAdPrompt({
     const said = [words, support, chip, ...list].filter(Boolean);
     copy = `The whole text layer is exactly these lines and nothing else, spelled letter for letter: ${said
       .map((item) => `"${item}"`)
-      .join('; ')}. Do not continue, complete, translate, shorten, extend or embellish any of them, and add no other word, number, price, caption, hashtag, handle or logo of your own.`;
+      .join('; ')}. Do not continue, complete, translate, shorten, extend or embellish any of them, and add no other word, number, price, caption, hashtag, handle or logo of your own. Copy every letter of every line exactly as given: no letter is doubled, dropped, swapped or invented. The headline is spelled, one letter at a time, ${words
+      .split(' ')
+      .map((word) => word.replace(/[^A-Za-z0-9%$+]/g, '').toUpperCase().split('').join('-'))
+      .join('  ')}.`;
   }
 
   const avoid = tokens.avoid.length
@@ -324,7 +328,10 @@ export function imageAdPrompt({
     words ? safe : '',
     copy,
     avoid,
-    'Exactly one person in the frame, alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No watermark, no fake brand mark, no collage, no split screen, no stock-photo gloss. No third-party logo, trademark or slogan anywhere in the frame — plain unbranded clothing, props and background. The only product shown, held or visible is the one described above. The product keeps only the lettering it already has in the photo, nothing redrawn.',
+    fixes.length
+      ? `An earlier attempt at this frame was rejected: ${fixes.join('; ')}. This frame has to be free of all of that.`
+      : '',
+    'Exactly one person in the frame, alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No watermark, no fake brand mark, no collage, no split screen, no stock-photo gloss. No third-party logo, trademark or slogan anywhere in the frame — plain unbranded clothing, props and background. No other slogan, banner, price or offer appears anywhere: every word in the frame is one of the lines listed above. The only product shown, held or visible is the one described above. The product keeps only the lettering it already has in the photo, nothing redrawn.',
   ]
     .filter(Boolean)
     .join(' ');
