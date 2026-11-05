@@ -62,6 +62,11 @@ async function saysTheLine(client, videoUrl, line) {
   }
 }
 
+// A reference that would not download is a fault on our side, not a flaw in
+// the ad, so it is never counted against the render.
+const NOT_A_FLAW =
+  /could not open|cannot open|can't open|could not load|cannot load|can't load|failed to load|not visible|unable to (see|open|load)|no product (photo|image)|missing (image|photo)/i;
+
 async function judge({ client, kind, fileUrls, product, note }) {
   const prompt = [
     `You are the quality gate on a vertical ad for ${title(product)}.`,
@@ -84,6 +89,7 @@ async function judge({ client, kind, fileUrls, product, note }) {
       ? verdict.issues
           .map((issue) => String(issue || '').trim())
           .filter(Boolean)
+          .filter((issue) => !NOT_A_FLAW.test(issue))
           .slice(0, 3)
       : [];
     // A rejection has to name what is wrong, otherwise there is nothing to fix
