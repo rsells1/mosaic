@@ -16,6 +16,7 @@
         "queued",
         "writing",
         "rendering_still",
+        "storyboard",
         "voicing",
         "rendering_creator",
         "rendering_broll",
@@ -28,6 +29,7 @@
         "gray",
         "yellow",
         "yellow",
+        "blue",
         "yellow",
         "yellow",
         "yellow",
@@ -37,7 +39,8 @@
         "red"
       ],
       "default": "queued",
-      "title": "Status"
+      "title": "Status",
+      "description": "storyboard means every scene is drawn and the video is waiting for the user to build it"
     },
     "progress": {
       "type": "number",
@@ -51,7 +54,7 @@
     "image_url": {
       "type": "string",
       "title": "Ad still",
-      "description": "Imagery layer: the 9:16 picture ad built from the product photo"
+      "description": "The first scene of the ad, used as its picture while the video renders"
     },
     "video_url": {
       "type": "string",
@@ -95,7 +98,7 @@
     "render": {
       "type": "object",
       "title": "Render state",
-      "description": "Machine state for the render steps: ad still, voice, creator clip, b-roll, assembly"
+      "description": "Machine state for the render: the scene list with each scene's picture and clip, the step, and any queued provider request"
     }
   },
   "required": [

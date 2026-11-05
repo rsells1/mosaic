@@ -43,7 +43,12 @@ export default function ProjectDetail() {
     },
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs || [];
-      return jobs.some((job) => job.status !== 'complete' && job.status !== 'failed') ? 2500 : false;
+      return jobs.some(
+        (job) =>
+          job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard'
+      )
+        ? 2500
+        : false;
     },
   });
 
@@ -55,6 +60,20 @@ export default function ProjectDetail() {
   const renderingAds = ads.filter((ad) => ad.status !== 'ready' || !ad.image_url);
   const readyAds = ads.filter((ad) => ad.image_url);
   const rendering = jobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
+  const storyboarded = jobs.filter((job) => job.status === 'storyboard');
+
+  const [building, setBuilding] = useState('');
+
+  // The scenes are approved by the user, so the video only starts on their say.
+  const build = async (jobId) => {
+    setBuilding(jobId);
+    try {
+      await invoke('buildVideo', { job_id: jobId, project_id: id });
+      refetch();
+    } finally {
+      setBuilding('');
+    }
+  };
 
   const [offerOpen, setOfferOpen] = useState(false);
   const [offerBusy, setOfferBusy] = useState(false);
@@ -150,6 +169,14 @@ export default function ProjectDetail() {
       </div>
 
       <section>
+        {storyboarded.length > 0 ? (
+          <p className="mb-3 t-body-sm text-ink-muted">
+            {storyboarded.length === 1
+              ? 'One ad is storyboarded: every scene is drawn.'
+              : `${storyboarded.length} ads are storyboarded: every scene is drawn.`}{' '}
+            Build the video when the scenes look right to you.
+          </p>
+        ) : null}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-4 lg:grid-cols-4">
           {jobs.map((job, index) => {
             const script = scripts.find((item) => item.id === job.script_id);
@@ -205,6 +232,16 @@ export default function ProjectDetail() {
                 )}
                 {job.status === 'failed' && job.error_message ? (
                   <p className="t-caption text-danger">{job.error_message}</p>
+                ) : null}
+                {job.status === 'storyboard' ? (
+                  <Btn
+                    size="sm"
+                    className="w-full"
+                    onClick={() => build(job.id)}
+                    disabled={building === job.id}
+                  >
+                    {building === job.id ? 'Starting…' : 'Build video'}
+                  </Btn>
                 ) : null}
                 {job.status === 'complete' ? (
                   <div className="flex items-center justify-between gap-2">

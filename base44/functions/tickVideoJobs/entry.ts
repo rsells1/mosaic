@@ -19,7 +19,11 @@ export default async function (req) {
     const jobPage = await db.VideoJob.filter({ project_id: projectId }, { sort: 'created_date', limit: 20 });
     const jobs = Array.isArray(jobPage) ? jobPage : jobPage.items || [];
 
-    const active = jobs.filter((job) => job.status !== 'complete' && job.status !== 'failed');
+    // A storyboarded job is waiting on the user to start the video, so it is
+    // not driven here.
+    const active = jobs.filter(
+      (job) => job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard'
+    );
 
     if (active.length > 0) {
       const scriptIds = active.map((job) => job.script_id).filter(Boolean);
@@ -134,9 +138,9 @@ export default async function (req) {
       .catch((error) => (error.status === 404 ? null : Promise.reject(error)));
 
     if (project && finalJobs.length > 0) {
-      const running = finalJobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
+      const open = finalJobs.some((job) => job.status !== 'complete' && job.status !== 'failed');
       const anyComplete = finalJobs.some((job) => job.status === 'complete');
-      const desired = running ? 'generating' : anyComplete ? 'complete' : 'failed';
+      const desired = open ? 'generating' : anyComplete ? 'complete' : 'failed';
       if (project.status !== desired) {
         project = await db.Project.update(projectId, { status: desired });
       }

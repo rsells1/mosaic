@@ -6,15 +6,20 @@ import { base44 } from '@/api/base44Client';
 import { errorMessage, invoke, listOf } from '@/lib/api';
 import { CREDITS_PER_IMAGE } from '@/lib/formats';
 import Btn from '@/components/Btn';
-import JobTile from '@/components/create/JobTile';
+import AdProductionCard from '@/components/create/AdProductionCard';
 import ImageAdOffer from '@/components/create/ImageAdOffer';
 import ImageAdSet from '@/components/create/ImageAdSet';
 import VideoPlayerDialog from '@/components/VideoPlayerDialog';
+
+const isBusy = (job) =>
+  job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard';
 
 export default function StepVideos({ project }) {
   const queryClient = useQueryClient();
   const [player, setPlayer] = useState(null);
   const [devFail, setDevFail] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
   const [imageAds, setImageAds] = useState([]);
   const [offerOpen, setOfferOpen] = useState(false);
   const [offerBusy, setOfferBusy] = useState(false);
@@ -27,7 +32,7 @@ export default function StepVideos({ project }) {
     enabled: Boolean(project?.id),
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs || [];
-      return jobs.some((job) => job.status !== 'complete' && job.status !== 'failed') ? 2000 : false;
+      return jobs.some(isBusy) ? 2000 : false;
     },
   });
 
@@ -51,6 +56,8 @@ export default function StepVideos({ project }) {
   });
 
   const jobs = data?.jobs || [];
+  const running = jobs.some(isBusy);
+  const storyboarded = jobs.filter((job) => job.status === 'storyboard').length;
   const allDone = jobs.length > 0 && jobs.every((job) => job.status === 'complete' || job.status === 'failed');
 
   // The offer appears once per visit, and never over a project that already has
@@ -80,6 +87,32 @@ export default function StepVideos({ project }) {
     if (allDone) queryClient.invalidateQueries({ queryKey: ['account'] });
   }, [allDone, queryClient]);
 
+  const build = async (job) => {
+    setBusy(job.id);
+    setError('');
+    try {
+      await invoke('buildVideo', { job_id: job.id, project_id: project.id });
+      refetch();
+    } catch (err) {
+      setError(errorMessage(err, 'That video could not start.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const redraw = async (job, sceneIndex) => {
+    setBusy(`${job.id}-${sceneIndex}`);
+    setError('');
+    try {
+      await invoke('regenerateScene', { job_id: job.id, scene_index: sceneIndex });
+      refetch();
+    } catch (err) {
+      setError(errorMessage(err, 'That scene could not be redrawn.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
   const retry = async (jobId) => {
     await invoke('retryVideoJob', { job_id: jobId });
     queryClient.invalidateQueries({ queryKey: ['account'] });
@@ -89,35 +122,44 @@ export default function StepVideos({ project }) {
   const forceFail = async (checked) => {
     setDevFail(checked);
     if (!checked) return;
-    const target = jobs.find((job) => job.status !== 'complete' && job.status !== 'failed');
+    const target = jobs.find(isBusy);
     if (!target) return;
     await invoke('failVideoJob', { job_id: target.id });
     queryClient.invalidateQueries({ queryKey: ['account'] });
     refetch();
   };
 
-  const headlineFor = (job) =>
-    scripts.find((script) => script.id === job.script_id)?.hook || '';
+  const headlineFor = (job) => scripts.find((script) => script.id === job.script_id)?.hook || '';
+
+  const title = allDone
+    ? `Your ${jobs.length} ads are ready`
+    : storyboarded > 0
+      ? 'Your scenes are ready'
+      : `Your ${jobs.length || 4} ads are rendering`;
+
+  const blurb = storyboarded > 0
+    ? 'Every ad is drawn scene by scene first. Redraw anything you want changed, then build the video: the cuts are filmed from these scenes and stitched into one file.'
+    : 'Each ad is drawn scene by scene, then filmed cut by cut and stitched into one 9:16 video. You can leave this page — rendering keeps going.';
 
   return (
     <div className="space-y-8">
       <header>
-        <h2 className="t-h2 text-ink">
-          {allDone ? `Your ${jobs.length} ads are ready` : `Your ${jobs.length || 4} ads are rendering`}
-        </h2>
-        <p className="mt-2 t-body-sm text-ink-muted">
-          Each ad comes as a still and a video, both 9:16. Stills land first, the videos follow. You
-          can leave this page — rendering keeps going.
-        </p>
+        <h2 className="t-h2 text-ink">{title}</h2>
+        <p className="mt-2 max-w-[62ch] t-body-sm text-ink-muted">{blurb}</p>
       </header>
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
+      {error ? <p className="t-body-sm text-danger">{error}</p> : null}
+
+      <div className="space-y-4">
         {jobs.map((job, index) => (
-          <JobTile
+          <AdProductionCard
             key={job.id}
             job={job}
             index={index}
             headline={headlineFor(job)}
+            building={busy === job.id}
+            onBuild={() => build(job)}
+            onRedraw={(sceneIndex) => redraw(job, sceneIndex)}
             onPlay={job.status === 'complete' ? () => setPlayer(job.video_url) : undefined}
             onRetry={() => retry(job.id)}
           />
@@ -133,7 +175,7 @@ export default function StepVideos({ project }) {
             Dev: force one video to fail
           </label>
         </div>
-        <Btn as={Link} to={`/projects/${project.id}`}>
+        <Btn as={Link} to={`/projects/${project.id}`} variant={running ? 'secondary' : 'primary'}>
           Open project
         </Btn>
       </div>

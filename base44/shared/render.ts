@@ -151,7 +151,11 @@ export function voiceDirection(creator) {
   return `Voice: ${who}, ${timbre} delivery, general American accent. That voice is the only voice in the ad and it stays identical from the first word to the last: no narrator, no separate voice-over, no change of pitch, timbre or accent mid-clip.`;
 }
 
-export function performancePrompt({ creator, product, line, casting, fixes, cut }) {
+// The performance brief. The video model reads this as a labelled shot sheet,
+// one line per thing it has to get right: who is in frame, the prop, the room,
+// the acting, the exact words and how they land in the clip. A labelled brief
+// is followed far more reliably than one long description.
+export function performancePrompt({ creator, product, line, casting, fixes, cut, seconds }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -160,41 +164,37 @@ export function performancePrompt({ creator, product, line, casting, fixes, cut 
     .filter(Boolean)
     .join(' ');
 
-  // The opening frame already carries the face and the product, so the model
-  // only has to keep them: no second person and no reference elements.
-  const identity =
-    'The only person in shot is the one from the opening frame: same face, same hair, same skin tone, same build.';
-
-  // A guided prompt from the user: what they want the creator to do on camera.
   const direction = String(casting?.direction || '').trim();
+  const length = Number(seconds) || MODELS.performance.seconds;
+  const spoken = String(line || '').trim();
+  const title = product?.title ? `the ${product.title}` : 'the product';
 
   return [
-    `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
-    `${identity} The product is exactly the one in the opening frame, unchanged: never redraw, rewrite, add or invent any text, label or logo on it. No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
-    `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}${voiceDirection(creator)} They speak naturally and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
+    `SHOT: one continuous vertical 9:16 selfie-style ad take, ${length} seconds long, filmed on a phone held at arm's length.`,
+    'WHO: the only person in the frame is the person in the start image — the same face, hair, skin tone, body and clothes. Do not restyle, beautify, slim, age or replace them. No second person, no reflection, no duplicate of them.',
+    `PROP: they hold ${title} in one hand at chest height, turned enough for the label to read. It is exactly the product in the start image — same shape, packaging, printing, colours and proportions. Never redraw, rewrite, add, crop or invent any text, label or logo on it.`,
+    'WHERE: the same room, the same background and the same light as the start image. Do not move them somewhere else and do not change the set.',
+    `PERFORMANCE: ${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They talk straight into the lens the way someone sends a video to a friend: unscripted, warm, small hand gestures, real blinks, steady handheld framing.`,
+    spoken
+      ? `SPEECH: they say this line and only this line, in their own voice, lip-synced word for word: "${spoken}". Every word inside the quotes is spoken once, in order, with nothing added — no greeting, no sign-off, no narration, no second voice, no laugh over the words, no repeat of the line. The first word starts within the first half second and the last word lands before the clip ends, so there is no silence at either end. Their mouth moves on every word, including the last one.`
+      : 'SPEECH: they say nothing at all in this take — no words, no lip movement, no voice-over, no whisper. They hold the product up to the lens and react to it silently.',
+    voiceDirection(creator),
+    'CAMERA: one unbroken handheld take, chest-up, natural micro-shake, no cuts, no zoom, no pan, no camera move.',
+    'AUDIO: only their voice and the quiet room around them — no music, no sound effects, no added ambience, no track.',
     cut && cut.total > 1
-      ? `This is cut ${cut.index} of ${cut.total} of the same ad, filmed minutes apart${cut.place ? ` in ${cut.place}` : ' in a different room'}: same creator, same product, same voice, same energy as the other cuts.`
+      ? `CONTINUITY: this is cut ${cut.index} of ${cut.total} of one ad, filmed minutes apart in a different room. It is the same creator, the same clothes, the same product, the same voice and the same energy as the other cuts, so the cuts join without a jump in look or sound.`
       : '',
-    direction ? `Stage direction to follow: ${direction}.` : '',
-    'One continuous shot, no cuts, no camera moves, no on-screen text.',
-    fixes?.length
-      ? `An earlier take was rejected: ${fixes.join('; ')}. This take has to be free of all of that.`
-      : '',
-    line
-      ? `They say: "${line}"`
-      : 'They say nothing in this part: they hold the product up to the camera and react to it, no speech, no voice-over.',
+    direction ? `STAGE DIRECTION: ${direction}.` : '',
+    fixes?.length ? `FIX FROM THE LAST TAKE: ${fixes.join('; ')}.` : '',
+    'NEVER: no on-screen text, captions, subtitles, stickers, watermark, app interface, phone, phone case, selfie stick or mirror; no extra product or prop; nothing printed on the product changes.',
   ]
     .filter(Boolean)
-    .join(' ');
+    .join('\n');
 }
 
 const PHASE = {
-  still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'still_qa' },
-  still_qa: { status: 'rendering_still', progress: 22, label: 'Reviewing the ad photo', next: 'creator' },
-  takes: { status: 'rendering_creator', progress: 40, label: 'Rendering the cuts', next: 'assemble' },
-  creator: { status: 'rendering_creator', progress: 55, label: 'Performing the script', next: 'clip_qa' },
-  clip_qa: { status: 'rendering_creator', progress: 68, label: 'Reviewing the take', next: 'broll' },
-  broll: { status: 'rendering_broll', progress: 78, label: 'Rendering b-roll', next: 'assemble' },
+  storyboard: { status: 'rendering_still', progress: 8, label: 'Planning the scenes', next: 'storyboard' },
+  takes: { status: 'rendering_creator', progress: 42, label: 'Rendering the cuts', next: 'assemble' },
   assemble: { status: 'assembling', progress: 92, label: 'Assembling the cut', next: 'done' },
 };
 
@@ -202,7 +202,10 @@ const PHASE = {
 // is copied into Base44 storage immediately and its cost is added to the job.
 export async function advanceRender({ client, db, job, script, creator, product, brand, casting, project, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
-  if (!render.step) render.step = job.image_url ? 'still_qa' : 'still';
+  // Every ad now starts on its storyboard: one picture per scene, drawn and
+  // approved by the user, before a single second of video is paid for.
+  if (!render.step) render.step = 'storyboard';
+  if (['still', 'still_qa'].includes(render.step)) render.step = 'storyboard';
   // Jobs started before the multi-cut pipeline may still sit on a single-take
   // step; they pick up with a fresh cut list instead.
   if (['voice', 'creator', 'clip_qa', 'broll'].includes(render.step)) render.step = 'takes';
@@ -224,170 +227,23 @@ export async function advanceRender({ client, db, job, script, creator, product,
     render.cost_usd = round(render.cost_usd + (amount || 0));
   };
 
-  if (render.step === 'done') return null;
+  // Waiting on the user: nothing is rendered until they start the video.
+  if (render.step === 'done' || render.step === 'awaiting_build') return null;
 
-  // Imagery layer first: the still is ready in seconds and carries the ad
-  // while the video renders underneath it.
-  // Photo first: one vertical frame of the creator holding the product. It
-  // becomes the picture layer of the ad and the first frame the video model
-  // animates, so the clip grows out of that photo instead of out of text.
-  if (render.step === 'still') {
-    if (job.image_url) {
-      render.frame_url = render.frame_url || job.image_url;
-      render.image_url = job.image_url;
-      render.step = 'still_qa';
-      return save('still_qa');
-    }
-
-    const name = `${job.id}-ad`;
-    let portrait = creator?.avatar_image || render.frame_portrait || '';
-
-    if (!portrait) {
-      const look =
-        creator?.look ||
-        `A friendly content creator who talks about ${product?.title || 'everyday products'}`;
-
-      let made;
-      if (render.pending?.kind === 'portrait') {
-        const polled = await falPoll(render.pending.request, budget());
-        if (polled.pending) {
-          render.pending = { kind: 'portrait', request: polled.pending };
-          return save('still');
-        }
-        made = {
-          url: await storeFile(client, polled.url, `${job.id}-portrait`),
-          cost_usd: MODELS.portrait.usd_per_image,
-        };
-      } else {
-        made = await generatePortrait(client, look, `${job.id}-portrait`, budget());
-      }
-
-      if (made.pending) {
-        render.pending = { kind: 'portrait', request: made.pending };
-        return save('still');
-      }
-
-      portrait = made.url;
-      render.frame_portrait = portrait;
-      render.pending = null;
-      spend(made.cost_usd);
-      if (creator?.id) {
-        await db.Creator.update(creator.id, { avatar_image: portrait }).catch(() => {});
-      }
-      return save('still');
-    }
-
-    let frame;
-    if (render.pending?.kind === 'still') {
-      const polled = await falPoll(render.pending.request, budget());
-      if (polled.pending) {
-        render.pending = { kind: 'still', request: polled.pending };
-        return save('still');
-      }
-      frame = {
-        url: await storeFile(client, polled.url, name),
-        cost_usd: MODELS.still.usd_per_image,
-      };
-    } else {
-      try {
-        frame = await generateUgcFrame({
-          client,
-          creator,
-          portrait,
-          product,
-          script,
-          brand,
-          name,
-          setting: casting?.setting,
-          fixes: render.qa?.still?.ok === false ? render.qa.still.issues || [] : [],
-          waitMs: budget(),
-        });
-        if (frame.pending) {
-          render.pending = { kind: 'still', request: frame.pending };
-          return save('still');
-        }
-      } catch (error) {
-        // A photo model that refuses must never take the ad with it: the
-        // product photo or the creator portrait still opens the ad.
-        render.still_fell_back = true;
-        frame = {
-          url: product?.images?.[0] || portrait || creator?.avatar_image || '',
-          cost_usd: 0,
-        };
-      }
-    }
-
-    const frameUrl = frame.url || '';
-    if (!frameUrl) throw new Error('That ad photo came back empty.');
-    render.pending = null;
-    spend(frame.cost_usd);
-    render.frame_url = frameUrl;
-    render.image_url = frameUrl;
-    await db.VideoJob.update(job.id, { image_url: frameUrl }).catch(() => {});
-    render.step = 'still_qa';
-    return save('still_qa');
-  }
-
-  // Review the photo before any video money is spent on it. A photo that fails
-  // is rolled once more with the notes, then the job stops instead of animating
-  // something unusable.
-  if (render.step === 'still_qa') {
-    const imageUrl = render.image_url || job.image_url || '';
-    if (!imageUrl) {
-      render.step = 'still';
-      return save('still');
-    }
-
-    const state = render.qa?.still || {};
-    if (state.ok && state.for === imageUrl) {
-      render.step = 'creator';
-      return save('creator');
-    }
-
-    const verdict = await checkStill({ client, imageUrl, product });
-
-    if (verdict.ok) {
-      render.qa = { ...(render.qa || {}), still: { ok: true, for: imageUrl, issues: [] } };
-      render.step = 'creator';
-      return save('creator');
-    }
-
-    const attempts = (Number(state.attempts) || 0) + 1;
-    if (attempts >= 2) {
-      // Two goes is the limit: the photo is kept and the ad moves on. A note is
-      // worse than a finished video, never better than nothing.
-      render.qa = {
-        ...(render.qa || {}),
-        still: { ok: true, for: imageUrl, issues: verdict.issues || [], accepted: true },
-      };
-      render.step = 'creator';
-      return save('creator');
-    }
-
-    render.qa = {
-      ...(render.qa || {}),
-      still: { ok: false, attempts, issues: verdict.issues, for: imageUrl },
-    };
-    render.image_url = '';
-    render.frame_url = '';
-    job.image_url = '';
-    await db.VideoJob.update(job.id, { image_url: '' }).catch(() => {});
-    render.step = 'still';
-    return save('still');
-  }
-
-  // The cuts. Every talking cut gets its own room and its own frame, every
-  // product cut is one short clip, and the whole list is joined at the end.
-  if (render.step === 'takes') {
+  // --- Storyboard -----------------------------------------------------------
+  // The ad is planned as a list of scenes, and every scene is drawn as its own
+  // picture first. Nothing is animated until the user has seen the scenes, has
+  // had the chance to redraw any of them, and has started the video.
+  if (render.step === 'storyboard') {
     if (!Array.isArray(render.shots) || render.shots.length === 0) {
-      render.shots = buildShotPlan({
+      const shots = buildShotPlan({
         product,
         target: project?.target_seconds,
         setting: casting?.setting,
       });
 
-      // The spoken script is split across the talking cuts, in order.
-      const talking = render.shots.filter((shot) => shot.kind === 'creator');
+      // The spoken script is split across the talking scenes, in order.
+      const talking = shots.filter((shot) => shot.kind === 'creator');
       const parts = splitLine(scriptText(script), talking.map((shot) => shot.seconds));
       talking.forEach((shot, index) => {
         shot.line =
@@ -395,10 +251,158 @@ export async function advanceRender({ client, db, job, script, creator, product,
           (index === 0 ? `You have to try ${product?.title || 'this'}.` : '');
       });
 
-      return save('takes');
+      // A product scene is the pack shot itself, so it is ready as planned.
+      shots.forEach((shot) => {
+        if (shot.kind === 'broll' && !shot.frame_url && shot.photo) {
+          shot.frame_url = shot.photo;
+          shot.frame_ok = true;
+        }
+      });
+
+      // A picture the user already chose opens the ad instead of a new scene.
+      const opening = render.frame_url || project?.frame_url || '';
+      const opener = shots.find((shot) => shot.kind === 'creator');
+      if (opening && opener && !opener.frame_url) {
+        opener.frame_url = opening;
+        opener.frame_ok = true;
+        render.frame_url = opening;
+        render.image_url = opening;
+        render.frame_source = render.frame_source || 'image';
+      }
+
+      render.shots = shots;
+      // A request left over from the old single-photo step is not this plan's.
+      render.pending = null;
+      await db.VideoJob
+        .update(job.id, { image_url: render.image_url || job.image_url || '' })
+        .catch(() => {});
+      return save('storyboard');
     }
 
     const shots = render.shots;
+    const total = shots.length;
+    const drawn = shots.filter((shot) => shot.frame_url && shot.frame_ok).length;
+    const open = shots.findIndex((shot) => !shot.frame_url || !shot.frame_ok);
+
+    // Every scene is on the board: hand it to the user to approve.
+    if (open < 0) {
+      const opener = shots.find((shot) => shot.kind === 'creator' && shot.frame_url);
+      if (opener && !render.frame_url) {
+        render.frame_url = opener.frame_url;
+        render.image_url = opener.frame_url;
+      }
+      return db.VideoJob.update(job.id, {
+        render,
+        cost_usd: round(render.cost_usd),
+        status: 'storyboard',
+        progress: 30,
+        current_step_label: `${total} scenes ready`,
+        image_url: shots.find((shot) => shot.kind === 'creator')?.frame_url || job.image_url || '',
+        error_message: '',
+      });
+    }
+
+    const shot = shots[open];
+    const label = `Drawing scene ${open + 1} of ${total}`;
+    const stepped = () =>
+      db.VideoJob.update(job.id, {
+        render,
+        cost_usd: round(render.cost_usd),
+        status: 'rendering_still',
+        progress: Math.round(8 + (drawn / Math.max(1, total)) * 20),
+        current_step_label: label,
+      });
+
+    // 1. Draw this scene: the same creator, in this scene's own room.
+    if (!shot.frame_url) {
+      const portrait = creator?.avatar_image || render.frame_portrait || '';
+      const name = `${job.id}-scene-${open + 1}`;
+      let made;
+
+      if (render.pending?.kind === `scene-${open}`) {
+        const polled = await falPoll(render.pending.request, budget());
+        if (polled.pending) {
+          render.pending = { kind: `scene-${open}`, request: polled.pending };
+          return stepped();
+        }
+        made = {
+          url: await storeFile(client, polled.url, name),
+          cost_usd: MODELS.still.usd_per_image,
+        };
+      } else {
+        try {
+          made = await generateUgcFrame({
+            client,
+            creator,
+            portrait,
+            product,
+            script,
+            brand,
+            name,
+            setting: shot.setting,
+            environment: shot.environment,
+            framing: shot.framing,
+            shot: { index: open + 1, total },
+            fixes: shot.frame_issues || [],
+            waitMs: budget(),
+          });
+          if (made.pending) {
+            render.pending = { kind: `scene-${open}`, request: made.pending };
+            return stepped();
+          }
+        } catch (error) {
+          // A scene that will not draw falls back to the product photo, so the
+          // storyboard still lands complete and the user can redraw it.
+          made = { url: product?.images?.[0] || portrait || '', cost_usd: 0 };
+        }
+      }
+
+      render.pending = null;
+      spend(made.cost_usd);
+      shot.frame_url = made.url || '';
+      shot.frame_ok = false;
+      shot.frame_issues = [];
+      if (!shot.frame_url) {
+        shot.frame_ok = true;
+        shot.skipped = true;
+      }
+      if (shot.kind === 'creator' && open === 0 && shot.frame_url) {
+        render.frame_url = shot.frame_url;
+        render.image_url = shot.frame_url;
+      }
+      return stepped();
+    }
+
+    // 2. Review the drawing before any video money is spent on it.
+    const verdict = await checkStill({ client, imageUrl: shot.frame_url, product });
+    if (verdict.ok) {
+      shot.frame_ok = true;
+      return stepped();
+    }
+
+    shot.frame_tries = (Number(shot.frame_tries) || 0) + 1;
+    if (shot.frame_tries >= 2) {
+      // Keep the drawing rather than lose the scene: the user can redraw it.
+      shot.frame_ok = true;
+      shot.accepted = true;
+      return stepped();
+    }
+
+    shot.frame_issues = verdict.issues;
+    shot.frame_url = '';
+    return stepped();
+  }
+
+  // --- The cuts -------------------------------------------------------------
+  // Filmed from the approved scenes: each one is animated from its own picture,
+  // reviewed, and then the whole list is stitched into one file.
+  if (render.step === 'takes') {
+    const shots = Array.isArray(render.shots) ? render.shots : [];
+    if (shots.length === 0) {
+      render.step = 'storyboard';
+      return save('storyboard');
+    }
+
     const takes = shots.filter((shot) => shot.kind === 'creator').length;
     const done = shots.filter((shot) => shot.phase === 'done').length;
 
@@ -407,7 +411,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
         render,
         cost_usd: round(render.cost_usd),
         status: shots[done]?.kind === 'broll' ? 'rendering_broll' : 'rendering_creator',
-        progress: Math.round(26 + (done / Math.max(1, shots.length)) * 64),
+        progress: Math.round(34 + (done / Math.max(1, shots.length)) * 56),
         current_step_label: `Cut ${Math.min(shots.length, done + 1)} of ${shots.length}`,
       });
 
@@ -420,92 +424,15 @@ export async function advanceRender({ client, db, job, script, creator, product,
     const shot = shots[open];
 
     if (shot.kind === 'creator') {
-      // 1. This cut's own photo, in this cut's own room.
+      // The scene was approved on the storyboard. Without a picture there is
+      // nothing to animate, so this cut is dropped rather than invented.
       if (!shot.frame_url) {
-        if (open === 0 && render.frame_url) {
-          shot.frame_url = render.frame_url;
-          shot.phase = 'clip';
-          return finish();
-        }
-
-        const portrait = creator?.avatar_image || render.frame_portrait || '';
-        const name = `${job.id}-cut-${open + 1}`;
-        let made;
-
-        if (render.pending?.kind === `frame-${open}`) {
-          const polled = await falPoll(render.pending.request, budget());
-          if (polled.pending) {
-            render.pending = { kind: `frame-${open}`, request: polled.pending };
-            return finish();
-          }
-          made = {
-            url: await storeFile(client, polled.url, name),
-            cost_usd: MODELS.still.usd_per_image,
-          };
-        } else {
-          try {
-            made = await generateUgcFrame({
-              client,
-              creator,
-              portrait,
-              product,
-              script,
-              brand,
-              name,
-              setting: shot.setting,
-              environment: shot.environment,
-              framing: shot.framing,
-              shot: { index: open + 1, total: shots.length },
-              fixes: shot.frame_issues || [],
-              waitMs: budget(),
-            });
-
-            if (made.pending) {
-              render.pending = { kind: `frame-${open}`, request: made.pending };
-              return finish();
-            }
-          } catch (error) {
-            // This cut's photo would not render: its own still is replaced by
-            // the product photo so the cut can still be animated.
-            made = { url: product?.images?.[0] || portrait || '', cost_usd: 0 };
-          }
-        }
-
-        shot.frame_url = made.url || '';
-        if (!shot.frame_url) {
-          shot.phase = 'done';
-          shot.skipped = true;
-          return finish();
-        }
-        shot.frame_ok = false;
-        shot.frame_issues = [];
-        render.pending = null;
-        spend(made.cost_usd);
+        shot.phase = 'done';
+        shot.skipped = true;
         return finish();
       }
 
-      // 2. Review the photo before any video money is spent on it.
-      if (!shot.frame_ok) {
-        const verdict = await checkStill({ client, imageUrl: shot.frame_url, product });
-
-        if (!verdict.ok) {
-          shot.frame_tries = (Number(shot.frame_tries) || 0) + 1;
-          if (shot.frame_tries >= 2) {
-            // Keep the photo rather than lose the cut.
-            shot.frame_ok = true;
-            shot.accepted = true;
-            return finish();
-          }
-          shot.frame_issues = verdict.issues;
-          shot.frame_url = '';
-          return finish();
-        }
-
-        shot.frame_ok = true;
-        return finish();
-      }
-
-      // 3. Animate it with this cut's share of the script.
+      // Animate it with this cut's share of the script.
       if (!shot.clip_url) {
         const input = {
           prompt: performancePrompt({
@@ -513,6 +440,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
             product,
             line: shot.line,
             casting,
+            seconds: shot.seconds,
             fixes: shot.clip_issues || [],
             cut: open > 0 ? { index: shot.take + 1, total: takes } : null,
           }),
