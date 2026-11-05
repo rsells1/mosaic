@@ -1,6 +1,7 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { brandHeadingFont } from '../../shared/imagery.ts';
-import { AD_LAYOUTS, adCopy } from '../../shared/adCreative.ts';
+import { AD_LAYOUTS } from '../../shared/adCreative.ts';
+import { writeAdSetCopy } from '../../shared/adCopywriter.ts';
 import { CREDITS_PER_IMAGE, getBalance, isUnlimited } from '../../shared/credits.ts';
 
 // Four ready-to-post image ads for a project, so something is in hand while the
@@ -63,10 +64,14 @@ export default async function (req) {
       );
     }
 
+    // One writer pass for the whole set, so each layout gets its own job and no
+    // two ads say the same line.
+    const copySet = await writeAdSetCopy({ client, product, brand, hooks });
+
     const ads = [];
     for (let index = 0; index < COUNT; index += 1) {
       const layout = AD_LAYOUTS[index] || 'hook';
-      const copy = adCopy({ layout, product, brand, hooks });
+      const copy = copySet[layout];
 
       const ad = await base44.entities.ImageAd.create({
         product_id: product.id,
