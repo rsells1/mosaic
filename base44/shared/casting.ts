@@ -5,7 +5,7 @@ const ENERGIES = ['calm', 'hype'];
 const SETTINGS = ['bathroom', 'kitchen', 'street'];
 
 export const MIN_AD_SECONDS = 10;
-export const MAX_AD_SECONDS = 30;
+export const MAX_AD_SECONDS = 60;
 
 export function readCasting(raw) {
   const energy = ENERGIES.includes(raw?.energy) ? raw.energy : '';
@@ -15,7 +15,7 @@ export function readCasting(raw) {
   return { line, energy, setting, direction };
 }
 
-// Ads are 10 to 30 seconds, in five second steps.
+// Ads run 10 to 60 seconds, in five second steps.
 export function readSeconds(raw) {
   const value = Math.round(Number(raw) || MIN_AD_SECONDS);
   const clamped = Math.min(MAX_AD_SECONDS, Math.max(MIN_AD_SECONDS, value));

@@ -1,6 +1,6 @@
 import { Textarea } from '@/components/ui/textarea';
 
-export const VIDEO_LENGTHS = [10, 15, 20, 25, 30];
+export const VIDEO_LENGTHS = [15, 30, 45, 60];
 
 export default function DirectionPanel({ casting, onCasting, seconds, onSeconds, disabled }) {
   return (
@@ -41,7 +41,8 @@ export default function DirectionPanel({ casting, onCasting, seconds, onSeconds,
           })}
         </div>
         <p className="mt-2 t-caption text-ink-muted">
-          Anything over 10 seconds is built from several takes merged into one file.
+          Each ad is cut together: the creator talking in a few different rooms, interleaved with
+          product shots.
         </p>
       </div>
     </section>

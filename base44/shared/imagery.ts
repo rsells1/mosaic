@@ -28,6 +28,9 @@ export function ugcFramePrompt({
   hasCreator,
   hasProduct,
   setting,
+  environment,
+  framing,
+  shot,
   fixes,
 }) {
   const brief = product?.brief || {};
@@ -52,7 +55,13 @@ export function ugcFramePrompt({
     hook ? `The energy of the moment, do not render these words: ${hook}.` : '',
     `Brand feel: ${tone}.`,
     'Chest-up framing, camera slightly above eye level, they are mid-sentence looking straight into the lens, mouth relaxed and open, natural blink, real skin texture.',
-    CAST_SETTINGS[setting] || HOME_SETTING,
+    environment
+      ? `Setting: ${environment}. Slightly imperfect and candid, not a studio.`
+      : CAST_SETTINGS[setting] || HOME_SETTING,
+    shot && shot.total > 1
+      ? `This is cut ${shot.index} of ${shot.total} of the same ad: the same person, the same product, filmed later in a different room.`
+      : '',
+    framing ? `Framing: ${framing}` : '',
     fixes?.length
       ? `An earlier attempt at this photo was rejected: ${fixes.join('; ')}. This photo has to be free of all of that.`
       : '',
@@ -73,6 +82,9 @@ export async function generateUgcFrame({
   brand,
   name,
   setting,
+  environment,
+  framing,
+  shot,
   fixes,
   waitMs = 20000,
 }) {
@@ -87,6 +99,9 @@ export async function generateUgcFrame({
     hasCreator: Boolean(creatorRef),
     hasProduct: Boolean(photos[0]),
     setting,
+    environment,
+    framing,
+    shot,
     fixes,
   });
 

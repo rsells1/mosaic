@@ -25,7 +25,7 @@ export default function Create() {
   });
   const [project, setProject] = useState(null);
   const [scripts, setScripts] = useState([]);
-  const [seconds, setSeconds] = useState(10);
+  const [seconds, setSeconds] = useState(30);
 
   // /create?image=<image ad> starts a video project from a picture already made.
   const [imageAdId] = useState(

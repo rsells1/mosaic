@@ -2,6 +2,7 @@ import { MODELS } from './models.ts';
 import { falRun, falPoll, storeFile } from './fal.ts';
 import { generateUgcFrame } from './imagery.ts';
 import { checkStill, inspectClip } from './qa.ts';
+import { buildShotPlan } from './shots.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -150,7 +151,7 @@ export function voiceDirection(creator) {
   return `Voice: ${who}, ${timbre} delivery, general American accent. That voice is the only voice in the ad and it stays identical from the first word to the last: no narrator, no separate voice-over, no change of pitch, timbre or accent mid-clip.`;
 }
 
-export function performancePrompt({ creator, product, line, casting, fixes, part }) {
+export function performancePrompt({ creator, product, line, casting, fixes, cut }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -171,8 +172,8 @@ export function performancePrompt({ creator, product, line, casting, fixes, part
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
     `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
     `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}${voiceDirection(creator)} They speak naturally and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
-    part && part.total > 1
-      ? `This is part ${part.index} of ${part.total} of one continuous take: it carries on the same performance, same framing, same voice and energy as the part before it.`
+    cut && cut.total > 1
+      ? `This is cut ${cut.index} of ${cut.total} of the same ad, filmed minutes apart${cut.place ? ` in ${cut.place}` : ' in a different room'}: same creator, same product, same voice, same energy as the other cuts.`
       : '',
     direction ? `Stage direction to follow: ${direction}.` : '',
     'One continuous shot, no cuts, no camera moves, no on-screen text.',
@@ -190,6 +191,7 @@ export function performancePrompt({ creator, product, line, casting, fixes, part
 const PHASE = {
   still: { status: 'rendering_still', progress: 10, label: 'Building the ad photo', next: 'still_qa' },
   still_qa: { status: 'rendering_still', progress: 22, label: 'Reviewing the ad photo', next: 'creator' },
+  takes: { status: 'rendering_creator', progress: 40, label: 'Rendering the cuts', next: 'assemble' },
   creator: { status: 'rendering_creator', progress: 55, label: 'Performing the script', next: 'clip_qa' },
   clip_qa: { status: 'rendering_creator', progress: 68, label: 'Reviewing the take', next: 'broll' },
   broll: { status: 'rendering_broll', progress: 78, label: 'Rendering b-roll', next: 'assemble' },
@@ -201,9 +203,9 @@ const PHASE = {
 export async function advanceRender({ client, db, job, script, creator, product, brand, casting, project, deadline }) {
   const render = job.render && typeof job.render === 'object' ? { ...job.render } : {};
   if (!render.step) render.step = job.image_url ? 'still_qa' : 'still';
-  // Jobs started before the single-model pipeline may still sit on the old
-  // voice step; they go straight to the performance.
-  if (render.step === 'voice') render.step = 'creator';
+  // Jobs started before the multi-cut pipeline may still sit on a single-take
+  // step; they pick up with a fresh cut list instead.
+  if (['voice', 'creator', 'clip_qa', 'broll'].includes(render.step)) render.step = 'takes';
   render.cost_usd = Number(render.cost_usd) || 0;
 
   const save = (phase) => {
@@ -356,253 +358,361 @@ export async function advanceRender({ client, db, job, script, creator, product,
     return save('still');
   }
 
-  if (render.step === 'creator') {
-    // A long ad is several 10s takes of the same performance, merged later.
-    const lengths = clipLengths(targetSeconds(project));
-    const clips = Array.isArray(render.creator_clips) ? [...render.creator_clips] : [];
-
-    if (clips.length >= lengths.length) {
-      render.creator_clip_url = clips[0];
-      render.creator_seconds = lengths.reduce((sum, value) => sum + value, 0);
-      render.step = 'clip_qa';
-      return save('clip_qa');
-    }
-
-    const frame = render.frame_url || job.image_url || creator?.avatar_image || '';
-    if (!frame) throw new Error('That ad has no photo to animate.');
-
-    // One take for a short ad; the copy is split across takes for a long one.
-    const index = clips.length;
-    const seconds = lengths[index];
-    const spoken = lengths.length > 1 ? scriptText(script) : fitLine(scriptText(script));
-    const parts = splitLine(spoken, lengths);
-    const line = parts[index] || (index === 0 ? `You have to try ${product?.title || 'this'}.` : '');
-
-    // FLUX 3 Max animates the ad photo itself, so the face and the product come
-    // out of the frame that already passed review, not out of reference images.
-    const fixes = render.qa?.clip?.ok === false ? render.qa.clip.issues || [] : [];
-
-    const input = {
-      prompt: performancePrompt({
-        creator,
+  // The cuts. Every talking cut gets its own room and its own frame, every
+  // product cut is one short clip, and the whole list is joined at the end.
+  if (render.step === 'takes') {
+    if (!Array.isArray(render.shots) || render.shots.length === 0) {
+      render.shots = buildShotPlan({
         product,
-        line,
-        casting,
-        fixes,
-        part: { index: index + 1, total: lengths.length },
-      }),
-      image_url: frame,
-      duration: seconds,
-      aspect_ratio: MODELS.performance.aspect_ratio,
-      resolution: MODELS.performance.resolution,
-      generate_audio: true,
-    };
+        target: project?.target_seconds,
+        setting: casting?.setting,
+      });
 
-    let clip;
-    try {
-      if (render.pending?.kind === `creator-${index}`) {
-        clip = await falPoll(render.pending.request, budget());
-      } else {
-        render.performance_model = MODELS.performance.id;
-        clip = await falRun(MODELS.performance.id, input, budget());
+      // The spoken script is split across the talking cuts, in order.
+      const talking = render.shots.filter((shot) => shot.kind === 'creator');
+      const parts = splitLine(scriptText(script), talking.map((shot) => shot.seconds));
+      talking.forEach((shot, index) => {
+        shot.line =
+          parts[index] ||
+          (index === 0 ? `You have to try ${product?.title || 'this'}.` : '');
+      });
+
+      return save('takes');
+    }
+
+    const shots = render.shots;
+    const takes = shots.filter((shot) => shot.kind === 'creator').length;
+    const done = shots.filter((shot) => shot.phase === 'done').length;
+
+    const finish = () =>
+      db.VideoJob.update(job.id, {
+        render,
+        cost_usd: round(render.cost_usd),
+        status: shots[done]?.kind === 'broll' ? 'rendering_broll' : 'rendering_creator',
+        progress: Math.round(26 + (done / Math.max(1, shots.length)) * 64),
+        current_step_label: `Cut ${Math.min(shots.length, done + 1)} of ${shots.length}`,
+      });
+
+    const open = shots.findIndex((shot) => shot.phase !== 'done');
+    if (open < 0) {
+      render.step = 'assemble';
+      return save('assemble');
+    }
+
+    const shot = shots[open];
+
+    if (shot.kind === 'creator') {
+      // 1. This cut's own photo, in this cut's own room.
+      if (!shot.frame_url) {
+        if (open === 0 && render.frame_url) {
+          shot.frame_url = render.frame_url;
+          shot.phase = 'clip';
+          return finish();
+        }
+
+        const portrait = creator?.avatar_image || render.frame_portrait || '';
+        const name = `${job.id}-cut-${open + 1}`;
+        let made;
+
+        if (render.pending?.kind === `frame-${open}`) {
+          const polled = await falPoll(render.pending.request, budget());
+          if (polled.pending) {
+            render.pending = { kind: `frame-${open}`, request: polled.pending };
+            return finish();
+          }
+          made = {
+            url: await storeFile(client, polled.url, name),
+            cost_usd: MODELS.still.usd_per_image,
+          };
+        } else {
+          made = await generateUgcFrame({
+            client,
+            creator,
+            portrait,
+            product,
+            script,
+            brand,
+            name,
+            setting: shot.setting,
+            environment: shot.environment,
+            framing: shot.framing,
+            shot: { index: open + 1, total: shots.length },
+            fixes: shot.frame_issues || [],
+            waitMs: budget(),
+          });
+
+          if (made.pending) {
+            render.pending = { kind: `frame-${open}`, request: made.pending };
+            return finish();
+          }
+        }
+
+        shot.frame_url = made.url || '';
+        shot.frame_ok = false;
+        shot.frame_issues = [];
+        render.pending = null;
+        spend(made.cost_usd);
+        return finish();
       }
-    } catch (error) {
-      // The backup model takes the same start frame, but wants the duration as
-      // a string and knows nothing about aspect or resolution fields.
-      render.performance_model = MODELS.performance.fallback.id;
-      clip = await falRun(
-        MODELS.performance.fallback.id,
-        {
-          prompt: input.prompt,
-          image_url: input.image_url,
-          duration: String(seconds),
+
+      // 2. Review the photo before any video money is spent on it.
+      if (!shot.frame_ok) {
+        const verdict = await checkStill({ client, imageUrl: shot.frame_url, product });
+
+        if (!verdict.ok) {
+          shot.frame_tries = (Number(shot.frame_tries) || 0) + 1;
+          if (shot.frame_tries >= 2) {
+            throw new Error(`Cut ${open + 1} failed review: ${verdict.issues.join('; ')}.`);
+          }
+          shot.frame_issues = verdict.issues;
+          shot.frame_url = '';
+          return finish();
+        }
+
+        shot.frame_ok = true;
+        return finish();
+      }
+
+      // 3. Animate it with this cut's share of the script.
+      if (!shot.clip_url) {
+        const input = {
+          prompt: performancePrompt({
+            creator,
+            product,
+            line: shot.line,
+            casting,
+            fixes: shot.clip_issues || [],
+            cut: open > 0 ? { index: shot.take + 1, total: takes } : null,
+          }),
+          image_url: shot.frame_url,
+          duration: shot.seconds,
+          aspect_ratio: MODELS.performance.aspect_ratio,
+          resolution: MODELS.performance.resolution,
           generate_audio: true,
-        },
-        budget()
-      );
+        };
+
+        let clip;
+        try {
+          if (render.pending?.kind === `clip-${open}`) {
+            clip = await falPoll(render.pending.request, budget());
+          } else {
+            render.performance_model = MODELS.performance.id;
+            clip = await falRun(MODELS.performance.id, input, budget());
+          }
+        } catch (error) {
+          // The backup model takes the same start frame, but wants the duration
+          // as a string and knows nothing about aspect or resolution fields.
+          render.performance_model = MODELS.performance.fallback.id;
+          clip = await falRun(
+            MODELS.performance.fallback.id,
+            {
+              prompt: input.prompt,
+              image_url: input.image_url,
+              duration: String(shot.seconds),
+              generate_audio: true,
+            },
+            budget()
+          );
+        }
+
+        if (clip.pending) {
+          render.pending = { kind: `clip-${open}`, request: clip.pending };
+          return finish();
+        }
+
+        shot.clip_url = await storeFile(client, clip.url, `${job.id}-cut-${open + 1}`);
+        shot.clip_ok = false;
+        render.pending = null;
+        spend(performanceCost(shot.seconds, render.performance_model));
+        return finish();
+      }
+
+      // 4. Review the take: sound, framing, and the same person and product.
+      if (!shot.clip_ok) {
+        const out = await inspectClip({
+          client,
+          videoUrl: shot.clip_url,
+          stillUrl: shot.frame_url,
+          product,
+          note:
+            render.frame_source === 'image'
+              ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
+              : '',
+          request: render.pending?.kind === `check-${open}` ? render.pending.request : null,
+          waitMs: budget(),
+        });
+
+        if (out.pending) {
+          render.pending = { kind: `check-${open}`, request: out.pending };
+          return finish();
+        }
+
+        render.pending = null;
+
+        if (out.ok) {
+          shot.clip_ok = true;
+          return finish();
+        }
+
+        shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
+        if (shot.clip_tries >= 2) {
+          throw new Error(`Cut ${open + 1} failed review: ${out.issues.join('; ')}.`);
+        }
+        shot.clip_issues = out.issues;
+        shot.clip_url = '';
+        return finish();
+      }
+
+      shot.phase = 'done';
+      return finish();
     }
 
-    if (clip.pending) {
-      render.pending = { kind: `creator-${index}`, request: clip.pending };
-      return save('creator');
-    }
+    // A product cut: one short push-in on the pack shot.
+    if (!shot.clip_url) {
+      let clip;
 
-    clips.push(await storeFile(client, clip.url, `${job.id}-creator-${index + 1}`));
-    render.creator_clips = clips;
-    render.creator_seconds = lengths.slice(0, clips.length).reduce((sum, value) => sum + value, 0);
-    render.pending = null;
-    spend(performanceCost(seconds, render.performance_model));
-    if (clips.length < lengths.length) return save('creator');
-    render.creator_clip_url = clips[0];
-    render.step = 'clip_qa';
-    return save('clip_qa');
-  }
-
-  // Review the finished take before it is assembled: the file has to carry
-  // sound and stay vertical, and the first and last frame have to show the same
-  // person with the same product as the photo we started from. One more take is
-  // allowed, then the job stops rather than deliver a broken ad.
-  if (render.step === 'clip_qa') {
-    const clipUrl = render.creator_clip_url || '';
-    if (!clipUrl) {
-      render.step = 'creator';
-      return save('creator');
-    }
-
-    const state = render.qa?.clip || {};
-    if (state.ok && state.for === clipUrl) {
-      render.step = 'broll';
-      return save('broll');
-    }
-
-    const out = await inspectClip({
-      client,
-      videoUrl: clipUrl,
-      stillUrl: render.frame_url || render.image_url || job.image_url || '',
-      product,
-      // A frame the user picked can carry its own headline, so text in the take
-      // is deliberate rather than a defect to lose the render over.
-      note:
-        render.frame_source === 'image'
-          ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
-          : '',
-      request: render.pending?.kind === 'clip-check' ? render.pending.request : null,
-      waitMs: budget(),
-    });
-
-    if (out.pending) {
-      render.pending = { kind: 'clip-check', request: out.pending };
-      return save('clip_qa');
-    }
-
-    render.pending = null;
-    // The review reads the real length, so the finished ad reports it.
-    if (out.duration > 0 && (render.creator_clips || []).length <= 1) {
-      render.creator_seconds = Math.round(out.duration);
-    }
-
-    if (out.ok) {
-      render.qa = { ...(render.qa || {}), clip: { ok: true, for: clipUrl, issues: [] } };
-      render.step = 'broll';
-      return save('broll');
-    }
-
-    const attempts = (Number(state.attempts) || 0) + 1;
-    if (attempts >= 2) {
-      throw new Error(`The take failed review: ${out.issues.join('; ')}.`);
-    }
-
-    render.qa = {
-      ...(render.qa || {}),
-      clip: { ok: false, attempts, issues: out.issues, for: clipUrl },
-    };
-    render.creator_clip_url = '';
-    render.creator_clips = [];
-    render.step = 'creator';
-    return save('creator');
-  }
-
-  if (render.step === 'broll') {
-    const scenes = brollScenes(script);
-    const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
-    const clips = Array.isArray(render.broll_urls) ? [...render.broll_urls] : [];
-
-    if (scenes.length === 0 || photos.length === 0) {
-      render.broll_urls = clips;
-      render.step = 'assemble';
-      return save('assemble');
-    }
-
-    const wanted = Math.min(scenes.length, photos.length, 1);
-    if (clips.length >= wanted) {
-      render.step = 'assemble';
-      return save('assemble');
-    }
-
-    const index = clips.length;
-    const scene = scenes[index];
-    const photo = photos[index % photos.length];
-    const prompt = `${product?.title || 'The product'}: ${scene.text}. Vertical 9:16 product b-roll, one slow smooth push in on the product, natural handheld phone camera, warm window daylight, shallow depth of field, photorealistic, packaging and label unchanged, no cuts, no on-screen text, no logos.`;
-
-    let clip;
-    try {
       try {
         clip =
-          render.pending?.kind === `broll-${index}`
+          render.pending?.kind === `broll-${open}`
             ? await falPoll(render.pending.request, budget())
-            : await falRun(MODELS.broll.turbo.id, { image_url: photo, prompt }, budget());
+            : await falRun(
+                MODELS.broll.turbo.id,
+                { image_url: shot.photo, prompt: shot.prompt },
+                budget()
+              );
+
+        if (clip.pending) {
+          render.pending = { kind: `broll-${open}`, request: clip.pending };
+          return finish();
+        }
       } catch (error) {
-        clip = await falRun(MODELS.broll.fallback.id, { image_url: photo, prompt }, budget());
+        try {
+          clip = await falRun(
+            MODELS.broll.fallback.id,
+            { image_url: shot.photo, prompt: shot.prompt },
+            budget()
+          );
+          if (clip.pending) {
+            render.pending = { kind: `broll-${open}`, request: clip.pending };
+            return finish();
+          }
+        } catch (fallbackError) {
+          // A product cut is a layer, not the ad: if it will not render, the
+          // talking cuts still carry the ad.
+          shot.phase = 'done';
+          shot.clip_url = '';
+          shot.skipped = true;
+          render.broll_skipped = true;
+          render.pending = null;
+          return finish();
+        }
       }
-    } catch (error) {
-      // B-roll is a bonus layer: the creator clip already carries the ad, so a
-      // b-roll failure finishes the cut instead of failing the whole render.
-      render.broll_urls = clips;
-      render.broll_skipped = true;
+
+      shot.clip_url = await storeFile(client, clip.url, `${job.id}-broll-${open + 1}`);
       render.pending = null;
-      render.step = 'assemble';
-      return save('assemble');
+      spend(brollCost(shot.seconds));
     }
 
-    if (clip.pending) {
-      render.pending = { kind: `broll-${index}`, request: clip.pending };
-      return save('broll');
-    }
-
-    clips.push(await storeFile(client, clip.url, `${job.id}-broll-${index}`));
-    render.broll_urls = clips;
-    render.pending = null;
-    spend(brollCost());
-    if (clips.length < wanted) return save('broll');
-    render.step = 'assemble';
-    return save('assemble');
+    shot.phase = 'done';
+    return finish();
   }
 
   // assemble
-  const broll = Array.isArray(render.broll_urls) ? render.broll_urls : [];
-  const creatorClips =
-    Array.isArray(render.creator_clips) && render.creator_clips.length > 0
-      ? render.creator_clips
-      : [render.creator_clip_url].filter(Boolean);
-  const firstScene = (Array.isArray(script?.scenes) ? script.scenes : [])[0];
-  const order =
-    firstScene?.type === 'broll' && broll.length > 0
-      ? [broll[0], ...creatorClips, ...broll.slice(1)]
-      : [...creatorClips, ...broll];
-  const clips = order.filter(Boolean);
+  const clips = (Array.isArray(render.shots) ? render.shots : [])
+    .map((shot) => shot.clip_url)
+    .filter(Boolean);
 
   if (clips.length === 0) throw new Error('That script has no scenes to render.');
 
-  let final = clips[0];
-  if (clips.length > 1) {
+  // Long ads have too many cuts for one merge, so they are joined in groups of
+  // four and those groups are joined once more.
+  if (!Array.isArray(render.merge_groups) || render.merge_groups.length === 0) {
+    const groups = [];
+    for (let i = 0; i < clips.length; i += 4) {
+      const parts = clips.slice(i, i + 4);
+      groups.push(parts.length > 1 ? { parts, url: '' } : { parts, url: parts[0] });
+    }
+    render.merge_groups = groups;
+    return save('assemble');
+  }
+
+  const groups = render.merge_groups;
+  const openGroup = groups.findIndex((group) => !group.url);
+
+  if (openGroup >= 0) {
+    let merged;
     try {
-      const merged =
-        render.pending?.kind === 'merge'
+      merged =
+        render.pending?.kind === `merge-${openGroup}`
           ? await falPoll(render.pending.request, budget())
           : await falRun(
               MODELS.merge.id,
-              { video_urls: clips, resolution: 'portrait_16_9' },
+              { video_urls: groups[openGroup].parts, resolution: 'portrait_16_9' },
               budget()
             );
 
       if (merged.pending) {
-        render.pending = { kind: 'merge', request: merged.pending };
+        render.pending = { kind: `merge-${openGroup}`, request: merged.pending };
         return save('assemble');
       }
-      final = await storeFile(client, merged.url, `${job.id}-final`);
+
+      groups[openGroup].url = await storeFile(client, merged.url, `${job.id}-merge-${openGroup + 1}`);
       render.pending = null;
     } catch (error) {
-      final = clips[0];
-      render.merge_skipped = true;
+      groups[openGroup].url = groups[openGroup].parts[0];
+      render.pending = null;
+    }
+    return save('assemble');
+  }
+
+  const ready = groups.map((group) => group.url).filter(Boolean);
+  let final = ready[0];
+
+  if (ready.length > 1) {
+    if (render.final_url) {
+      final = render.final_url;
+    } else {
+      let merged = null;
+      try {
+        merged =
+          render.pending?.kind === 'merge-final'
+            ? await falPoll(render.pending.request, budget())
+            : await falRun(
+                MODELS.merge.id,
+                { video_urls: ready, resolution: 'portrait_16_9' },
+                budget()
+              );
+      } catch (error) {
+        render.merge_skipped = true;
+      }
+
+      if (merged?.pending) {
+        render.pending = { kind: 'merge-final', request: merged.pending };
+        return save('assemble');
+      }
+
+      if (merged) {
+        render.final_url = await storeFile(client, merged.url, `${job.id}-final`);
+        render.pending = null;
+        final = render.final_url;
+      }
     }
   }
 
   render.step = 'done';
   render.video_url = final;
 
-  const duration = (render.creator_seconds || MODELS.performance.seconds) + broll.length * MODELS.broll.seconds;
+  const duration = (Array.isArray(render.shots) ? render.shots : []).reduce(
+    (sum, shot) => sum + (shot.clip_url ? Number(shot.seconds) || 0 : 0),
+    0
+  );
 
-  const thumbnail = render.image_url || creator?.avatar_image || product?.images?.[0] || '';
+  const thumbnail =
+    render.frame_url ||
+    render.image_url ||
+    creator?.avatar_image ||
+    product?.images?.[0] ||
+    '';
 
   return db.VideoJob.update(job.id, {
     render,
