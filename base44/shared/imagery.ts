@@ -43,8 +43,8 @@ export function ugcFramePrompt({
     : `The person: ${creator?.look || creator?.tagline || 'a friendly content creator'}${creator?.vibe ? `, ${creator.vibe} energy` : ''}.`;
 
   const productLine = hasProduct
-    ? `They hold the product from reference 2 in one hand, label facing the lens. The product keeps its exact shape, packaging, label and colours from the reference.`
-    : `They hold ${product?.title ? `a ${product.title}` : 'the product'} in one hand, label facing the lens.`;
+    ? `They hold the product from reference 2 in one hand, turned enough to read clearly. The product is exactly as in that photo: same shape, packaging, printing and colours, unchanged. Never redraw, rewrite, crop or invent any text or label on it.`
+    : `They hold ${product?.title ? `a ${product.title}` : 'the product'} in one hand, turned enough to read clearly.`;
 
   return [
     'Vertical 9:16 opening frame of a user generated video ad, shot on a phone front camera at arm’s length.',
@@ -66,7 +66,7 @@ export function ugcFramePrompt({
       ? `An earlier attempt at this photo was rejected: ${fixes.join('; ')}. This photo has to be free of all of that.`
       : '',
     'Photorealistic, phone camera look, natural colour, light grain.',
-    'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen.',
+    'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen. No added labels, stickers or packaging text on the product.',
   ]
     .filter(Boolean)
     .join(' ');
@@ -214,7 +214,7 @@ export function imageAdPrompt({ creator, product, brand, headline, caption_style
     'Reference 1 is the creator exactly as shot from this angle: keep this exact person — same face, same hair, same skin tone, same features, same build.';
 
   const productLine = hasProduct
-    ? 'Reference 2 is the product photo. The object in their hand is that exact product: same shape, same packaging, same label wording, same colours, same proportions. It is a real object in the scene, not a pasted picture.'
+    ? 'Reference 2 is the product photo. The object in their hand is that exact product, unchanged: same shape, same packaging, same printing, same colours, same proportions. Never redraw, rewrite, add or invent any text or label on it. It is a real object in the scene, not a pasted picture.'
     : `They present ${product?.title || 'the product'} to the camera at chest height.`;
 
   return [
@@ -230,7 +230,7 @@ export function imageAdPrompt({ creator, product, brand, headline, caption_style
     words
       ? `The frame carries one headline, rendered as real typography: "${words}". Spell every word exactly as written, letter for letter, and add no other words anywhere. Bold condensed sans-serif, white, all caps, tight tracking, two lines at most, soft drop shadow so it stays readable. ${CAPTION_PLACE[caption_style] || CAPTION_PLACE.top}`
       : 'No text, no captions, no letters or numbers anywhere in the frame.',
-    'Exactly one person in the frame, standing alone. The only thing in their hand is the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, no hand or arm crossing the bottom corners. No logos, no watermarks, no collage, no split screen.',
+    'Exactly one person in the frame, standing alone. The only thing in their hand is the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, no hand or arm crossing the bottom corners. No logos, no watermarks, no collage, no split screen. Apart from the headline, no added type anywhere: the product keeps only the lettering it already has in the photo, nothing new, nothing redrawn.',
   ]
     .filter(Boolean)
     .join(' ');

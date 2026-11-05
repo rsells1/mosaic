@@ -170,7 +170,7 @@ export function performancePrompt({ creator, product, line, casting, fixes, cut 
 
   return [
     `Selfie-style phone video: the person in the image makes a quick ad for ${product?.title || 'the product'} and talks straight into the camera, holding the product up at chest height.`,
-    `${identity} No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
+    `${identity} The product is exactly the one in the opening frame, unchanged: never redraw, rewrite, add or invent any text, label or logo on it. No second person, nobody else from the reference photos, no phone, no phone case in frame, no mirror.`,
     `${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}${voiceDirection(creator)} They speak naturally and unscripted, glancing at the product, subtle head movement, real blinks, small hand gestures, steady handheld framing, warm daylight.`,
     cut && cut.total > 1
       ? `This is cut ${cut.index} of ${cut.total} of the same ad, filmed minutes apart${cut.place ? ` in ${cut.place}` : ' in a different room'}: same creator, same product, same voice, same energy as the other cuts.`
