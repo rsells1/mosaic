@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { generateImageAd } from '../../shared/imagery.ts';
+import { AD_LAYOUTS } from '../../shared/adCreative.ts';
 import { CREDITS_PER_IMAGE, getBalance, isUnlimited } from '../../shared/credits.ts';
 
 const BUDGET_MS = 50000;
@@ -42,7 +43,11 @@ export default async function (req) {
         product_id: productId,
         creator_id: String(data.creator_id || ''),
         angle_image: String(data.angle_image || ''),
+        layout: AD_LAYOUTS.includes(data.layout) ? data.layout : 'hook',
         headline: String(data.headline || '').trim().replace(/\s+/g, ' ').slice(0, 90),
+        subline: String(data.subline || '').trim().replace(/\s+/g, ' ').slice(0, 60),
+        badge: String(data.badge || '').trim().replace(/\s+/g, ' ').slice(0, 16),
+        pills: [],
         caption_style: ['top', 'bottom', 'none'].includes(data.caption_style)
           ? data.caption_style
           : 'top',
@@ -77,8 +82,10 @@ export default async function (req) {
         product,
         brand,
         headline: ad.headline,
-        caption_style: ad.caption_style,
-        font: ad.font,
+        subline: ad.subline,
+        badge: ad.badge,
+        pills: ad.pills,
+        layout: ad.layout,
         name: `${ad.id}-image`,
         pending: ad.render?.pending,
         waitMs: BUDGET_MS,

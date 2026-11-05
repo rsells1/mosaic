@@ -6,18 +6,35 @@
 
 const clean = (value, max = 160) => String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-// Keeps the front of a line and cuts whole words, so nothing ever ends up
-// clipped or hyphenated inside the picture.
+// Words a line should never end on: a phrase cut there reads like a sentence
+// that stopped halfway.
+const STOP = new Set([
+  'a', 'an', 'and', 'as', 'at', 'because', 'by', 'for', 'from', 'in', 'is', 'it',
+  'of', 'on', 'or', 'our', 'than', 'that', 'the', 'to', 'when', 'with', 'your',
+]);
+
+// Reduces a sentence to the short, whole phrase an ad can carry: the first
+// clause when it stands on its own ("Save 35% on your first order" → "Save
+// 35%"), otherwise as many whole words as fit without ending mid-thought.
 export function shorten(value, maxWords = 6, maxChars = 44) {
-  const list = clean(value, 240).split(' ').filter(Boolean);
+  const text = clean(value, 240);
+  if (!text) return '';
+
+  const clauses = text
+    .split(/\s*(?:[,;:–—]|\bwhen\b|\bon\b|\bwith\b|\bfor\b|\bbecause\b)\s*/i)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const first = clean(clauses[0], 60).replace(/[.,]$/, '');
+  if (first && first.split(' ').length >= 2 && first.length <= maxChars) return first;
+
   const kept = [];
-  for (const word of list) {
+  for (const word of text.split(' ').filter(Boolean)) {
     if (kept.length >= maxWords) break;
-    const next = [...kept, word].join(' ');
-    if (next.length > maxChars) break;
+    if ([...kept, word].join(' ').length > maxChars) break;
     kept.push(word);
   }
-  return kept.join(' ').replace(/[,;:.\-–—]$/, '').trim();
+  while (kept.length > 1 && STOP.has(kept[kept.length - 1].toLowerCase().replace(/[.,]$/, ''))) kept.pop();
+  return kept.join(' ').replace(/[.,]$/, '');
 }
 
 // --- Brand kit → design tokens -------------------------------------------
@@ -146,52 +163,51 @@ export function adCopy({ layout = 'hook', product, brand, hooks = [] }) {
   const tokens = brandCreative(brand);
 
   const benefits = (Array.isArray(brief.benefits) ? brief.benefits : [])
-    .map((item) => shorten(item, 5, 34))
+    .map((item) => shorten(item, 5, 32))
     .filter(Boolean);
-  const claims = tokens.claims.map((item) => shorten(item, 5, 34)).filter(Boolean);
-  const title = shorten(product?.title, 4, 30) || 'this';
+  const claims = tokens.claims.map((item) => shorten(item, 4, 26)).filter(Boolean);
+  const tagline = shorten(tokens.tagline, 6, 38);
+  const title = shorten(product?.title, 4, 28) || 'this';
   const price = clean(brief.price, 14);
-  const tagline = shorten(tokens.tagline, 7, 44);
-  const hook = hooks.map((item) => shorten(item, 6, 42)).filter(Boolean);
+  const hook = hooks.map((item) => shorten(item, 6, 40)).filter(Boolean);
   const badge = price || 'Shop now';
 
+  // Each line is taken from a different part of the kit, so one ad never says
+  // the same thing twice in two different places.
+  const used = new Set();
+  const take = (candidates) => {
+    const fresh = candidates.find((item) => item && !used.has(item.toLowerCase()));
+    const pick = fresh || candidates.find(Boolean) || '';
+    if (pick) used.add(pick.toLowerCase());
+    return pick;
+  };
+
   if (layout === 'review') {
-    return {
-      headline: hook[0] || benefits[0] || tagline || `Why ${title}?`,
-      subline: benefits[0] || claims[0] || tagline,
-      badge: '',
-      pills: [],
-    };
+    const headline = take([benefits[1], benefits[0], claims[0], tagline, `Why ${title}?`]);
+    const quote = take([benefits[0], claims[0], tagline, hook[0]]);
+    return { headline, subline: quote, badge, pills: [] };
   }
 
   if (layout === 'benefits') {
-    const pills = [...benefits, ...claims, tagline]
+    const pills = [...benefits.slice(0, 3), ...claims]
+      .map((item) => shorten(item, 3, 22))
       .filter(Boolean)
-      .slice(0, 3)
-      .map((item) => shorten(item, 4, 26));
-    return {
-      headline: benefits[0] || tagline || hook[0] || `${title}, simplified`,
-      subline: '',
-      badge,
-      pills,
-    };
+      .slice(0, 3);
+    // The pills already say the benefits, so the headline takes the brand's own
+    // line instead of repeating the first pill.
+    pills.forEach((item) => used.add(item.toLowerCase()));
+    const headline = take([tagline, claims[0], title, hook[0]]);
+    return { headline, subline: '', badge, pills };
   }
 
   if (layout === 'offer') {
-    return {
-      headline: tagline || hook[0] || benefits[0] || `Meet ${title}`,
-      subline: benefits[1] || benefits[0] || claims[0] || '',
-      badge,
-      pills: [],
-    };
+    const headline = take([tagline, claims[0], benefits[0], hook[0], `Meet ${title}`]);
+    const subline = take([benefits[2], benefits[1], benefits[0]]);
+    return { headline, subline, badge, pills: [] };
   }
 
-  const headline = hook[0] || benefits[0] || tagline || `Meet ${title}`;
-  const subline =
-    [benefits[0], claims[0], tagline].find(
-      (item) => item && item.toLowerCase() !== headline.toLowerCase()
-    ) || '';
-
+  const headline = take([benefits[0], claims[0], tagline, hook[0], `Meet ${title}`]);
+  const subline = take([benefits[1], claims[0], tagline]);
   return { headline, subline, badge, pills: [] };
 }
 

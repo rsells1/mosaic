@@ -1,19 +1,13 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { brandHeadingFont } from '../../shared/imagery.ts';
+import { AD_LAYOUTS, adCopy } from '../../shared/adCreative.ts';
 import { CREDITS_PER_IMAGE, getBalance, isUnlimited } from '../../shared/credits.ts';
 
 // Four ready-to-post image ads for a project, so something is in hand while the
-// videos render. Each one uses the brand kit's headline face and the same
-// creator and product as the video.
+// videos render. The four are four different layouts — a big-type hook, a proof
+// card, three reasons, an offer burst — so the set covers the shapes that
+// actually run in a feed, all set in the brand kit's own colours and type.
 const COUNT = 4;
-
-const clean = (text, max = 60) =>
-  String(text || '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
-
-const PLACES = ['top', 'bottom', 'top', 'none'];
 
 export default async function (req) {
   try {
@@ -49,33 +43,9 @@ export default async function (req) {
       .catch(() => ({ items: [] }));
     const scripts = Array.isArray(scriptPage) ? scriptPage : scriptPage.items || [];
 
-    const brief = product.brief || {};
-    const benefits = Array.isArray(brief.benefits) ? brief.benefits : [];
-
-    const ideas = [
-      scripts[0]?.hook,
-      scripts[1]?.hook,
-      brand?.tagline,
-      benefits[0],
-      benefits[1],
-      scripts[0]?.cta,
-      ...benefits.slice(2),
-    ]
-      .map((item) => clean(item))
-      .filter(Boolean);
-
-    const headlines = [];
-    ideas.forEach((idea) => {
-      if (headlines.length >= COUNT) return;
-      if (headlines.some((text) => text.toLowerCase() === idea.toLowerCase())) return;
-      headlines.push(idea);
-    });
-
-    const title = clean(product.title, 36) || 'it';
-    [`Meet ${title}`, `Why ${title}?`, `${title}, honestly`, `Try ${title}`].forEach((idea) => {
-      if (headlines.length >= COUNT) return;
-      if (!headlines.includes(idea)) headlines.push(idea);
-    });
+    // The hooks carry the voice of the ads already written for this project, so
+    // the image ads say something in the same register as the videos.
+    const hooks = [scripts[0]?.hook, scripts[1]?.hook].map((item) => String(item || ''));
 
     const angles = [
       creator?.avatar_image,
@@ -95,13 +65,19 @@ export default async function (req) {
 
     const ads = [];
     for (let index = 0; index < COUNT; index += 1) {
+      const layout = AD_LAYOUTS[index] || 'hook';
+      const copy = adCopy({ layout, product, brand, hooks });
+
       const ad = await base44.entities.ImageAd.create({
         product_id: product.id,
         creator_id: creator?.id || '',
         project_id: projectId,
         angle_image: angles.length ? angles[index % angles.length] : '',
-        headline: headlines[index] || '',
-        caption_style: PLACES[index] || 'top',
+        layout,
+        headline: copy.headline,
+        subline: copy.subline,
+        badge: copy.badge,
+        pills: copy.pills,
         font,
         status: 'rendering',
       });

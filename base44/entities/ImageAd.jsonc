@@ -15,10 +15,46 @@
       "title": "Angle",
       "description": "The creator shot used as the reference for this ad"
     },
+    "layout": {
+      "type": "string",
+      "enum": [
+        "hook",
+        "review",
+        "benefits",
+        "offer"
+      ],
+      "enumColors": [
+        "blue",
+        "purple",
+        "green",
+        "yellow"
+      ],
+      "default": "hook",
+      "title": "Layout",
+      "description": "Which ad layout this frame is built on: big-type hook, proof card, three reasons or offer burst"
+    },
     "headline": {
       "type": "string",
       "title": "Headline",
-      "description": "Optional text rendered in the image"
+      "description": "The one bold line set in the frame"
+    },
+    "subline": {
+      "type": "string",
+      "title": "Supporting line",
+      "description": "The smaller line under the headline or inside the proof card"
+    },
+    "badge": {
+      "type": "string",
+      "title": "Chip",
+      "description": "The short chip text, usually the price or a call to action"
+    },
+    "pills": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Reasons",
+      "description": "The short benefit lines stacked in the three-reasons layout"
     },
     "font": {
       "type": "string",
