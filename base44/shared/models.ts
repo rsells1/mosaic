@@ -38,22 +38,21 @@ export const MODELS = {
   },
   // The performance: one model animates the ad photo, speaks the line with
   // native audio and acts it out, so nothing has to be stitched from a separate
-  // voice pass. FLUX 3 Max starts from the frame we already made, so the face
+  // voice pass. Seedance 2.5 starts from the frame we already made, so the face
   // and the product are the ones in the picture instead of a fresh invention,
-  // and it returns a 10s clip in seconds.
+  // and it lip-syncs the line in the same pass.
   performance: {
-    id: 'blackforestlabs/flux-3-max/image-to-video',
-    // List rate. fal had this at $0.0425/sec on a launch promo to Nov 7 2026;
-    // the list rate is what a render costs from then on, so cost reports stay
-    // true instead of flattering.
-    usd_per_sec: 0.17,
+    id: 'bytedance/seedance-2.5/image-to-video',
+    // List rate at 720p ($0.2205/sec at 480p, $1.164/sec at 1080p).
+    usd_per_sec: 0.473,
     fallback: {
       id: 'fal-ai/kling-video/o3/standard/image-to-video',
       usd_per_sec: 0.112,
     },
     seconds: 10,
     resolution: '720p',
-    aspect_ratio: '9:16',
+    // Image-to-video always keeps the start frame's own shape.
+    aspect_ratio: 'auto',
   },
   // Reads a finished clip back: real duration, frame size, whether it carries
   // sound at all, and its first and last frame for the review.

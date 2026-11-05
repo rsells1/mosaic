@@ -517,7 +517,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
             cut: open > 0 ? { index: shot.take + 1, total: takes } : null,
           }),
           image_url: shot.frame_url,
-          duration: shot.seconds,
+          duration: String(shot.seconds),
           aspect_ratio: MODELS.performance.aspect_ratio,
           resolution: MODELS.performance.resolution,
           generate_audio: true,
@@ -533,8 +533,8 @@ export async function advanceRender({ client, db, job, script, creator, product,
               clip = await falRun(MODELS.performance.id, input, budget());
             }
           } catch (error) {
-            // The backup model takes the same start frame, but wants the duration
-            // as a string and knows nothing about aspect or resolution fields.
+            // The backup model takes the same start frame and the same line,
+            // but knows nothing about the aspect or resolution fields.
             render.performance_model = MODELS.performance.fallback.id;
             clip = await falRun(
               MODELS.performance.fallback.id,
