@@ -166,6 +166,9 @@ function typeFace(tokens) {
 
 export const AD_LAYOUTS = ['hook', 'review', 'benefits', 'offer'];
 
+// A price or a discount line is an offer: it has no place inside a review card.
+const withoutPrice = (item) => Boolean(item) && !/[$€£%]|\bsave\b|\boff\b|\bfree\b/i.test(item);
+
 const LAYOUT_NAME = {
   hook: 'Big-type hook',
   review: 'Proof card',
@@ -202,8 +205,12 @@ export function adCopy({ layout = 'hook', product, brand, hooks = [] }) {
   };
 
   if (layout === 'review') {
-    const headline = take([benefits[1], benefits[0], claims[0], tagline, `Why ${title}?`]);
-    const quote = take([benefits[0], claims[0], tagline, hook[0]]);
+    // A review card reads as proof, so the card carries a line about the
+    // product itself. A price or a discount is an offer, not a review, and
+    // reads wrong inside a star card.
+    const proof = [...claims, ...benefits.filter(withoutPrice), tagline, hook[0]].filter(Boolean);
+    const headline = take([tagline, claims[0], benefits[1], benefits[0], `Why ${title}?`]);
+    const quote = take(proof);
     return { headline, subline: quote, badge, pills: [] };
   }
 
@@ -317,7 +324,7 @@ export function imageAdPrompt({
     words ? safe : '',
     copy,
     avoid,
-    'Exactly one person in the frame, alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No watermark, no fake brand mark, no collage, no split screen, no stock-photo gloss. The product keeps only the lettering it already has in the photo, nothing redrawn.',
+    'Exactly one person in the frame, alone. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands. No watermark, no fake brand mark, no collage, no split screen, no stock-photo gloss. No third-party logo, trademark or slogan anywhere in the frame — plain unbranded clothing, props and background. The only product shown, held or visible is the one described above. The product keeps only the lettering it already has in the photo, nothing redrawn.',
   ]
     .filter(Boolean)
     .join(' ');
