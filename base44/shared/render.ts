@@ -68,10 +68,10 @@ const DELIVERY = {
   hype: 'Their delivery is high energy and upbeat, with a quick pace and big expression. ',
 };
 
-// One scene, brought to life. The clip is a few seconds of silent phone footage:
-// the ad's words are recorded once as a voiceover and laid over the finished
-// film, so this brief only directs the motion, the room and the product.
-export function sceneClipPrompt({ creator, product, casting, fixes, seconds, index, total }) {
+// One scene, performed. The clip carries its own voice: the model speaks the
+// scene's own words and lip-syncs them in the same pass, so every scene of the
+// ad is a real talking cut and the merge joins them into one film.
+export function performancePrompt({ creator, product, casting, line, fixes, seconds, cut }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -81,22 +81,26 @@ export function sceneClipPrompt({ creator, product, casting, fixes, seconds, ind
     .join(' ');
 
   const direction = String(casting?.direction || '').trim();
-  const length = Number(seconds) || MIN_SCENE_SECONDS;
+  const length = Number(seconds) || MODELS.performance.seconds;
   const title = product?.title ? `the ${product.title}` : 'the product';
+  const words = String(line || '').replace(/\s+/g, ' ').trim();
 
   return [
-    `CLIP: one continuous vertical 9:16 phone clip, ${length} seconds, the scene in the start image coming to life.`,
+    `TAKE: one continuous vertical 9:16 phone selfie clip, ${length} seconds, the scene in the start image coming to life.`,
     'WHO: the only person in the frame is the person in the start image — the same face, hair, skin tone, body and clothes. Do not restyle, beautify, slim, age or replace them. No second person, no reflection, no duplicate of them.',
     `PROP: ${title} stays in their hand exactly as in the start image — same shape, packaging, printing, colours and proportions. Never redraw, rewrite, add, crop or invent any text, label or logo on it.`,
     'WHERE: the same room, the same background and the same light as the start image. Do not move them somewhere else and do not change the set.',
-    `ACTION: ${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They talk to the lens the way someone sends a video to a friend: unscripted, warm, small hand gestures, real blinks, steady handheld framing. The words of the ad are recorded separately, so their mouth moves naturally and never has to land on a line.`,
+    words
+      ? `THE LINE, spoken once, word for word, in their own natural voice: "${words}"`
+      : 'They speak straight to the lens as if halfway through a thought.',
+    `PERFORMANCE: ${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They talk to the lens the way someone sends a video to a friend: unscripted, warm, small hand gestures, real blinks. Their lips must land on the words, in time, with no garbled speech and no added lines.`,
     direction ? `STAGE DIRECTION: ${direction}.` : '',
     'CAMERA: one unbroken handheld take, chest-up, natural micro-shake, no cuts, no zoom, no pan, no camera move.',
-    'SOUND: no sound is used from this clip at all — no music, no voice, no effects.',
-    index && total > 1
-      ? `CONTINUITY: this is scene ${index} of ${total} of one ad, filmed minutes apart. It is the same creator, the same clothes, the same product and the same energy as the other scenes, so the merge joins without a jump in look.`
+    'SOUND: their voice only, clean and close as if recorded on the phone, no music, no effects, no second voice.',
+    cut && cut.total > 1
+      ? `CONTINUITY: this is cut ${cut.index} of ${cut.total} of one ad, filmed minutes apart. The same creator, the same clothes, the same product and the same energy as the other cuts, so the merge joins without a jump in look.`
       : '',
-    fixes?.length ? `FIX FROM THE LAST CLIP: ${fixes.join('; ')}.` : '',
+    fixes?.length ? `FIX FROM THE LAST TAKE: ${fixes.join('; ')}.` : '',
     'NEVER: no on-screen text, captions, subtitles, stickers, watermark, app interface, phone, phone case, selfie stick or mirror; no extra product or prop; nothing printed on the product changes.',
   ]
     .filter(Boolean)
@@ -105,8 +109,7 @@ export function sceneClipPrompt({ creator, product, casting, fixes, seconds, ind
 
 const PHASE = {
   storyboard: { status: 'rendering_still', progress: 8, label: 'Planning the scenes', next: 'storyboard' },
-  voice: { status: 'voicing', progress: 34, label: 'Recording the voiceover', next: 'takes' },
-  takes: { status: 'rendering_creator', progress: 46, label: 'Filming the scenes', next: 'assemble' },
+  takes: { status: 'rendering_creator', progress: 42, label: 'Filming the scenes', next: 'assemble' },
   assemble: { status: 'assembling', progress: 92, label: 'Merging the cut', next: 'done' },
 };
 
@@ -120,7 +123,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
   if (['still', 'still_qa'].includes(render.step)) render.step = 'storyboard';
   // Jobs started before the scene pipeline may still sit on an old step; they
   // pick up with a fresh cut list instead.
-  if (['creator', 'clip_qa', 'broll'].includes(render.step)) render.step = 'takes';
+  if (['voice', 'creator', 'clip_qa', 'broll'].includes(render.step)) render.step = 'takes';
   render.cost_usd = Number(render.cost_usd) || 0;
 
   const save = (phase) => {
@@ -154,10 +157,12 @@ export async function advanceRender({ client, db, job, script, creator, product,
         setting: casting?.setting,
       });
 
-      // Every scene shows the words of the read that play over it. The read is
-      // recorded after approval, so for now this is its provisional pacing.
-      const parts = splitLine(voiceScript(script), shots.map((shot) => shot.seconds));
-      shots.forEach((shot, index) => {
+      // Each talking scene shows the part of the read it says, so the board
+      // reads as the ad plays: the hook through to the call to action. Product
+      // cutaways carry no words.
+      const talking = shots.filter((shot) => shot.kind === 'creator');
+      const parts = splitLine(voiceScript(script), talking.map((shot) => shot.seconds));
+      talking.forEach((shot, index) => {
         shot.line = parts[index] || '';
       });
 
@@ -225,6 +230,24 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     // 1. Draw this scene: the same creator, in this scene's own room.
     if (!shot.frame_url) {
+      // A project makes several ads and their scene lists are identical, so a
+      // scene already drawn for this project is reused instead of paid for
+      // again — one picture per scene, however many ads it ends up in.
+      const twins = await db.VideoJob
+        .filter({ project_id: job.project_id }, { limit: 12 })
+        .catch(() => null);
+      const donor = (Array.isArray(twins) ? twins : twins?.items || [])
+        .filter((other) => other.id !== job.id && Array.isArray(other.render?.shots))
+        .map((other) => other.render.shots[open])
+        .find((other) => other && other.kind === shot.kind && other.frame_ok && other.frame_url);
+
+      if (donor) {
+        shot.frame_url = donor.frame_url;
+        shot.frame_ok = true;
+        shot.reused = true;
+        return stepped();
+      }
+
       const portrait = creator?.avatar_image || render.frame_portrait || '';
       const name = `${job.id}-scene-${open + 1}`;
       let made;
@@ -283,87 +306,16 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return stepped();
     }
 
-    // 2. Review the drawing before any video money is spent on it.
-    const verdict = await checkStill({ client, imageUrl: shot.frame_url, product });
-    if (verdict.ok) {
-      shot.frame_ok = true;
-      return stepped();
-    }
-
-    shot.frame_tries = (Number(shot.frame_tries) || 0) + 1;
-    if (shot.frame_tries >= 2) {
-      // Keep the drawing rather than lose the scene: the user can redraw it.
-      shot.frame_ok = true;
-      shot.accepted = true;
-      return stepped();
-    }
-
-    shot.frame_issues = verdict.issues;
-    shot.frame_url = '';
+    // 2. Each scene is drawn exactly once. The user is the judge here: the
+    // board goes to them as it came back, and anything they do not like is
+    // redrawn by their own click, never behind their back.
+    shot.frame_ok = true;
     return stepped();
   }
 
-  // --- The voiceover --------------------------------------------------------
-  // One continuous read in the creator's own voice, recorded once for the whole
-  // ad. It is the spine of the film: its length sets how long each scene runs,
-  // and it is laid over the finished cut at the end rather than spoken inside
-  // the clips.
-  if (render.step === 'voice') {
-    if (!render.voice_url) {
-      const text = render.voice_text || voiceScript(script);
-
-      // Nothing to read: the scenes are merged into a silent cut instead.
-      if (!text) {
-        render.step = 'takes';
-        return save('takes');
-      }
-
-      let read;
-      if (render.pending?.kind === 'voice') {
-        const polled = await falPoll(render.pending.request, budget());
-        if (polled.pending) {
-          render.pending = { kind: 'voice', request: polled.pending };
-          return save('voice');
-        }
-        read = { url: polled.url };
-      } else {
-        read = await falRun(
-          MODELS.voice.id,
-          {
-            text,
-            voice: creator?.voice_id || 'Rachel',
-            stability: VOICE_STABILITY[casting?.energy] ?? VOICE_STABILITY.natural,
-            similarity_boost: 0.8,
-            output_format: 'mp3_44100_128',
-          },
-          budget()
-        );
-        if (read.pending) {
-          render.pending = { kind: 'voice', request: read.pending };
-          return save('voice');
-        }
-      }
-
-      render.pending = null;
-      render.voice_text = text;
-      render.voice_url = await storeFile(client, read.url, `${job.id}-voiceover`);
-      spend(voiceCost(text.length));
-
-      const measured = await measureSeconds(client, render.voice_url, budget()).catch(() => 0);
-      render.voice_seconds = measured || estimateSeconds(text);
-      return save('voice');
-    }
-
-    if (!render.voice_seconds) {
-      render.voice_seconds = estimateSeconds(render.voice_text || voiceScript(script));
-    }
-    render.step = 'takes';
-    return save('takes');
-  }
-
   // --- The scenes -----------------------------------------------------------
-  // Each approved scene is filmed from its own picture at its share of the
-  // read, reviewed, and then the whole list is merged into one file.
+  // Each approved scene is filmed from its own picture, speaking its own part
+  // of the script, and the whole list is merged into one file.
   if (render.step === 'takes') {
     const shots = Array.isArray(render.shots) ? render.shots : [];
     if (shots.length === 0) {
@@ -371,18 +323,15 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return save('storyboard');
     }
 
-    // The read is the clock: every scene runs for its own share of it, and the
-    // words that play over the scene are the ones shown on its tile.
-    if (!render.timed) {
-      const voiceSeconds = Number(render.voice_seconds) || 0;
-      const lengths = voiceSeconds ? sceneLengths(shots, voiceSeconds) : [];
-      const parts = splitLine(render.voice_text || voiceScript(script), lengths.length ? lengths : shots.map((shot) => shot.seconds));
-      shots.forEach((shot, index) => {
-        if (lengths[index]) shot.seconds = lengths[index];
+    // The whole read is shared across the talking scenes, in order, so between
+    // them the cuts say the entire script the writer returned for this length.
+    if (!render.spoken) {
+      const talking = shots.filter((shot) => shot.kind === 'creator');
+      const parts = splitLine(voiceScript(script), talking.map((shot) => shot.seconds));
+      talking.forEach((shot, index) => {
         shot.line = parts[index] || shot.line || '';
       });
-      render.timed = true;
-      render.film_seconds = shots.reduce((sum, shot) => sum + (Number(shot.seconds) || 0), 0);
+      render.spoken = true;
     }
 
     const done = shots.filter((shot) => shot.phase === 'done').length;
@@ -423,7 +372,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
             casting,
             seconds: shot.seconds,
             fixes: shot.clip_issues || [],
-            cut: open > 0 ? { index: shot.take + 1, total: takes } : null,
+            cut: { index: open + 1, total: shots.length },
           }),
           image_url: shot.frame_url,
           duration: String(shot.seconds),

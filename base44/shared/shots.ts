@@ -1,5 +1,3 @@
-import { MODELS } from './models.ts';
-
 // The cut list for one ad. Real UGC is not one take: it is a few talking cuts in
 // different rooms, interleaved with product shots, joined into one file. This
 // module only decides what the cuts are — the render drives them.
@@ -45,50 +43,62 @@ export function cutSeconds(project) {
   return clamp(Math.round(clamp(value, 10, 60) / 5) * 5, 10, 60);
 }
 
-// A 30s ad is two talking cuts and two product shots; a minute is four of each.
+// Every scene is a short five second cut, the length a phone ad actually
+// moves at. A 30 second ad is therefore six scenes that together run the whole
+// 30 seconds, not two long takes standing in for the ad.
+const SCENE_SECONDS = 5;
+
 export function buildShotPlan({ product, target, setting }) {
   const total = cutSeconds({ target_seconds: target });
   const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
   const title = product?.title || 'the product';
 
-  const takes = clamp(Math.round(total / 15), 1, 4);
+  const count = clamp(Math.round(total / SCENE_SECONDS), 2, 12);
+  // About a third of the ad is the product, spread through the film; the rest
+  // is the creator talking. The hook is always the creator.
   const productShots = photos.length
-    ? clamp(Math.round((total - takes * MODELS.performance.seconds) / MODELS.broll.seconds), 0, 4)
+    ? clamp(Math.floor(count / 3), 1, Math.min(4, photos.length))
     : 0;
 
-  const shots = [];
+  // Slots, then the product cuts dropped into them evenly, never in first place.
+  const kinds = new Array(count).fill('creator');
+  for (let i = 0; i < productShots; i += 1) {
+    const at = clamp(Math.round(((i + 1) * count) / (productShots + 1)), 1, count - 1);
+    kinds[at] = 'broll';
+  }
+
   let take = 0;
   let productShot = 0;
 
-  for (let i = 0; i < Math.max(takes, productShots); i += 1) {
-    if (i < takes) {
-      shots.push({
-        kind: 'creator',
-        take,
-        // The first cut keeps the setting the user picked; the others move room.
-        setting: take === 0 ? setting || '' : '',
-        environment: take === 0 ? '' : ENVIRONMENTS[(take + ENVIRONMENTS.length - 1) % ENVIRONMENTS.length],
-        framing: FRAMING[take % FRAMING.length],
-        seconds: MODELS.performance.seconds,
-        line: '',
-        phase: take === 0 ? 'clip' : 'frame',
-      });
-      take += 1;
-    }
-    if (i < productShots) {
+  return kinds.map((kind) => {
+    if (kind === 'broll') {
       const photo = photos[productShot % photos.length];
-      shots.push({
+      const shot = {
         kind: 'broll',
-        seconds: MODELS.broll.seconds,
+        seconds: SCENE_SECONDS,
         photo,
         prompt: `${BROLL[productShot % BROLL.length](title)}. Vertical 9:16 product b-roll, photorealistic, packaging and label unchanged, no people, no hands except where described, no cuts, no on-screen text, no logos.`,
         phase: 'clip',
-      });
+      };
       productShot += 1;
+      return shot;
     }
-  }
 
-  return shots;
+    const shot = {
+      kind: 'creator',
+      take,
+      // The first cut keeps the setting the user picked; the others move room.
+      setting: take === 0 ? setting || '' : '',
+      environment:
+        take === 0 ? '' : ENVIRONMENTS[(take + ENVIRONMENTS.length - 1) % ENVIRONMENTS.length],
+      framing: FRAMING[take % FRAMING.length],
+      seconds: SCENE_SECONDS,
+      line: '',
+      phase: 'clip',
+    };
+    take += 1;
+    return shot;
+  });
 }
 
 export const brollPromptFor = BROLL;
