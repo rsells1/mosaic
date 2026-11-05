@@ -20,6 +20,11 @@
       "title": "Headline",
       "description": "Optional text rendered in the image"
     },
+    "font": {
+      "type": "string",
+      "title": "Headline font",
+      "description": "The brand kit's headline family, used to set the type in this ad"
+    },
     "caption_style": {
       "type": "string",
       "enum": [

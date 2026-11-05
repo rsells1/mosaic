@@ -46,6 +46,7 @@ export default async function (req) {
         caption_style: ['top', 'bottom', 'none'].includes(data.caption_style)
           ? data.caption_style
           : 'top',
+        font: String(data.font || '').slice(0, 60),
         status: 'rendering',
       });
 
@@ -77,6 +78,7 @@ export default async function (req) {
         brand,
         headline: ad.headline,
         caption_style: ad.caption_style,
+        font: ad.font,
         name: `${ad.id}-image`,
         pending: ad.render?.pending,
         waitMs: BUDGET_MS,

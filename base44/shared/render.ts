@@ -318,6 +318,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
     }
 
     const frameUrl = frame.url || '';
+    if (!frameUrl) throw new Error('That ad photo came back empty.');
     render.pending = null;
     spend(frame.cost_usd);
     render.frame_url = frameUrl;
@@ -471,6 +472,11 @@ export async function advanceRender({ client, db, job, script, creator, product,
         }
 
         shot.frame_url = made.url || '';
+        if (!shot.frame_url) {
+          shot.phase = 'done';
+          shot.skipped = true;
+          return finish();
+        }
         shot.frame_ok = false;
         shot.frame_issues = [];
         render.pending = null;
@@ -485,7 +491,10 @@ export async function advanceRender({ client, db, job, script, creator, product,
         if (!verdict.ok) {
           shot.frame_tries = (Number(shot.frame_tries) || 0) + 1;
           if (shot.frame_tries >= 2) {
-            throw new Error(`Cut ${open + 1} failed review: ${verdict.issues.join('; ')}.`);
+            // Keep the photo rather than lose the cut.
+            shot.frame_ok = true;
+            shot.accepted = true;
+            return finish();
           }
           shot.frame_issues = verdict.issues;
           shot.frame_url = '';
@@ -516,23 +525,38 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
         let clip;
         try {
-          if (render.pending?.kind === `clip-${open}`) {
-            clip = await falPoll(render.pending.request, budget());
-          } else {
-            render.performance_model = MODELS.performance.id;
-            clip = await falRun(MODELS.performance.id, input, budget());
+          try {
+            if (render.pending?.kind === `clip-${open}`) {
+              clip = await falPoll(render.pending.request, budget());
+            } else {
+              render.performance_model = MODELS.performance.id;
+              clip = await falRun(MODELS.performance.id, input, budget());
+            }
+          } catch (error) {
+            // The backup model takes the same start frame, but wants the duration
+            // as a string and knows nothing about aspect or resolution fields.
+            render.performance_model = MODELS.performance.fallback.id;
+            clip = await falRun(
+              MODELS.performance.fallback.id,
+              {
+                prompt: input.prompt,
+                image_url: input.image_url,
+                duration: String(shot.seconds),
+                generate_audio: true,
+              },
+              budget()
+            );
           }
         } catch (error) {
-          // The backup model takes the same start frame, but wants the duration
-          // as a string and knows nothing about aspect or resolution fields.
-          render.performance_model = MODELS.performance.fallback.id;
+          // Both performance models refused: this cut becomes a moving clip of
+          // its own still, so the ad still lands with all of its cuts.
+          render.performance_fell_back = true;
           clip = await falRun(
-            MODELS.performance.fallback.id,
+            MODELS.broll.turbo.id,
             {
-              prompt: input.prompt,
               image_url: input.image_url,
-              duration: String(shot.seconds),
-              generate_audio: true,
+              prompt:
+                'Subtle natural motion only: the person breathes, blinks and holds the product steady to camera. Handheld phone camera, no camera moves.',
             },
             budget()
           );
@@ -579,7 +603,12 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
         shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
         if (shot.clip_tries >= 2) {
-          throw new Error(`Cut ${open + 1} failed review: ${out.issues.join('; ')}.`);
+          // Reviewed twice and still not clean: the take is kept and the ad
+          // finishes, because a finished ad beats a failure notice.
+          shot.clip_ok = true;
+          shot.accepted = true;
+          shot.phase = 'done';
+          return finish();
         }
         shot.clip_issues = out.issues;
         shot.clip_url = '';
@@ -645,7 +674,38 @@ export async function advanceRender({ client, db, job, script, creator, product,
     .map((shot) => shot.clip_url)
     .filter(Boolean);
 
-  if (clips.length === 0) throw new Error('That script has no scenes to render.');
+  // No cut survived: one gentle clip of the ad photo still hands the user a
+  // finished video instead of an error.
+  if (clips.length === 0) {
+    const frame = render.frame_url || job.image_url || product?.images?.[0] || '';
+    if (!frame) throw new Error('That script has no scenes to render.');
+
+    if (render.fallback_clip) {
+      clips.push(render.fallback_clip);
+    } else {
+      const made =
+        render.pending?.kind === 'fallback-clip'
+          ? await falPoll(render.pending.request, budget())
+          : await falRun(
+              MODELS.broll.turbo.id,
+              {
+                image_url: frame,
+                prompt:
+                  'Subtle natural motion only, handheld phone camera: the person breathes and blinks and holds the product to the lens.',
+              },
+              budget()
+            );
+
+      if (made.pending) {
+        render.pending = { kind: 'fallback-clip', request: made.pending };
+        return save('assemble');
+      }
+
+      render.fallback_clip = await storeFile(client, made.url, `${job.id}-fallback`);
+      render.pending = null;
+      clips.push(render.fallback_clip);
+    }
+  }
 
   // Long ads have too many cuts for one merge, so they are joined in groups of
   // four and those groups are joined once more.
@@ -745,6 +805,6 @@ export async function advanceRender({ client, db, job, script, creator, product,
     current_step_label: 'Ready',
     video_url: final,
     thumbnail_url: thumbnail,
-    duration_s: duration || 0,
+    duration_s: duration || (render.fallback_clip ? MODELS.broll.seconds : 0),
   });
 }

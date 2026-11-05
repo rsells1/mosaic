@@ -204,11 +204,31 @@ const CAPTION_PLACE = {
     'Place the headline in the lower third of the frame, clear of the face and the product, no band or box behind it.',
 };
 
-export function imageAdPrompt({ creator, product, brand, headline, caption_style, hasProduct }) {
+// The kit's own headline face, so the type in the ad is the brand's type.
+export function brandHeadingFont(brand) {
+  const details = Array.isArray(brand?.font_details) ? brand.font_details : [];
+  const heading =
+    details.find((item) => /head|display|title|primary/i.test(String(item?.role || ''))) ||
+    details[0];
+  const family = String(heading?.family || (Array.isArray(brand?.fonts) ? brand.fonts[0] : '') || '');
+  return family.trim();
+}
+
+export function imageAdPrompt({
+  creator,
+  product,
+  brand,
+  headline,
+  caption_style,
+  hasProduct,
+  fontFamily,
+  accent,
+}) {
   const brief = product?.brief || {};
   const tone = brand?.tone || brief.tone || 'warm, candid, natural';
   const benefit = Array.isArray(brief.benefits) ? String(brief.benefits[0] || '') : '';
   const words = String(headline || '').trim().replace(/\s+/g, ' ').slice(0, 90);
+  const font = String(fontFamily || brandHeadingFont(brand)).trim();
 
   const person =
     'Reference 1 is the creator exactly as shot from this angle: keep this exact person — same face, same hair, same skin tone, same features, same build.';
@@ -228,7 +248,7 @@ export function imageAdPrompt({ creator, product, brand, headline, caption_style
     'Setting: a real, lived-in home interior with soft daylight from one side and a gentle shadow on the wall. Slightly imperfect and candid, not a studio.',
     'Photorealistic, phone camera look, natural colour, light grain.',
     words
-      ? `The frame carries one headline, rendered as real typography: "${words}". Spell every word exactly as written, letter for letter, and add no other words anywhere. Bold condensed sans-serif, white, all caps, tight tracking, two lines at most, soft drop shadow so it stays readable. ${CAPTION_PLACE[caption_style] || CAPTION_PLACE.top}`
+      ? `The frame carries one headline, rendered as real typography: "${words}". Spell every word exactly as written, letter for letter, and add no other words anywhere. Set it in the brand's headline typeface${font ? `, ${font}` : ''}: bold weight, tight tracking, two lines at most${accent ? `, filled ${accent}` : ', white'}, soft drop shadow so it stays readable. ${CAPTION_PLACE[caption_style] || CAPTION_PLACE.top}`
       : 'No text, no captions, no letters or numbers anywhere in the frame.',
     'Exactly one person in the frame, standing alone. The only thing in their hand is the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, no hand or arm crossing the bottom corners. No logos, no watermarks, no collage, no split screen. Apart from the headline, no added type anywhere: the product keeps only the lettering it already has in the photo, nothing new, nothing redrawn.',
   ]
@@ -244,6 +264,7 @@ export async function generateImageAd({
   brand,
   headline,
   caption_style,
+  font,
   name,
   pending,
   waitMs = 30000,
@@ -267,6 +288,8 @@ export async function generateImageAd({
       headline,
       caption_style,
       hasProduct: Boolean(productRef),
+      fontFamily: font,
+      accent: Array.isArray(brand?.palette) ? brand.palette[0]?.hex || '' : '',
     });
 
     out = await falRun(

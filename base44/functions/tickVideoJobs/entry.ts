@@ -63,14 +63,34 @@ export default async function (req) {
             deadline,
           });
         } catch (error) {
+          const attempts = (Number(base.attempts) || 0) + 1;
+
+          // A step that broke is picked up again before the user ever sees a
+          // failure: the render keeps going from where it left off.
+          if (attempts < 3) {
+            await db.VideoJob
+              .update(job.id, {
+                error_message: '',
+                current_step_label: 'Picking that back up',
+                render: {
+                  ...base,
+                  attempts,
+                  pending: null,
+                  locked_at: 0,
+                },
+              })
+              .catch(() => {});
+            continue;
+          }
+
           await db.VideoJob
             .update(job.id, {
               status: 'failed',
               error_message: String(error.message || 'That render failed.').slice(0, 240),
-              render: { ...base, locked_at: 0 },
+              render: { ...base, attempts, locked_at: 0 },
             })
             .catch(() => {});
-          // A render that fails review must not cost the user its credits.
+          // A render that fails must not cost the user its credits.
           await refundReserve(db, job.id).catch(() => {});
           continue;
         }
