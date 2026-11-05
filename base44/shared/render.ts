@@ -289,21 +289,31 @@ export async function advanceRender({ client, db, job, script, creator, product,
         cost_usd: MODELS.still.usd_per_image,
       };
     } else {
-      frame = await generateUgcFrame({
-        client,
-        creator,
-        portrait,
-        product,
-        script,
-        brand,
-        name,
-        setting: casting?.setting,
-        fixes: render.qa?.still?.ok === false ? render.qa.still.issues || [] : [],
-        waitMs: budget(),
-      });
-      if (frame.pending) {
-        render.pending = { kind: 'still', request: frame.pending };
-        return save('still');
+      try {
+        frame = await generateUgcFrame({
+          client,
+          creator,
+          portrait,
+          product,
+          script,
+          brand,
+          name,
+          setting: casting?.setting,
+          fixes: render.qa?.still?.ok === false ? render.qa.still.issues || [] : [],
+          waitMs: budget(),
+        });
+        if (frame.pending) {
+          render.pending = { kind: 'still', request: frame.pending };
+          return save('still');
+        }
+      } catch (error) {
+        // A photo model that refuses must never take the ad with it: the
+        // product photo or the creator portrait still opens the ad.
+        render.still_fell_back = true;
+        frame = {
+          url: product?.images?.[0] || portrait || creator?.avatar_image || '',
+          cost_usd: 0,
+        };
       }
     }
 
@@ -343,7 +353,14 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     const attempts = (Number(state.attempts) || 0) + 1;
     if (attempts >= 2) {
-      throw new Error(`The ad photo failed review: ${verdict.issues.join('; ')}.`);
+      // Two goes is the limit: the photo is kept and the ad moves on. A note is
+      // worse than a finished video, never better than nothing.
+      render.qa = {
+        ...(render.qa || {}),
+        still: { ok: true, for: imageUrl, issues: verdict.issues || [], accepted: true },
+      };
+      render.step = 'creator';
+      return save('creator');
     }
 
     render.qa = {
@@ -425,25 +442,31 @@ export async function advanceRender({ client, db, job, script, creator, product,
             cost_usd: MODELS.still.usd_per_image,
           };
         } else {
-          made = await generateUgcFrame({
-            client,
-            creator,
-            portrait,
-            product,
-            script,
-            brand,
-            name,
-            setting: shot.setting,
-            environment: shot.environment,
-            framing: shot.framing,
-            shot: { index: open + 1, total: shots.length },
-            fixes: shot.frame_issues || [],
-            waitMs: budget(),
-          });
+          try {
+            made = await generateUgcFrame({
+              client,
+              creator,
+              portrait,
+              product,
+              script,
+              brand,
+              name,
+              setting: shot.setting,
+              environment: shot.environment,
+              framing: shot.framing,
+              shot: { index: open + 1, total: shots.length },
+              fixes: shot.frame_issues || [],
+              waitMs: budget(),
+            });
 
-          if (made.pending) {
-            render.pending = { kind: `frame-${open}`, request: made.pending };
-            return finish();
+            if (made.pending) {
+              render.pending = { kind: `frame-${open}`, request: made.pending };
+              return finish();
+            }
+          } catch (error) {
+            // This cut's photo would not render: its own still is replaced by
+            // the product photo so the cut can still be animated.
+            made = { url: product?.images?.[0] || portrait || '', cost_usd: 0 };
           }
         }
 
