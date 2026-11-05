@@ -37,6 +37,19 @@ export function shorten(value, maxWords = 6, maxChars = 44) {
   return kept.join(' ').replace(/[.,]$/, '');
 }
 
+// A headline has to read as a finished thought, so it keeps its whole phrase
+// ("Save 35% on your first order") instead of stopping at the first clause.
+export function sentence(value, maxWords = 8, maxChars = 48) {
+  const kept = [];
+  for (const word of clean(value, 240).split(' ').filter(Boolean)) {
+    if (kept.length >= maxWords) break;
+    if ([...kept, word].join(' ').length > maxChars) break;
+    kept.push(word);
+  }
+  while (kept.length > 1 && STOP.has(kept[kept.length - 1].toLowerCase().replace(/[.,]$/, ''))) kept.pop();
+  return kept.join(' ').replace(/[,;:–—]$/, '').trim();
+}
+
 // --- Brand kit → design tokens -------------------------------------------
 
 function normalize(value) {
@@ -108,7 +121,13 @@ export function brandCreative(brand) {
 
   const details = Array.isArray(brand?.font_details) ? brand.font_details : [];
   const pickFont = (pattern) => details.find((item) => pattern.test(clean(item?.role, 24)));
-  const heading = pickFont(/head|display|title|primary/) || details[0] || null;
+  // A kit often files its display face under the body role, spelled out as a
+  // weight variant ("BrandSans-Black"), so the heaviest family wins the headline.
+  const heading =
+    pickFont(/head|display|title|primary/) ||
+    details.find((item) => /black|heavy|xbold|extrabold|bold|display/i.test(clean(item?.family, 40))) ||
+    details[0] ||
+    null;
   const body = pickFont(/body|text|paragraph|secondary|caption/) || details[1] || heading || null;
 
   const headingFamily = clean(heading?.family || (Array.isArray(brand?.fonts) ? brand.fonts[0] : ''), 40);
@@ -163,13 +182,13 @@ export function adCopy({ layout = 'hook', product, brand, hooks = [] }) {
   const tokens = brandCreative(brand);
 
   const benefits = (Array.isArray(brief.benefits) ? brief.benefits : [])
-    .map((item) => shorten(item, 5, 32))
+    .map((item) => sentence(item, 8, 46))
     .filter(Boolean);
-  const claims = tokens.claims.map((item) => shorten(item, 4, 26)).filter(Boolean);
-  const tagline = shorten(tokens.tagline, 6, 38);
+  const claims = tokens.claims.map((item) => sentence(item, 6, 36)).filter(Boolean);
+  const tagline = sentence(tokens.tagline, 7, 40);
   const title = shorten(product?.title, 4, 28) || 'this';
   const price = clean(brief.price, 14);
-  const hook = hooks.map((item) => shorten(item, 6, 40)).filter(Boolean);
+  const hook = hooks.map((item) => sentence(item, 8, 44)).filter(Boolean);
   const badge = price || 'Shop now';
 
   // Each line is taken from a different part of the kit, so one ad never says
@@ -223,6 +242,7 @@ export function imageAdPrompt({
   badge,
   pills,
   hasProduct,
+  styleRefs = [],
 }) {
   const tokens = brandCreative(brand);
   const brief = product?.brief || {};
@@ -244,11 +264,16 @@ export function imageAdPrompt({
   const type = `Type: the headline is set in ${typeFace(tokens)}, extra bold, tight tracking, sentence case, two lines at most, the biggest thing in the frame. Every smaller line is set in ${tokens.bodyFamily || 'the same face'} at a third of that size, in capitals with wide tracking.`;
 
   const photo =
-    'Photography: chest-up, shot on a phone at arm\'s length, real skin texture, natural light from one side, a real lived-in home in the background, slightly imperfect and candid.';
+    'Photography: chest-up, real skin texture, one soft key light from one side, shallow depth of field, the background uncluttered — a plain warm wall or a single clean surface, nothing busy or distracting behind the creator. Shot with the polish of a premium campaign, still believable as a phone photo.';
+
+  const style = styleRefs.length
+    ? `Reference ${styleRefs.join(' and ')} ${styleRefs.length > 1 ? 'are examples' : 'is an example'} of this brand's own campaign imagery: match its art direction, its photographic polish, its colour balance and the way it crops people and product. Copy nothing else from it — not its words, not its prices, not its layout, not any logo.`
+    : '';
 
   const mood = `Brand feel: ${tokens.tone || 'warm and confident'}.${tokens.audience ? ` This is made for ${tokens.audience}.` : ''}${benefit ? ` It has to make this clear at a glance: ${benefit}.` : ''}`;
 
-  const safe = 'Keep all type clear of the top 12% and the bottom 18% of the frame — apps draw their own controls there. Keep all type off the face and off the product\'s own lettering.';
+  const safe =
+    'Everything sits inside a clear 6% margin: no band, card, chip or line of type touches the edge of the frame. Keep all type clear of the top 12% and the bottom 18% of the frame — apps draw their own controls there — and keep all type off the face and off the product\'s own lettering.';
 
   const design =
     'This is a designed ad frame, not a snapshot: flat graphic shapes in the brand colours, one bold headline, real margins, elements aligned to a simple grid. It has to read in one glance, muted, while someone scrolls.';
@@ -266,9 +291,9 @@ export function imageAdPrompt({
     copy = 'The frame carries no words, letters or numbers at all.';
   } else {
     const said = [words, support, chip, ...list].filter(Boolean);
-    copy = `Every word inside the picture is one of these and is spelled exactly, letter for letter, in this order: ${said
+    copy = `The whole text layer is exactly these lines and nothing else, spelled letter for letter: ${said
       .map((item) => `"${item}"`)
-      .join('; ')}. Add no other word, number, caption, hashtag or handle.`;
+      .join('; ')}. Do not continue, complete, translate, shorten, extend or embellish any of them, and add no other word, number, price, caption, hashtag, handle or logo of your own.`;
   }
 
   const avoid = tokens.avoid.length
@@ -280,6 +305,7 @@ export function imageAdPrompt({
     design,
     person,
     productLine,
+    style,
     photo,
     mood,
     words ? palette : '',
