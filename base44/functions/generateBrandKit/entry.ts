@@ -98,7 +98,20 @@ export default async function (req) {
     const dismissed = new Set(existing?.dismissed_urls || []);
     const notDismissed = (item) => !dismissed.has(item.url || item.image || item.hex);
 
-    const scan = await scanSite(site);
+    // The user can point the scan at the product or collection pages they sell
+    // from. Those links stick to the kit, so a resync reads them again.
+    const chosen = Array.isArray(data.product_pages)
+      ? data.product_pages
+      : data.product_pages
+        ? [data.product_pages]
+        : existing?.product_pages || [];
+    const productPages = chosen
+      .map((value) => safeUrl(value))
+      .filter(Boolean)
+      .map((url) => url.href)
+      .slice(0, 4);
+
+    const scan = await scanSite(site, { productPages });
     const writing = await writeAboutBrand(client, scan).catch(() => null);
 
     const logos = (
@@ -177,6 +190,7 @@ export default async function (req) {
     const record = {
       name: old.name || String(writing?.name || scan.orgName || scan.host).slice(0, 120),
       website_url: scan.url,
+      product_pages: productPages,
       logos: dedupeBy([...keepUploads(old.logos), ...logos], 'url'),
       icons: dedupeBy([...keepUploads(old.icons), ...icons], 'url'),
       palette: dedupeBy([...keepUploads(old.palette), ...palette], 'hex'),

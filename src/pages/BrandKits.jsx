@@ -27,6 +27,7 @@ import AddAssetsDialog from '@/components/brand/AddAssetsDialog';
 import AssetCard from '@/components/brand/AssetCard';
 import AssetWheel from '@/components/brand/AssetWheel';
 import BrandKitEditor from '@/components/brand/BrandKitEditor';
+import ProductPages from '@/components/brand/ProductPages';
 import { useAssetWheel } from '@/components/brand/useAssetWheel';
 
 const FILTERS = [
@@ -73,6 +74,7 @@ export default function BrandKits() {
   const [selectedId, setSelectedId] = useState('');
   const [creating, setCreating] = useState(false);
   const [url, setUrl] = useState('');
+  const [productPage, setProductPage] = useState('');
   const [scanning, setScanning] = useState('');
   const [error, setError] = useState('');
 
@@ -81,15 +83,20 @@ export default function BrandKits() {
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['brands'] });
 
-  const runScan = async (address, brandId) => {
+  const runScan = async (address, brandId, productPages) => {
     setScanning(hostOf(address) || address);
     setError('');
     try {
-      const result = await invoke('generateBrandKit', { url: address, brand_id: brandId });
+      const result = await invoke('generateBrandKit', {
+        url: address,
+        brand_id: brandId,
+        product_pages: productPages,
+      });
       await refresh();
       setSelectedId(result.brand.id);
       setCreating(false);
       setUrl('');
+      setProductPage('');
       return true;
     } catch (err) {
       setError(errorMessage(err, 'That site could not be read. Try the homepage address.'));
@@ -106,7 +113,12 @@ export default function BrandKits() {
       setError('Paste your website address.');
       return;
     }
-    runScan(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    const page = productPage.trim();
+    runScan(
+      /^https?:\/\//i.test(value) ? value : `https://${value}`,
+      undefined,
+      page ? [/^https?:\/\//i.test(page) ? page : `https://${page}`] : undefined
+    );
   };
 
   const startBlank = async () => {
@@ -171,6 +183,8 @@ export default function BrandKits() {
         <ScanForm
           url={url}
           setUrl={setUrl}
+          productPage={productPage}
+          setProductPage={setProductPage}
           onSubmit={scan}
           onBlank={startBlank}
           scanning={scanning}
@@ -232,7 +246,7 @@ function KitTile({ brand, size, radius }) {
   );
 }
 
-function ScanForm({ url, setUrl, onSubmit, onBlank, scanning, error, first }) {
+function ScanForm({ url, setUrl, productPage, setProductPage, onSubmit, onBlank, scanning, error, first }) {
   return (
     <form onSubmit={onSubmit} className="rounded-panel border border-line bg-raised p-5 md:p-8">
       <h1 className={first ? 't-h1 text-ink' : 't-h2 text-ink'}>{first ? 'Brand kits' : 'New brand kit'}</h1>
@@ -256,6 +270,22 @@ function ScanForm({ url, setUrl, onSubmit, onBlank, scanning, error, first }) {
           {scanning ? 'Scanning…' : 'Scan site'}
         </Btn>
       </div>
+      <label className="mt-3 block max-w-[720px]">
+        <span className="t-caption text-ink-muted">Product page to pull from (optional)</span>
+        <input
+          className="field mt-1"
+          type="text"
+          inputMode="url"
+          placeholder="yourstore.com/collections/bestsellers"
+          value={productPage}
+          onChange={(event) => setProductPage(event.target.value)}
+          disabled={Boolean(scanning)}
+        />
+        <span className="mt-1 block t-caption text-ink-muted">
+          A product or collection page. The scan pulls those exact products in.
+        </span>
+      </label>
+
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
         <p role="status" className="t-caption text-ink-muted">
           {scanning ? `Reading ${scanning}. This takes about 30 seconds.` : 'Takes about 30 seconds.'}
@@ -356,6 +386,19 @@ function KitView({ brand, scanning, scanError, onSync, refresh }) {
     );
   };
 
+  const addProductPage = async (page) => {
+    const next = [...new Set([...(brand.product_pages || []), page])];
+    try {
+      await writeBrand({ product_pages: next });
+    } catch (err) {
+      return;
+    }
+    await onSync();
+  };
+
+  const removeProductPage = (page) =>
+    writeBrand({ product_pages: (brand.product_pages || []).filter((item) => item !== page) });
+
   const syncing = Boolean(scanning);
   const createUrl = `/create?brand=${brand.id}`;
 
@@ -391,6 +434,14 @@ function KitView({ brand, scanning, scanError, onSync, refresh }) {
           </Btn>
         </div>
       </div>
+
+      <ProductPages
+        brand={brand}
+        scanning={syncing}
+        onAdd={addProductPage}
+        onRemove={removeProductPage}
+        onSync={onSync}
+      />
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="group" aria-label="Filter assets" className="flex flex-wrap gap-2">

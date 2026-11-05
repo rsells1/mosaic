@@ -10,6 +10,14 @@
       "type": "string",
       "title": "Website"
     },
+    "product_pages": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Product pages",
+      "description": "Product or collection pages the scan pulls specific products from"
+    },
     "logo_url": {
       "type": "string",
       "title": "Logo"

@@ -8,6 +8,7 @@ const MAX_HTML = 1500000;
 const MAX_CSS = 800000;
 const MAX_STYLESHEETS = 5;
 const MAX_PRODUCT_PAGES = 4;
+const MAX_CHOSEN_PAGES = 4;
 const MAX_LISTING_PAGES = 3;
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
 
@@ -1052,7 +1053,7 @@ const allowedBy = (rules, pathname) => {
 
 /* ---------- the scan ---------- */
 
-export async function scanSite(site) {
+export async function scanSite(site, options = {}) {
   const origin = site.origin;
   const rules = await robotsRules(origin);
   if (!allowedBy(rules, site.pathname || '/')) {
@@ -1109,6 +1110,60 @@ export async function scanSite(site) {
   let pagesRead = 1 + sheets.length - 1;
   const productTexts = [];
 
+  // Pages the user pointed the scan at: the exact products they want in the
+  // kit, read first so they win over whatever the homepage happens to link to.
+  const chosenPages = (Array.isArray(options.productPages) ? options.productPages : [])
+    .map((value) => safeUrl(value))
+    .filter((url) => url && allowedBy(rules, url.pathname))
+    .slice(0, MAX_CHOSEN_PAGES);
+
+  const chosenReads = await Promise.all(
+    chosenPages.map(async (page) => {
+      // A Shopify collection answers its own product list, which is richer than
+      // anything painted on the page.
+      if (platform === 'shopify') {
+        const fromCollection = await shopifyCollectionProducts(
+          origin,
+          page.pathname,
+          shopifyCurrency(html)
+        );
+        if (fromCollection.length) return { products: fromCollection, url: page.href, text: '' };
+      }
+      const file = await fetchText(page.href).catch(() => null);
+      if (!file?.ok) return null;
+      const url = file.url || page.href;
+      return {
+        html: file.text,
+        url,
+        text: pageText(file.text).slice(0, 1200),
+        products: [
+          ...productsFromListing(file.text, url),
+          ...[productFromPage(file.text, url)].filter(Boolean),
+        ],
+      };
+    })
+  );
+
+  const chosenProducts = [];
+  for (const read of chosenReads.filter(Boolean)) {
+    pagesRead += 1;
+    if (read.text) productTexts.push(`PRODUCT PAGE (chosen by the user): ${read.text}`);
+
+    let items = read.products || [];
+    // A grid painted by JavaScript names its products without their photos, so
+    // the product pages it links to are opened for the real record.
+    if (items.length === 0 && read.html) {
+      const links = productLinks(read.html, read.url).slice(0, 3);
+      const pages = await Promise.all(links.map((link) => fetchText(link).catch(() => null)));
+      items = pages
+        .map((page, index) =>
+          page?.ok ? productFromPage(page.text, page.url || links[index]) : null
+        )
+        .filter(Boolean);
+    }
+    chosenProducts.push(...items);
+  }
+
   // Shop pages first: "best sellers", "new arrivals" and "shop all" is where a
   // storefront puts the product photos it sells with.
   const listingProducts = [];
@@ -1147,7 +1202,10 @@ export async function scanSite(site) {
     );
   }
 
-  let products = mergeProducts(listingProducts);
+  let products = mergeProducts([
+    ...mergeProducts(chosenProducts).map((product) => ({ ...product, source: 'page' })),
+    ...listingProducts,
+  ]);
 
   // On many stores the homepage is itself a product grid, so its cards count too.
   if (products.length < 3) {
