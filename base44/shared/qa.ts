@@ -101,6 +101,76 @@ async function judge({ client, kind, fileUrls, product, note }) {
   }
 }
 
+// --- Image ad type gate ---------------------------------------------------
+// The type in an image ad is what a model gets wrong most: a dropped letter
+// ("SOFFEST") or a line lifted from another campaign makes the ad unusable. The
+// finished frame is read back and held against the exact lines it was asked to
+// set, so a misspelling is caught before the user ever sees it.
+
+const TEXT_SCHEMA = {
+  type: 'object',
+  properties: {
+    lines: { type: 'array', items: { type: 'string' } },
+    matches: { type: 'boolean' },
+    issues: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['lines', 'matches', 'issues'],
+};
+
+const seq = (text) =>
+  String(text || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9%$+ ]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+// A line may be broken over two lines of type, so the words are looked for in
+// order rather than as one contiguous string.
+const carries = (whole, part) => {
+  if (part.length === 0) return true;
+  for (let start = 0; start + part.length <= whole.length; start += 1) {
+    if (part.every((word, offset) => whole[start + offset] === word)) return true;
+  }
+  return false;
+};
+
+export async function checkAdText({ client, imageUrl, lines }) {
+  const wanted = (Array.isArray(lines) ? lines : []).map(seq).filter((part) => part.length > 0);
+  if (!imageUrl || wanted.length === 0) return { ok: true, issues: [] };
+
+  const said = (Array.isArray(lines) ? lines : []).map((line) => String(line || '').trim()).filter(Boolean);
+
+  try {
+    const verdict = await client.integrations.Core.InvokeLLM({
+      prompt: [
+        'Read every piece of text in this ad image and transcribe it exactly as spelled, one entry per line of type.',
+        `The ad is supposed to say only this, and nothing else: ${said.map((line) => `"${line}"`).join('; ')}.`,
+        'Answer matches true only if every one of those lines appears spelled exactly right and no other words, numbers or slogans appear anywhere in the frame.',
+        'In issues, name each line that is misspelled, missing or invented, in six words or fewer.',
+      ].join('\n'),
+      file_urls: [imageUrl],
+      response_json_schema: TEXT_SCHEMA,
+    });
+
+    const found = Array.isArray(verdict?.lines) ? verdict.lines.map((line) => String(line || '').trim()) : [];
+    const foundSeq = seq(found.join(' '));
+
+    const missing = said.filter((line) => !carries(foundSeq, seq(line)));
+    const expectedWords = wanted.reduce((sum, part) => sum + part.length, 0);
+    const invented = foundSeq.length > expectedWords + 2;
+
+    const issues = [
+      ...missing.map((line) => `"${line}" is not spelled right`),
+      ...(invented ? ['words that are not in the ad copy'] : []),
+    ].slice(0, 3);
+
+    return { ok: missing.length === 0 && !invented, issues };
+  } catch (error) {
+    // A gate outage must never throw away a render that is probably fine.
+    return { ok: true, issues: [], unchecked: true };
+  }
+}
+
 // The ad photo, judged against the shop's own pack shot.
 export async function checkStill({ client, imageUrl, product }) {
   if (!imageUrl) return { ok: false, issues: ['no ad photo came back'] };

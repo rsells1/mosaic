@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { generateImageAd } from '../../shared/imagery.ts';
+import { checkAdText } from '../../shared/qa.ts';
 import { AD_LAYOUTS } from '../../shared/adCreative.ts';
 import { CREDITS_PER_IMAGE, getBalance, isUnlimited } from '../../shared/credits.ts';
 
@@ -73,9 +74,13 @@ export default async function (req) {
       ? await db.Brand.get(product.brand_id).catch(() => null)
       : null;
 
-    let made;
-    try {
-      made = await generateImageAd({
+    // Every line the frame is supposed to carry, checked after it renders.
+    const lines = [ad.headline, ad.subline, ad.badge, ...(Array.isArray(ad.pills) ? ad.pills : [])].filter(
+      Boolean
+    );
+
+    const render = () =>
+      generateImageAd({
         client,
         creator,
         angle: ad.angle_image,
@@ -90,6 +95,17 @@ export default async function (req) {
         pending: ad.render?.pending,
         waitMs: BUDGET_MS,
       });
+
+    let made;
+    try {
+      made = await render();
+
+      // A frame with a misspelled line, or with words lifted from another
+      // campaign, is rolled once more before it is handed over.
+      if (!made?.pending) {
+        const type = await checkAdText({ client, imageUrl: made.url, lines });
+        if (!type.ok) made = await render();
+      }
     } catch (error) {
       const failed = await db.ImageAd.update(ad.id, {
         status: 'failed',

@@ -251,19 +251,11 @@ export async function generateImageAd({
     const photo = (Array.isArray(product?.images) ? product.images : []).filter(Boolean)[0] || '';
     const productRef = photo ? await storeFile(client, photo, `${name}-product`) : '';
 
-    // The kit's own campaign imagery, so the frame is shot the way this brand
-    // already shoots. Two references at most, kept next to our own copy.
-    const styleSources = (Array.isArray(brand?.images) ? brand.images : [])
-      .map((item) => (typeof item === 'string' ? item : item?.url))
-      .filter(Boolean)
-      .slice(0, 2);
-    const styleRefs = [];
-    for (let index = 0; index < styleSources.length; index += 1) {
-      const stored = await storeFile(client, styleSources[index], `${name}-style-${index + 1}`).catch(() => '');
-      if (stored) styleRefs.push(stored);
-    }
-
-    const refs = [creatorRef, productRef, ...styleRefs].filter(Boolean);
+    // The kit's own palette and type drive the design direction in words. Its
+    // downloaded artwork is not sent as an image reference: shop banners carry
+    // their own prices and slogans, and the model copies that type into the ad
+    // instead of the headline it was given.
+    const refs = [creatorRef, productRef].filter(Boolean);
 
     const prompt = imageAdPrompt({
       layout,
@@ -275,7 +267,7 @@ export async function generateImageAd({
       badge,
       pills,
       hasProduct: Boolean(productRef),
-      styleRefs: styleRefs.map((_, index) => 3 + index),
+      styleRefs: [],
     });
 
     out = await falRun(
