@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { CREDITS_PER_VIDEO, getBalance, isUnlimited } from '../../shared/credits.ts';
+import { shotsForScript } from '../../shared/ugcDirector.ts';
 
 export default async function (req) {
   try {
@@ -28,13 +29,42 @@ export default async function (req) {
       );
     }
 
+    // The retry starts from the ad's own direction again, so the beat sheet is
+    // still what gets filmed rather than an improvised plan.
+    const script = job.script_id
+      ? await db.Script.get(job.script_id).catch(() => null)
+      : null;
+    const project = await db.Project.get(job.project_id).catch(() => null);
+    const product = project?.product_id
+      ? await db.Product.get(project.product_id).catch(() => null)
+      : null;
+    const shots = shotsForScript(script, product);
+    const frame = project?.frame_url || '';
+    if (frame && shots[0] && shots[0].kind === 'creator') {
+      shots[0].frame_url = frame;
+      shots[0].frame_ok = true;
+    }
+
     const updated = await db.VideoJob.update(jobId, {
-      status: 'queued',
+      status: shots.length > 0 ? 'direction' : 'queued',
       progress: 0,
-      current_step_label: 'Queued',
+      current_step_label: shots.length > 0 ? 'Direction ready' : 'Queued',
       error_message: '',
+      image_url: frame,
       started_at: new Date().toISOString(),
-      render: {},
+      render:
+        shots.length > 0
+          ? {
+              step: 'direction',
+              directed: true,
+              angle: script?.angle || '',
+              shots,
+              cost_usd: 0,
+              frame_url: frame,
+              image_url: frame,
+              frame_source: frame ? 'image' : '',
+            }
+          : {},
       cost_usd: 0,
     });
 

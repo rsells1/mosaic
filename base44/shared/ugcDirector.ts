@@ -55,7 +55,7 @@ Hook in beat 1. Then the problem or the doubt, then the turn (what the product i
 5. WHAT THE PICTURE DOES
 - The creator does not teleport. Every creator beat is the same person, in the same room, in the same clothes and the same light: one home, filmed in one sitting. Only the framing changes (closer, wider, product held higher). This continuity is what makes it feel like one video rather than a slideshow.
 - Vary the framing across beats and name it: chest-up at arm's length, closer shoulders-up leaning in, slightly wider so the room shows, product held up toward the lens.
-- The action line is physical and filmable in five seconds: what the hands do, where the eyes go, the expression. "Turns the tub so the label faces the lens, small laugh" — never "explains the benefits".
+- The action line is physical and filmable in five seconds: what the hands do, where the eyes go, the expression. "Turns the tub so the label faces the lens, small laugh" — never "explains the benefits". The creator always talks straight to the lens: never to a mirror, never holding a phone, never to someone else in the room.
 - Inserts are silent. Place one insert after every second creator beat at most, never in beat 1, never two in a row. Give each one a single filmable subject: the packshot on a real surface, an extreme macro of the label, a hand turning the product, the product in the place it actually lives.
 - Nothing in frame but the creator and the product: no phone, no mirror, no reflection, no second person, no on-screen text.
 
@@ -75,7 +75,8 @@ One action, concrete, low friction, eight words or fewer, spoken by the creator 
 - Any two ideas in one beat? Split or drop one.
 - Any claim, number or award the brief does not support? Delete it.
 - Does it end on the creator saying the call to action? If not, fix the order.
-- Does the read sound like a person talking, or like ad copy? Make it sound like a person.`;
+- Does the read sound like a person talking, or like ad copy? Make it sound like a person.
+- Any action that needs a mirror, a phone, a reflection or a second person? Rewrite it.`;
 
 export const EXEMPLARS = `Two 30-second ads written to this standard. Notice the hook specificity, the twelve-word beats, one room throughout, and the inserts placed between talking beats.
 
