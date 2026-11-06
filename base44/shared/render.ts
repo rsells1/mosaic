@@ -71,7 +71,7 @@ const DELIVERY = {
 // One scene, performed. The clip carries its own voice: the model speaks the
 // scene's own words and lip-syncs them in the same pass, so every scene of the
 // ad is a real talking cut and the merge joins them into one film.
-export function performancePrompt({ creator, product, casting, line, fixes, seconds, cut }) {
+export function performancePrompt({ creator, product, casting, line, action, fixes, seconds, cut }) {
   const energy = [
     creator?.gender,
     creator?.age_range ? `in their ${creator.age_range}` : '',
@@ -95,6 +95,7 @@ export function performancePrompt({ creator, product, casting, line, fixes, seco
       : 'They speak straight to the lens as if halfway through a thought.',
     `PERFORMANCE: ${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They talk to the lens the way someone sends a video to a friend: unscripted, warm, small hand gestures, real blinks. Their lips must land on the words, in time, with no garbled speech and no added lines.`,
     direction ? `STAGE DIRECTION: ${direction}.` : '',
+    action ? `WHAT THEY DO: ${action}.` : '',
     'CAMERA: one unbroken handheld take, chest-up, natural micro-shake, no cuts, no zoom, no pan, no camera move.',
     'SOUND: their voice only, clean and close as if recorded on the phone, no music, no effects, no second voice.',
     cut && cut.total > 1
@@ -157,14 +158,15 @@ export async function advanceRender({ client, db, job, script, creator, product,
         setting: casting?.setting,
       });
 
-      // Each talking scene shows the part of the read it says, so the board
-      // reads as the ad plays: the hook through to the call to action. Product
-      // cutaways carry no words.
-      const talking = shots.filter((shot) => shot.kind === 'creator');
-      const parts = splitLine(voiceScript(script), talking.map((shot) => shot.seconds));
-      talking.forEach((shot, index) => {
-        shot.line = parts[index] || '';
-      });
+      // A directed ad already carries the words the director wrote for each
+      // scene. Only a plan built here has to lay the read out itself.
+      if (!render.directed) {
+        const talking = shots.filter((shot) => shot.kind === 'creator');
+        const parts = splitLine(voiceScript(script), talking.map((shot) => shot.seconds));
+        talking.forEach((shot, index) => {
+          shot.line = parts[index] || '';
+        });
+      }
 
       // A product scene is the pack shot itself, so it is ready as planned.
       shots.forEach((shot) => {
@@ -239,7 +241,15 @@ export async function advanceRender({ client, db, job, script, creator, product,
       const donor = (Array.isArray(twins) ? twins : twins?.items || [])
         .filter((other) => other.id !== job.id && Array.isArray(other.render?.shots))
         .map((other) => other.render.shots[open])
-        .find((other) => other && other.kind === shot.kind && other.frame_ok && other.frame_url);
+        .find(
+          (other) =>
+            other &&
+            other.kind === shot.kind &&
+            other.frame_ok &&
+            other.frame_url &&
+            (shot.kind === 'broll' ||
+              (other.line === shot.line && (other.action || '') === (shot.action || '')))
+        );
 
       if (donor) {
         shot.frame_url = donor.frame_url;
@@ -325,7 +335,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     // The whole read is shared across the talking scenes, in order, so between
     // them the cuts say the entire script the writer returned for this length.
-    if (!render.spoken) {
+    if (!render.spoken && !render.directed) {
       const talking = shots.filter((shot) => shot.kind === 'creator');
       const parts = splitLine(voiceScript(script), talking.map((shot) => shot.seconds));
       talking.forEach((shot, index) => {
@@ -369,6 +379,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
             creator,
             product,
             line: shot.line,
+            action: shot.action || '',
             casting,
             seconds: shot.seconds,
             fixes: shot.clip_issues || [],

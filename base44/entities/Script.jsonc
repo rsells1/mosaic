@@ -6,6 +6,11 @@
       "type": "string",
       "title": "Project"
     },
+    "angle": {
+      "type": "string",
+      "title": "Angle",
+      "description": "The one-sentence strategic angle the director chose for this ad"
+    },
     "hook": {
       "type": "string",
       "title": "Hook"
@@ -24,7 +29,8 @@
     },
     "scenes": {
       "type": "array",
-      "title": "Scenes",
+      "title": "Beats",
+      "description": "The directed beat sheet: what is said, what the creator does, the room, and what each silent product insert shows",
       "items": {
         "type": "object",
         "properties": {
@@ -37,10 +43,31 @@
             ]
           },
           "text": {
-            "type": "string"
+            "type": "string",
+            "description": "The spoken line, or what the insert shows"
           },
           "duration_s": {
             "type": "number"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action",
+            "description": "What the creator physically does on camera in this beat"
+          },
+          "camera": {
+            "type": "string",
+            "title": "Camera",
+            "description": "The framing for this beat"
+          },
+          "setting": {
+            "type": "string",
+            "title": "Setting",
+            "description": "The room, the same for every creator beat in the ad"
+          },
+          "insert": {
+            "type": "string",
+            "title": "Insert",
+            "description": "For a silent product beat, the single shot it shows"
           }
         }
       }

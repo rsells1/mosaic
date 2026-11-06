@@ -19,10 +19,14 @@ export default async function (req) {
     const jobPage = await db.VideoJob.filter({ project_id: projectId }, { sort: 'created_date', limit: 20 });
     const jobs = Array.isArray(jobPage) ? jobPage : jobPage.items || [];
 
-    // A storyboarded job is waiting on the user to start the video, so it is
-    // not driven here.
+    // A directed or storyboarded job is waiting on the user, so it is not driven
+    // here until they approve it.
     const active = jobs.filter(
-      (job) => job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard'
+      (job) =>
+        job.status !== 'complete' &&
+        job.status !== 'failed' &&
+        job.status !== 'storyboard' &&
+        job.status !== 'direction'
     );
 
     if (active.length > 0) {

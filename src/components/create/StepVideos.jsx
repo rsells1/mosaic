@@ -12,7 +12,10 @@ import ImageAdSet from '@/components/create/ImageAdSet';
 import VideoPlayerDialog from '@/components/VideoPlayerDialog';
 
 const isBusy = (job) =>
-  job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard';
+  job.status !== 'complete' &&
+  job.status !== 'failed' &&
+  job.status !== 'storyboard' &&
+  job.status !== 'direction';
 
 export default function StepVideos({ project }) {
   const queryClient = useQueryClient();
@@ -58,6 +61,7 @@ export default function StepVideos({ project }) {
   const jobs = data?.jobs || [];
   const running = jobs.some(isBusy);
   const storyboarded = jobs.filter((job) => job.status === 'storyboard').length;
+  const directed = jobs.filter((job) => job.status === 'direction').length;
   const allDone = jobs.length > 0 && jobs.every((job) => job.status === 'complete' || job.status === 'failed');
 
   // The offer appears once per visit, and never over a project that already has
@@ -87,11 +91,11 @@ export default function StepVideos({ project }) {
     if (allDone) queryClient.invalidateQueries({ queryKey: ['account'] });
   }, [allDone, queryClient]);
 
-  const build = async (job) => {
+  const build = async (job, shots) => {
     setBusy(job.id);
     setError('');
     try {
-      await invoke('buildVideo', { job_id: job.id, project_id: project.id });
+      await invoke('buildVideo', { job_id: job.id, project_id: project.id, shots });
       refetch();
     } catch (err) {
       setError(errorMessage(err, 'That video could not start.'));
@@ -133,13 +137,17 @@ export default function StepVideos({ project }) {
 
   const title = allDone
     ? `Your ${jobs.length} ads are ready`
-    : storyboarded > 0
-      ? 'Your scenes are ready'
-      : `Your ${jobs.length || 4} ads are rendering`;
+    : directed > 0
+      ? 'Your direction is ready'
+      : storyboarded > 0
+        ? 'Your scenes are ready'
+        : `Your ${jobs.length || 4} ads are being written`;
 
-  const blurb = storyboarded > 0
-    ? 'Every ad is drawn scene by scene first. Redraw anything you want changed, then build the video: the cuts are filmed from these scenes and stitched into one file.'
-    : 'Each ad is drawn scene by scene, then filmed cut by cut and stitched into one 9:16 video. You can leave this page — rendering keeps going.';
+  const blurb = directed > 0
+    ? 'Each ad is written beat by beat first: what the creator says, what they do, and the silent product inserts in between. Edit anything you want, approve it, and the scenes are drawn from your version.'
+    : storyboarded > 0
+      ? 'Every ad is drawn scene by scene first. Redraw anything you want changed, then build the video: the cuts are filmed from these scenes and stitched into one file.'
+      : 'Each ad is written first, then drawn scene by scene, then filmed cut by cut and stitched into one 9:16 video. You can leave this page — the work keeps going.';
 
   return (
     <div className="space-y-8">
@@ -158,7 +166,7 @@ export default function StepVideos({ project }) {
             index={index}
             headline={headlineFor(job)}
             building={busy === job.id}
-            onBuild={() => build(job)}
+            onBuild={(shots) => build(job, shots)}
             onRedraw={(sceneIndex) => redraw(job, sceneIndex)}
             onPlay={job.status === 'complete' ? () => setPlayer(job.video_url) : undefined}
             onRetry={() => retry(job.id)}

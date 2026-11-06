@@ -14,6 +14,7 @@
       "type": "string",
       "enum": [
         "queued",
+        "direction",
         "writing",
         "rendering_still",
         "storyboard",
@@ -27,6 +28,7 @@
       ],
       "enumColors": [
         "gray",
+        "purple",
         "yellow",
         "yellow",
         "blue",
@@ -40,7 +42,7 @@
       ],
       "default": "queued",
       "title": "Status",
-      "description": "storyboard means every scene is drawn and the video is waiting for the user to build it"
+      "description": "direction means the ad is written beat by beat and waits for the user to approve it before any scene is drawn; storyboard means every scene is drawn and the video waits for the user to build it"
     },
     "progress": {
       "type": "number",
@@ -98,7 +100,7 @@
     "render": {
       "type": "object",
       "title": "Render state",
-      "description": "Machine state for the render: the scene list with each scene's picture and clip, the step, and any queued provider request"
+      "description": "Machine state for the render: the directed beat list with each beat's words, action and setting, each scene's picture and clip, the step, and any queued provider request"
     }
   },
   "required": [

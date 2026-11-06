@@ -46,7 +46,10 @@ export default function ProjectDetail() {
       const jobs = query.state.data?.jobs || [];
       return jobs.some(
         (job) =>
-          job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard'
+          job.status !== 'complete' &&
+          job.status !== 'failed' &&
+          job.status !== 'storyboard' &&
+          job.status !== 'direction'
       )
         ? 2500
         : false;
@@ -60,23 +63,24 @@ export default function ProjectDetail() {
   const ads = data?.images || [];
   const renderingAds = ads.filter((ad) => ad.status !== 'ready' || !ad.image_url);
   const readyAds = ads.filter((ad) => ad.image_url);
-  // Storyboarding waits on the user, so nothing is rendering and nothing should
-  // pop up over the scenes they are about to review.
+  // The direction and the storyboard both wait on the user, so nothing is
+  // rendering and nothing should pop up over what they are about to review.
+  const waitingOnUser = (job) => job.status === 'direction' || job.status === 'storyboard';
   const rendering = jobs.some(
-    (job) => job.status !== 'complete' && job.status !== 'failed' && job.status !== 'storyboard'
+    (job) => job.status !== 'complete' && job.status !== 'failed' && !waitingOnUser(job)
   );
-  const storyboarded = jobs.filter((job) => job.status === 'storyboard');
-  const inGrid = jobs.filter((job) => job.status !== 'storyboard');
+  const waiting = jobs.filter(waitingOnUser);
+  const inGrid = jobs.filter((job) => !waitingOnUser(job));
 
   const [building, setBuilding] = useState('');
   const [error, setError] = useState('');
 
   // The scenes are approved by the user, so the video only starts on their say.
-  const build = async (jobId) => {
+  const build = async (jobId, shots) => {
     setBuilding(jobId);
     setError('');
     try {
-      await invoke('buildVideo', { job_id: jobId, project_id: id });
+      await invoke('buildVideo', { job_id: jobId, project_id: id, shots });
       refetch();
     } catch (err) {
       setError(errorMessage(err, 'That video could not start.'));
@@ -189,24 +193,25 @@ export default function ProjectDetail() {
       </div>
 
       <section>
-        {storyboarded.length > 0 ? (
+        {waiting.length > 0 ? (
           <>
             <p className="mb-3 t-body-sm text-ink-muted">
-              {storyboarded.length === 1
-                ? 'One ad is storyboarded: every scene is drawn.'
-                : `${storyboarded.length} ads are storyboarded: every scene is drawn.`}{' '}
-              Redraw any scene you want changed, then build the video.
+              {waiting.length === 1
+                ? 'One ad is waiting on you.'
+                : `${waiting.length} ads are waiting on you.`}{' '}
+              Approve the direction to draw its scenes, redraw anything you do not like, then build
+              the video.
             </p>
             {error ? <p className="mb-3 t-body-sm text-danger">{error}</p> : null}
             <div className="mb-6 space-y-4">
-              {storyboarded.map((job) => (
+              {waiting.map((job) => (
                 <AdProductionCard
                   key={job.id}
                   job={job}
                   index={jobs.indexOf(job)}
                   headline={scripts.find((item) => item.id === job.script_id)?.hook || ''}
                   building={building === job.id}
-                  onBuild={() => build(job.id)}
+                  onBuild={(shots) => build(job.id, shots)}
                   onRedraw={(sceneIndex) => redrawScene(job.id, sceneIndex)}
                 />
               ))}
