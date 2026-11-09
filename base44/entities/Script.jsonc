@@ -49,6 +49,11 @@
           "duration_s": {
             "type": "number"
           },
+          "role": {
+            "type": "string",
+            "title": "Arc role",
+            "description": "Where this beat sits in the ad's narrative arc: hook, problem, turn, proof, detail, cta, or insert"
+          },
           "action": {
             "type": "string",
             "title": "Action",

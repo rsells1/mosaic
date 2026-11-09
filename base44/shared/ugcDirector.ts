@@ -43,6 +43,8 @@ Hook in beat 1. Then the problem or the doubt, then the turn (what the product i
 - 30 seconds / 6 beats: hook, doubt or problem, turn, proof, proof detail, call to action.
 - 45-60 seconds: the same arc, more proof beats, the call to action still last.
 
+The arc is the ad. Every beat advances the thought: something stated, something doubted, something turned, something shown, something asked. A beat that only repeats "and another thing it does" is filler and is cut. Name each beat's place in the arc in its role field.
+
 4. THE TALK TRACK
 - Spoken English with contractions. Second person. Present tense.
 - Twelve words or fewer per creator beat. That is a hard limit: the creator has five seconds and has to sound unhurried.
@@ -56,7 +58,8 @@ Hook in beat 1. Then the problem or the doubt, then the turn (what the product i
 - The creator does not teleport. Every creator beat is the same person, in the same room, in the same clothes and the same light: one home, filmed in one sitting. Only the framing changes (closer, wider, product held higher). This continuity is what makes it feel like one video rather than a slideshow.
 - Vary the framing across beats and name it: chest-up at arm's length, closer shoulders-up leaning in, slightly wider so the room shows, product held up toward the lens.
 - The action line is physical and filmable in five seconds: what the hands do, where the eyes go, the expression. "Turns the tub so the label faces the lens, small laugh" — never "explains the benefits". The creator always talks straight to the lens: never to a mirror, never holding a phone, never to someone else in the room.
-- Inserts are silent. Place one insert after every second creator beat at most, never in beat 1, never two in a row. Give each one a single filmable subject: the packshot on a real surface, an extreme macro of the label, a hand turning the product, the product in the place it actually lives.
+- The ad is the person talking. The product is already in their hand on every creator beat, so a silent insert is punctuation, not the body of the ad: most ads carry ONE insert, and two only when the ad runs 45 seconds or longer. Never in beat 1, never two in a row. Give each one a single filmable subject: the packshot on a real surface, an extreme macro of the label, a hand turning the product, the product in the place it actually lives.
+- Never cut to the same product shot twice. An insert earns its five seconds by showing something the talking beats cannot: the texture, the label, the thing in use.
 - Nothing in frame but the creator and the product: no phone, no mirror, no reflection, no second person, no on-screen text.
 
 6. PRODUCT AND CLAIMS
@@ -71,7 +74,7 @@ One action, concrete, low friction, eight words or fewer, spoken by the creator 
 8. BEFORE YOU ANSWER, CHECK EVERY AD
 - Could the hook open an ad for something else? Rewrite it.
 - Any creator beat over twelve words? Cut it.
-- Any insert first, or two inserts in a row? Move one.
+- Any insert first, two inserts in a row, or more than one insert in a 30 second ad? Cut back to one and let the creator carry the ad.
 - Any two ideas in one beat? Split or drop one.
 - Any claim, number or award the brief does not support? Delete it.
 - Does it end on the creator saying the call to action? If not, fix the order.
@@ -128,13 +131,19 @@ export const TREATMENT_SCHEMA = {
               type: 'object',
               properties: {
                 kind: { type: 'string', enum: ['creator', 'insert'] },
+                role: {
+                  type: 'string',
+                  enum: ['hook', 'problem', 'turn', 'proof', 'detail', 'cta', 'insert'],
+                  description:
+                    'Where this beat sits in the arc: hook, problem, turn (what it is), proof, detail, cta, or insert for a silent product shot',
+                },
                 line: { type: 'string', description: 'Spoken words, empty for an insert' },
                 action: { type: 'string', description: 'What the creator physically does' },
                 camera: { type: 'string', description: 'Framing for this beat' },
                 setting: { type: 'string', description: 'The room, same for every creator beat' },
                 insert: { type: 'string', description: 'What the silent product shot shows' },
               },
-              required: ['kind', 'line', 'action', 'camera', 'setting', 'insert'],
+              required: ['kind', 'role', 'line', 'action', 'camera', 'setting', 'insert'],
             },
           },
         },
@@ -167,6 +176,20 @@ export const CRITIC_SCHEMA = {
 };
 
 const MAX_LINE_WORDS = 12;
+
+export const BEAT_ROLES = ['hook', 'problem', 'turn', 'proof', 'detail', 'cta', 'insert'];
+
+// The arc, in order, for a creator beat that did not name its own place in it.
+const ARC_AFTER_HOOK = ['problem', 'turn', 'proof', 'proof', 'detail'];
+
+function roleFor(beat, creatorIndex, creatorCount) {
+  if (beat?.kind === 'insert') return 'insert';
+  const given = String(beat?.role || '').toLowerCase();
+  if (BEAT_ROLES.includes(given) && given !== 'insert') return given;
+  if (creatorIndex <= 0) return 'hook';
+  if (creatorIndex >= creatorCount - 1) return 'cta';
+  return ARC_AFTER_HOOK[Math.min(creatorIndex - 1, ARC_AFTER_HOOK.length - 1)];
+}
 
 export function beatCount(seconds) {
   return Math.min(12, Math.max(2, Math.round(Number(seconds || 30) / 5)));
@@ -225,7 +248,8 @@ ${castingBlock}
 THIS BRIEF
 - Write 4 ads with genuinely different angles, so the user can pick a winner.
 - Each ad is exactly ${count} beats of five seconds: ${count * 5} seconds in total.
-- ${hasPhotos ? 'Between a quarter and a half of the beats are silent product inserts, never first and never two in a row.' : 'There are no product photos, so every beat is the creator talking and no beat is an insert.'}
+- ${hasPhotos ? 'One silent product insert in the ad, placed after the turn, never first and never two in a row. Every other beat is the creator talking: this is their story, told to the lens, with the product in their hand.' : 'There are no product photos, so every beat is the creator talking and no beat is an insert.'}
+- Name each beat's role: hook, then problem or doubt, then turn, then proof, then the call to action in the last beat.
 - Creator beats carry ${MAX_LINE_WORDS} words or fewer. The whole read is about ${words} words.
 - One room for every creator beat in an ad, named in the setting field exactly the same way each time.
 - action is physical and filmable in five seconds. camera names the framing. insert describes one silent product shot.
@@ -279,6 +303,7 @@ export function normaliseAds(raw, seconds) {
           const insert = beat.kind === 'insert';
           return {
             kind: insert ? 'insert' : 'creator',
+            role: String(beat.role || '').toLowerCase(),
             line: insert ? '' : trimWords(beat.line, MAX_LINE_WORDS),
             action: String(beat.action || '').slice(0, 220),
             camera: String(beat.camera || '').slice(0, 140),
@@ -287,7 +312,20 @@ export function normaliseAds(raw, seconds) {
               ? String(beat.insert || 'the product on a clean surface in soft daylight').slice(0, 220)
               : '',
           };
-        });
+        })
+        // One insert is punctuation in a short ad and two in a long one. A draft
+        // that keeps cutting away to the product is trimmed back to the arc.
+        .filter(
+          (() => {
+            const cap = Math.round(Number(seconds) || 30) >= 45 ? 2 : 1;
+            let seen = 0;
+            return (beat) => {
+              if (beat.kind !== 'insert') return true;
+              seen += 1;
+              return seen <= cap;
+            };
+          })()
+        );
 
       if (beats.length === 0) return null;
 
@@ -305,6 +343,15 @@ export function normaliseAds(raw, seconds) {
       const speakable = beats.filter((beat) => beat.kind === 'creator' && beat.line);
       if (speakable.length === 0) return null;
 
+      // Where each beat sits in the arc, so the storyboard reads as a story and
+      // not as a row of pictures.
+      const creatorTotal = beats.filter((beat) => beat.kind === 'creator').length;
+      let creatorIndex = 0;
+      beats.forEach((beat) => {
+        beat.role = roleFor(beat, creatorIndex, creatorTotal);
+        if (beat.kind === 'creator') creatorIndex += 1;
+      });
+
       const lines = beats.filter((beat) => beat.kind === 'creator').map((beat) => beat.line);
       const hook = lines[0] || '';
       const cta = lines.length > 1 ? lines[lines.length - 1] : '';
@@ -320,6 +367,7 @@ export function normaliseAds(raw, seconds) {
           type: beat.kind === 'insert' ? 'broll' : 'talking_head',
           text: beat.kind === 'insert' ? beat.insert : beat.line,
           duration_s: 5,
+          role: beat.role,
           action: beat.action,
           camera: beat.camera,
           setting: beat.setting,
@@ -353,6 +401,7 @@ export function shotsForScript(script, product) {
         const insert = scene.insert || scene.text || '';
         return {
           kind: 'broll',
+          role: 'insert',
           seconds: 5,
           photo: image,
           insert,
@@ -363,6 +412,7 @@ export function shotsForScript(script, product) {
 
       return {
         kind: 'creator',
+        role: scene.role || '',
         seconds: 5,
         line: scene.text || '',
         action: scene.action || '',

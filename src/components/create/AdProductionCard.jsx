@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, Loader2, Play } from 'lucide-react';
 import Btn from '@/components/Btn';
-import SceneTile from '@/components/create/SceneTile';
+import Storyboard from '@/components/create/Storyboard';
 import DirectionSheet from '@/components/create/DirectionSheet';
 import { formatDuration } from '@/lib/format';
 
@@ -77,22 +77,12 @@ export default function AdProductionCard({
       {direction ? <DirectionSheet shots={scenes} edits={edits} onChange={edit} /> : null}
 
       {!direction && scenes.length > 0 ? (
-        <div className="no-scrollbar mt-4 flex gap-3 overflow-x-auto pb-1">
-          {scenes.map((shot, sceneIndex) => (
-            <SceneTile
-              key={`${job.id}-${sceneIndex}`}
-              shot={shot}
-              index={sceneIndex}
-              canRedraw={storyboard}
-              redrawLabel={shot.kind === 'broll' ? 'Swap photo' : 'Redraw'}
-              onRedraw={
-                shot.kind === 'broll' && photos.size < 2
-                  ? undefined
-                  : () => onRedraw(sceneIndex, shot.kind === 'broll')
-              }
-            />
-          ))}
-        </div>
+        <Storyboard
+          shots={scenes}
+          status={state}
+          canRedraw={(shot) => storyboard && (shot.kind !== 'broll' || photos.size >= 2)}
+          onRedraw={(sceneIndex) => onRedraw(sceneIndex, scenes[sceneIndex]?.kind === 'broll')}
+        />
       ) : null}
 
       {rendering ? (
@@ -128,8 +118,8 @@ export default function AdProductionCard({
         {storyboard ? (
           <>
             <p className="max-w-[46ch] t-body-sm text-ink-muted">
-              Redraw any scene you are not happy with. Building films {scenes.length} cuts from these
-              scenes and stitches them into one file.
+              Every scene above becomes one 5 second cut, filmed from its own picture, and the cuts are
+              stitched into one file. Redraw any scene you are not happy with first.
             </p>
             <Btn onClick={() => onBuild()} disabled={building}>
               {building ? 'Starting the render…' : 'Build video'}

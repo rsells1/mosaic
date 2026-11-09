@@ -1,5 +1,7 @@
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
+import { cn } from '@/lib/utils';
+import { ROLE_LABELS, ROLE_TONES, sceneRole } from '@/lib/storyboard';
 
 // The beat sheet the video model is told to shoot: what is said, what the
 // creator does, and the silent product inserts in between. Everything here is
@@ -10,13 +12,17 @@ export default function DirectionSheet({ shots = [], edits = [], onChange }) {
       {shots.map((shot, index) => {
         const edit = edits[index] || {};
         const insert = shot.kind === 'broll';
+        const role = sceneRole(shot, index, shots);
         const setting = [shot.setting, shot.framing || shot.camera].filter(Boolean).join(' · ');
 
         return (
           <li key={`${shot.kind}-${index}`} className="rounded-card border border-line bg-canvas p-3">
             <div className="flex items-center justify-between gap-2">
-              <span className="t-caption text-ink-muted">
-                Beat {index + 1} · {insert ? 'Product insert · silent' : 'Creator'}
+              <span className="flex flex-wrap items-center gap-2 t-caption text-ink-muted">
+                <span className={cn('rounded-chip px-1.5 py-0.5', ROLE_TONES[role])}>
+                  {ROLE_LABELS[role]}
+                </span>
+                Beat {index + 1} · {insert ? 'silent insert' : 'creator'}
               </span>
               <span className="t-caption text-ink-muted">{shot.seconds || 5}s</span>
             </div>

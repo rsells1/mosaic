@@ -54,18 +54,19 @@ export function buildShotPlan({ product, target, setting }) {
   const title = product?.title || 'the product';
 
   const count = clamp(Math.round(total / SCENE_SECONDS), 2, 12);
-  // About a third of the ad is the product, spread through the film; the rest
-  // is the creator talking. The hook is always the creator.
-  const productShots = photos.length
-    ? clamp(Math.floor(count / 3), 1, Math.min(4, photos.length))
-    : 0;
+  // The ad is the creator talking and the product already in their hand, so a
+  // silent insert is punctuation: one in the middle of the film, a second only
+  // in a long ad, and never the opening or the closing beat.
+  const productShots = photos.length && count >= 3 ? (total >= 45 ? 2 : 1) : 0;
 
-  // Slots, then the product cuts dropped into them evenly, never in first place.
   const kinds = new Array(count).fill('creator');
-  for (let i = 0; i < productShots; i += 1) {
-    const at = clamp(Math.round(((i + 1) * count) / (productShots + 1)), 1, count - 1);
-    kinds[at] = 'broll';
-  }
+  const slots = productShots > 0 ? [count >= 4 ? 2 : 1] : [];
+  if (productShots > 1) slots.push(count - 2);
+  slots.forEach((at) => {
+    kinds[clamp(at, 1, count - 2)] = 'broll';
+  });
+
+  const creatorCount = kinds.filter((kind) => kind === 'creator').length;
 
   let take = 0;
   let productShot = 0;
@@ -86,6 +87,12 @@ export function buildShotPlan({ product, target, setting }) {
 
     const shot = {
       kind: 'creator',
+      role:
+        take === 0
+          ? 'hook'
+          : take >= creatorCount - 1
+            ? 'cta'
+            : ['problem', 'turn', 'proof', 'proof', 'detail'][Math.min(take - 1, 4)],
       take,
       // The first cut keeps the setting the user picked; the others move room.
       setting: take === 0 ? setting || '' : '',
