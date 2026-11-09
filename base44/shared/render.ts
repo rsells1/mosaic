@@ -683,7 +683,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
       })
     );
 
-    return save('assemble');
+    if (groups.some((group) => !group.url)) return save('assemble');
   }
 
   const ready = groups.map((group) => group.url).filter(Boolean);

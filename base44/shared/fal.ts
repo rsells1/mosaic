@@ -60,7 +60,19 @@ export async function falPoll(request, waitMs = 20000) {
   const until = Date.now() + waitMs;
 
   while (Date.now() < until) {
-    const status = await call(request.status_url);
+    let status = null;
+
+    try {
+      status = await call(request.status_url);
+    } catch (error) {
+      // A dropped status check is not a failed render. The window simply runs
+      // out and the same request is polled next tick, so a slow network never
+      // costs the work twice. Only a status the provider itself rejects (404 on
+      // the request, and so on) ends the wait.
+      const rejected =
+        error.status && error.status >= 400 && error.status < 500 && error.status !== 429;
+      if (rejected) throw error;
+    }
 
     if (status?.status === 'COMPLETED') {
       const data = await call(request.response_url || status.response_url);
