@@ -23,14 +23,16 @@ const RULES = {
     'They face the camera mid-sentence, like a real phone selfie video, not posing or looking away.',
     'The product is in their hand and matches the product photo in shape, packaging and colour, with the printing it already has and nothing added or redrawn.',
     'Vertical chest-up framing: a horizontal, letterboxed or cropped frame fails.',
-    'No on-screen text, captions, watermark, app interface, phone, phone case, selfie stick or mirror.',
+    'No text added to the frame: a caption, headline, watermark, sticker, price tag, sale badge or app interface fails. The printing that belongs to the product packaging is expected and is not added text.',
+    'No phone, phone case, selfie stick or mirror.',
   ],
   clip: [
     'Exactly one person in frame, alone, for the whole take: a second face, a reflection or a duplicate fails.',
     'They stay the same person as in the ad photo it was animated from, still talking to the camera.',
     'The product stays in their hand and keeps the same shape, printing and colour as the ad photo, with nothing added or redrawn on it.',
     'Vertical framing throughout, with no letterboxing or cropping.',
-    'No on-screen text, captions, watermark, app interface, phone or mirror, and no face that drifts, morphs or ages.',
+    'No text added to the frame: a caption, watermark, sticker, price tag, sale badge or app interface fails. The printing that belongs to the product packaging is expected and is not added text.',
+    'No phone or mirror, and no face that drifts, morphs or ages.',
   ],
 };
 

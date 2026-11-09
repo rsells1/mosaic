@@ -77,7 +77,7 @@ export function buildShotPlan({ product, target, setting }) {
         kind: 'broll',
         seconds: SCENE_SECONDS,
         photo,
-        prompt: `${BROLL[productShot % BROLL.length](title)}. Vertical 9:16 product b-roll, photorealistic, packaging and label unchanged, no people, no hands except where described, no cuts, no on-screen text, no logos.`,
+        prompt: `${BROLL[productShot % BROLL.length](title)}. Vertical 9:16 product b-roll, photorealistic, packaging and label unchanged, no people, no hands except where described, no cuts, no on-screen text, no logos. Promotional stickers, badges, price tags and sale flashes that are not printed on the packaging are not in the shot.`,
         phase: 'clip',
       };
       productShot += 1;

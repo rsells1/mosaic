@@ -335,7 +335,7 @@ export function normaliseAds(raw, seconds) {
 // A product insert is silent: one filmable shot of the thing itself, its label
 // untouched.
 export function brollPrompt(insert) {
-  return `${String(insert || 'the product on a clean surface in soft daylight').trim()}. Vertical 9:16 product b-roll, photorealistic, packaging and label exactly as photographed, no people, no cuts, no on-screen text, no added logos.`;
+  return `${String(insert || 'the product on a clean surface in soft daylight').trim()}. Vertical 9:16 product b-roll, photorealistic, packaging and label exactly as photographed, no people, no cuts, no on-screen text, no added logos. Promotional stickers, badges, price tags and sale flashes that are not printed on the packaging are not in the shot.`;
 }
 
 // The beat sheet the render films: one scene per beat, product inserts carrying

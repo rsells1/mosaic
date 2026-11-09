@@ -44,8 +44,8 @@ export function ugcFramePrompt({
     : `The person: ${creator?.look || creator?.tagline || 'a friendly content creator'}${creator?.vibe ? `, ${creator.vibe} energy` : ''}.`;
 
   const productLine = hasProduct
-    ? `They hold the product from reference 2 in one hand, turned enough to read clearly. The product is exactly as in that photo: same shape, packaging, printing and colours, unchanged. Never redraw, rewrite, crop or invent any text or label on it.`
-    : `They hold ${product?.title ? `a ${product.title}` : 'the product'} in one hand, turned enough to read clearly.`;
+    ? `They hold the product from reference 2 in one hand, turned enough to read clearly. The product keeps that product's real shape, packaging and colours, and the printing that belongs to its packaging, unchanged: never redraw, rewrite, crop or invent any text or label on it. Anything stuck onto or laid over the product in that photo that is not part of the packaging itself — a promotional sticker, a "new" or mini-size callout, a sale flash, a price tag, a review star burst — is not in the picture: leave all of it out, so the pack reads as the plain product it is.`
+    : `They hold ${product?.title ? `a ${product.title}` : 'the product'} in one hand, turned enough to read clearly, with no promotional stickers, badges or price tags on it.`;
 
   return [
     'Vertical 9:16 opening frame of a user generated video ad, shot on a phone front camera at arm’s length.',
@@ -67,7 +67,7 @@ export function ugcFramePrompt({
       ? `An earlier attempt at this photo was rejected: ${fixes.join('; ')}. This photo has to be free of all of that.`
       : '',
     'Photorealistic, phone camera look, natural colour, light grain.',
-    'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen. No added labels, stickers or packaging text on the product.',
+    'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen. On the product only the printing that belongs to its packaging: no promotional stickers, badges, price tags, sale flashes or added packaging text.',
   ]
     .filter(Boolean)
     .join(' ');
