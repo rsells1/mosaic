@@ -50,7 +50,7 @@ export default async function (req) {
       }
       const at = photos.indexOf(shot.photo);
       const next = photos[(at + 1 + photos.length) % photos.length];
-      shots[index] = { ...shot, photo: next, frame_url: next, frame_ok: true };
+      shots[index] = { ...shot, photo: next, frame_url: next, frame_ok: true, req: null };
     } else {
       shots[index] = {
         ...shot,
@@ -59,6 +59,8 @@ export default async function (req) {
         frame_tries: 0,
         frame_issues: [],
         accepted: false,
+        req: null,
+        req_cost: 0,
       };
     }
 

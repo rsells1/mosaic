@@ -51,17 +51,25 @@ export default async function (req) {
       for (const job of active) {
         if (deadline - Date.now() < 4000) break;
 
-        const lockedAt = Number(job.render?.locked_at || 0);
+        // The freshest copy of the job. A tick that ran a moment ago keeps its
+        // in-flight fal requests on the job, and this one must never overwrite
+        // them with a stale copy and start the same scene again.
+        const fresh = await db.VideoJob.get(job.id).catch(() => null);
+        if (!fresh) continue;
+        if (fresh.status === 'complete' || fresh.status === 'failed') continue;
+        if (fresh.status === 'storyboard' || fresh.status === 'direction') continue;
+
+        const lockedAt = Number(fresh.render?.locked_at || 0);
         if (Date.now() - lockedAt < LOCK_MS) continue;
 
-        const base = { ...(job.render || {}), locked_at: Date.now() };
+        const base = { ...(fresh.render || {}), locked_at: Date.now() };
         await db.VideoJob.update(job.id, { render: base }).catch(() => {});
 
         try {
           await advanceRender({
             client,
             db,
-            job: { ...job, render: base },
+            job: { ...fresh, render: base },
             script: scriptById.get(job.script_id),
             creator,
             product,
@@ -72,6 +80,10 @@ export default async function (req) {
           });
         } catch (error) {
           const attempts = (Number(base.attempts) || 0) + 1;
+          const latest = await db.VideoJob.get(job.id).catch(() => null);
+          // Whatever this step already started stays on the job: the next tick
+          // polls those requests instead of paying for the same scene twice.
+          const kept = latest?.render || base;
 
           // A step that broke is picked up again before the user ever sees a
           // failure: the render keeps going from where it left off.
@@ -81,9 +93,8 @@ export default async function (req) {
                 error_message: '',
                 current_step_label: 'Picking that back up',
                 render: {
-                  ...base,
+                  ...kept,
                   attempts,
-                  pending: null,
                   locked_at: 0,
                 },
               })
@@ -100,11 +111,10 @@ export default async function (req) {
                 error_message: '',
                 current_step_label: 'Saving what we have',
                 render: {
-                  ...base,
+                  ...kept,
                   step: 'assemble',
                   attempts: 0,
                   recovered: true,
-                  pending: null,
                   locked_at: 0,
                 },
               })
@@ -116,7 +126,7 @@ export default async function (req) {
             .update(job.id, {
               status: 'failed',
               error_message: String(error.message || 'That render failed.').slice(0, 240),
-              render: { ...base, attempts, locked_at: 0 },
+              render: { ...kept, attempts, locked_at: 0 },
             })
             .catch(() => {});
           // A render that fails must not cost the user its credits.

@@ -44,21 +44,14 @@ export const MODELS = {
     id: 'fal-ai/elevenlabs/tts/eleven-v4-turbo',
     usd_per_1k_chars: 0.04,
   },
-  // The performance: one model animates the ad photo, speaks the line with
-  // native audio and acts it out, so nothing has to be stitched from a separate
-  // voice pass. Seedance 2.5 starts from the frame we already made, so the face
-  // and the product are the ones in the picture instead of a fresh invention,
-  // and it lip-syncs the line in the same pass.
+  // The performance: Kling O3 animates the approved scene photo, speaks the line
+  // in the same pass and lip-syncs it. It is a fifth of the price of the model it
+  // replaces and comes back far quicker, which is what keeps an ad to minutes
+  // rather than an hour.
   performance: {
-    id: 'bytedance/seedance-2.5/image-to-video',
-    // List rate at 720p ($0.2205/sec at 480p, $1.164/sec at 1080p).
-    usd_per_sec: 0.473,
-    fallback: {
-      id: 'fal-ai/kling-video/o3/standard/image-to-video',
-      usd_per_sec: 0.112,
-    },
-    seconds: 10,
-    resolution: '720p',
+    id: 'fal-ai/kling-video/o3/standard/image-to-video',
+    usd_per_sec: 0.112,
+    seconds: 5,
     // Image-to-video always keeps the start frame's own shape.
     aspect_ratio: 'auto',
   },

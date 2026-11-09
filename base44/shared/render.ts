@@ -1,6 +1,6 @@
 import { MODELS } from './models.ts';
-import { falPoll, falRun, storeFile } from './fal.ts';
-import { cleanPackShot, generateUgcFrame } from './imagery.ts';
+import { falPoll, falRun, falSubmit, storeFile } from './fal.ts';
+import { cleanPackShot, ugcFrameRequest } from './imagery.ts';
 import { inspectClip } from './qa.ts';
 import { buildShotPlan } from './shots.ts';
 
@@ -10,12 +10,8 @@ export function voiceCost(chars) {
   return round((chars / 1000) * MODELS.voice.usd_per_1k_chars);
 }
 
-export function performanceCost(seconds = MODELS.performance.seconds, modelId = MODELS.performance.id) {
-  const rate =
-    modelId === MODELS.performance.fallback.id
-      ? MODELS.performance.fallback.usd_per_sec
-      : MODELS.performance.usd_per_sec;
-  return round(seconds * rate);
+export function performanceCost(seconds = MODELS.performance.seconds) {
+  return round(seconds * MODELS.performance.usd_per_sec);
 }
 
 export function brollCost(seconds = MODELS.broll.seconds) {
@@ -139,6 +135,10 @@ export async function advanceRender({ client, db, job, script, creator, product,
   };
 
   const budget = () => Math.max(2000, deadline - Date.now());
+  // How long one pass listens to the requests it has in flight. Requests run in
+  // parallel, so this is a listen window, not a queue: a cut is polled again on
+  // the next tick rather than sent to the provider a second time.
+  const listen = (ms) => Math.max(1200, Math.min(ms, budget()));
   const spend = (amount) => {
     render.cost_usd = round(render.cost_usd + (amount || 0));
   };
@@ -246,16 +246,15 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     const shots = render.shots;
     const total = shots.length;
-    const drawn = shots.filter((shot) => shot.frame_url && shot.frame_ok).length;
-    const open = shots.findIndex((shot) => !shot.frame_url || !shot.frame_ok);
 
-    // Every scene is on the board: hand it to the user to approve.
-    if (open < 0) {
+    // Every scene has its picture: hand the board to the user to approve.
+    if (shots.every((shot) => shot.frame_url)) {
       const opener = shots.find((shot) => shot.kind === 'creator' && shot.frame_url);
       if (opener && !render.frame_url) {
         render.frame_url = opener.frame_url;
         render.image_url = opener.frame_url;
       }
+      render.pending = null;
       return db.VideoJob.update(job.id, {
         render,
         cost_usd: round(render.cost_usd),
@@ -267,108 +266,121 @@ export async function advanceRender({ client, db, job, script, creator, product,
       });
     }
 
-    const shot = shots[open];
-    const label = `Drawing scene ${open + 1} of ${total}`;
-    const stepped = () =>
-      db.VideoJob.update(job.id, {
-        render,
-        cost_usd: round(render.cost_usd),
-        status: 'rendering_still',
-        progress: Math.round(8 + (drawn / Math.max(1, total)) * 20),
-        current_step_label: label,
-      });
+    // A request an older tick left on the job belongs to the scene it named.
+    const leftover = String(render.pending?.kind || '');
+    if (leftover.startsWith('scene-')) {
+      const at = Number(leftover.slice(6));
+      if (shots[at] && !shots[at].req && !shots[at].frame_url) {
+        shots[at].req = render.pending.request;
+        shots[at].req_name = `${job.id}-scene-${at + 1}`;
+      }
+      render.pending = null;
+    }
 
-    // 1. Draw this scene: the same creator, in this scene's own room.
-    if (!shot.frame_url) {
-      // A project makes several ads and their scene lists are identical, so a
-      // scene already drawn for this project is reused instead of paid for
-      // again — one picture per scene, however many ads it ends up in.
-      const twins = await db.VideoJob
-        .filter({ project_id: job.project_id }, { limit: 12 })
-        .catch(() => null);
-      const donor = (Array.isArray(twins) ? twins : twins?.items || [])
-        .filter((other) => other.id !== job.id && Array.isArray(other.render?.shots))
-        .map((other) => other.render.shots[open])
-        .find(
-          (other) =>
-            other &&
-            other.kind === shot.kind &&
-            other.frame_ok &&
-            other.frame_url &&
-            (shot.kind === 'broll' ||
-              (other.line === shot.line && (other.action || '') === (shot.action || '')))
-        );
+    // One picture per beat, however many ads use it: a scene another ad in this
+    // project already has is reused instead of paid for again.
+    const twins = await db.VideoJob
+      .filter({ project_id: job.project_id }, { limit: 12 })
+      .catch(() => null);
+    const pool = (Array.isArray(twins) ? twins : twins?.items || [])
+      .filter((other) => other.id !== job.id)
+      .flatMap((other) => (Array.isArray(other.render?.shots) ? other.render.shots : []));
 
+    // Every scene still missing its picture is started in this same pass, and its
+    // fal request is kept on the scene itself. The board therefore comes back in
+    // the time one picture takes instead of six, and a picture that is slow is
+    // polled again next tick instead of being paid for a second time.
+    for (const [index, shot] of shots.entries()) {
+      if (shot.frame_url || shot.req) continue;
+
+      const donor = pool.find(
+        (other) =>
+          other &&
+          other.frame_url &&
+          other.frame_ok &&
+          other.kind === shot.kind &&
+          (shot.kind === 'broll' ||
+            (other.line === shot.line && (other.action || '') === (shot.action || '')))
+      );
       if (donor) {
         shot.frame_url = donor.frame_url;
         shot.frame_ok = true;
         shot.reused = true;
-        return stepped();
+        continue;
       }
 
-      const portrait = creator?.avatar_image || render.frame_portrait || '';
-      const name = `${job.id}-scene-${open + 1}`;
-      let made;
+      const request = ugcFrameRequest({
+        creator,
+        portrait: creator?.avatar_image || render.frame_portrait || '',
+        product: withPack(product),
+        script,
+        brand,
+        setting: shot.setting,
+        environment: shot.environment,
+        framing: shot.framing,
+        shot: { index: index + 1, total },
+        fixes: shot.frame_issues || [],
+      });
 
-      if (render.pending?.kind === `scene-${open}`) {
-        const polled = await falPoll(render.pending.request, budget());
-        if (polled.pending) {
-          render.pending = { kind: `scene-${open}`, request: polled.pending };
-          return stepped();
-        }
-        made = {
-          url: await storeFile(client, polled.url, name),
-          cost_usd: MODELS.still.usd_per_image,
-        };
-      } else {
-        try {
-          made = await generateUgcFrame({
-            client,
-            creator,
-            portrait,
-            product: withPack(product),
-            script,
-            brand,
-            name,
-            setting: shot.setting,
-            environment: shot.environment,
-            framing: shot.framing,
-            shot: { index: open + 1, total },
-            fixes: shot.frame_issues || [],
-            waitMs: budget(),
-          });
-          if (made.pending) {
-            render.pending = { kind: `scene-${open}`, request: made.pending };
-            return stepped();
-          }
-        } catch (error) {
-          // A scene that will not draw falls back to the product photo, so the
-          // storyboard still lands complete and the user can redraw it.
-          made = { url: product?.images?.[0] || portrait || '', cost_usd: 0 };
-        }
-      }
-
-      render.pending = null;
-      spend(made.cost_usd);
-      shot.frame_url = made.url || '';
-      shot.frame_ok = false;
-      shot.frame_issues = [];
-      if (!shot.frame_url) {
+      try {
+        shot.req = await falSubmit(request.model, request.input);
+        shot.req_name = `${job.id}-scene-${index + 1}`;
+        shot.req_cost = request.cost_usd;
+      } catch (error) {
+        // A scene the provider will not even start falls back to the product
+        // photo, so the board still lands complete and the user can redraw it.
+        shot.frame_url = product?.images?.[0] || creator?.avatar_image || '';
         shot.frame_ok = true;
         shot.skipped = true;
       }
-      if (shot.kind === 'creator' && open === 0 && shot.frame_url) {
-        render.frame_url = shot.frame_url;
-        render.image_url = shot.frame_url;
-      }
-      return stepped();
     }
 
-    // 2. Each scene is drawn exactly once. The user is the judge here: the
-    // board goes to them as it came back, and anything they do not like is
-    // redrawn by their own click, never behind their back.
-    shot.frame_ok = true;
-    return stepped();
+    // Everything in flight is listened to together.
+    const flying = shots
+      .map((shot, index) => ({ shot, index }))
+      .filter(({ shot }) => shot.req && !shot.frame_url);
+
+    await Promise.all(
+      flying.map(async ({ shot, index }) => {
+        let polled;
+        try {
+          polled = await falPoll(shot.req, listen(5000));
+        } catch (error) {
+          // The provider refused this picture: it is asked for once more on a
+          // later tick, then the board falls back to the shop photo for it.
+          shot.req = null;
+          shot.frame_tries = (Number(shot.frame_tries) || 0) + 1;
+          if (shot.frame_tries >= 2) {
+            shot.frame_url = product?.images?.[0] || creator?.avatar_image || '';
+            shot.frame_ok = true;
+            shot.skipped = true;
+          }
+          return;
+        }
+
+        if (polled.pending) return;
+
+        shot.frame_url = await storeFile(client, polled.url, shot.req_name);
+        shot.frame_ok = true;
+        spend(shot.req_cost || MODELS.still.usd_per_image);
+        shot.req = null;
+        shot.req_cost = 0;
+        if (shot.kind === 'creator' && index === 0 && shot.frame_url && !render.frame_url) {
+          render.frame_url = shot.frame_url;
+          render.image_url = shot.frame_url;
+          render.frame_source = render.frame_source || 'image';
+        }
+      })
+    );
+
+    const ready = shots.filter((shot) => shot.frame_url).length;
+    return db.VideoJob.update(job.id, {
+      render,
+      cost_usd: round(render.cost_usd),
+      status: 'rendering_still',
+      progress: Math.round(8 + (ready / Math.max(1, total)) * 20),
+      current_step_label: `${ready} of ${total} scenes drawn`,
+    });
   }
 
   // --- The scenes -----------------------------------------------------------
@@ -392,197 +404,181 @@ export async function advanceRender({ client, db, job, script, creator, product,
       render.spoken = true;
     }
 
-    const done = shots.filter((shot) => shot.phase === 'done').length;
+    // A request an older tick left on the job belongs to the cut it named, so a
+    // render already in progress carries on instead of paying for it again.
+    const carried = String(render.pending?.kind || '').match(/^(clip|check|broll)-(\d+)$/);
+    if (carried) {
+      const shot = shots[Number(carried[2])];
+      if (shot && !shot.clip_url) {
+        if (carried[1] === 'check') shot.check_req = shot.check_req || render.pending.request;
+        else shot.req = shot.req || render.pending.request;
+      }
+      render.pending = null;
+    }
+
+    const finished = () => shots.filter((shot) => shot.phase === 'done').length;
 
     const finish = () =>
       db.VideoJob.update(job.id, {
         render,
         cost_usd: round(render.cost_usd),
-        status: shots[done]?.kind === 'broll' ? 'rendering_broll' : 'rendering_creator',
-        progress: Math.round(36 + (done / Math.max(1, shots.length)) * 54),
-        current_step_label: `Scene ${Math.min(shots.length, done + 1)} of ${shots.length}`,
+        status: 'rendering_creator',
+        progress: Math.round(36 + (finished() / Math.max(1, shots.length)) * 54),
+        current_step_label: `Filming ${shots.length} cuts · ${finished()} done`,
       });
 
-    const open = shots.findIndex((shot) => shot.phase !== 'done');
-    if (open < 0) {
+    if (finished() === shots.length) {
       render.step = 'assemble';
       return save('assemble');
     }
 
-    const shot = shots[open];
+    // A cut the provider will not take is given up on rather than held against
+    // the whole ad: a product insert is dropped, and a talking cut falls back to
+    // a moving clip of its own picture.
+    const giveUp = (shot) => {
+      if (shot.kind === 'broll') {
+        shot.phase = 'done';
+        shot.clip_url = '';
+        shot.skipped = true;
+        render.broll_skipped = true;
+        return;
+      }
+      shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
+      if (shot.clip_tries >= 2) shot.muted = true;
+    };
 
-    if (shot.kind === 'creator') {
+    // 1. Every cut that has not been asked for yet is started now, so the whole
+    //    ad is filmed at once instead of one cut after another.
+    for (const [index, shot] of shots.entries()) {
+      if (shot.phase === 'done' || shot.clip_url || shot.req) continue;
+
       // The scene was approved on the storyboard. Without a picture there is
       // nothing to animate, so this cut is dropped rather than invented.
-      if (!shot.frame_url) {
+      if (shot.kind === 'creator' && !shot.frame_url) {
         shot.phase = 'done';
         shot.skipped = true;
-        return finish();
+        continue;
       }
-
-      // Animate it with this cut's share of the script.
-      if (!shot.clip_url) {
-        const input = {
-          prompt: performancePrompt({
-            creator,
-            product,
-            line: shot.line,
-            action: shot.action || '',
-            casting,
-            seconds: shot.seconds,
-            fixes: shot.clip_issues || [],
-            cut: { index: open + 1, total: shots.length },
-          }),
-          image_url: shot.frame_url,
-          duration: String(shot.seconds),
-          aspect_ratio: MODELS.performance.aspect_ratio,
-          resolution: MODELS.performance.resolution,
-          generate_audio: true,
-        };
-
-        let clip;
-        try {
-          try {
-            if (render.pending?.kind === `clip-${open}`) {
-              clip = await falPoll(render.pending.request, budget());
-            } else {
-              render.performance_model = MODELS.performance.id;
-              clip = await falRun(MODELS.performance.id, input, budget());
-            }
-          } catch (error) {
-            // The backup model takes the same start frame and the same line,
-            // but knows nothing about the aspect or resolution fields.
-            render.performance_model = MODELS.performance.fallback.id;
-            clip = await falRun(
-              MODELS.performance.fallback.id,
-              {
-                prompt: input.prompt,
-                image_url: input.image_url,
-                duration: String(shot.seconds),
-                generate_audio: true,
-              },
-              budget()
-            );
-          }
-        } catch (error) {
-          // Both performance models refused: this cut becomes a moving clip of
-          // its own still, so the ad still lands with all of its cuts.
-          render.performance_fell_back = true;
-          clip = await falRun(
-            MODELS.broll.turbo.id,
-            {
-              image_url: input.image_url,
-              prompt:
-                'Subtle natural motion only: the person breathes, blinks and holds the product steady to camera. Handheld phone camera, no camera moves.',
-            },
-            budget()
-          );
-        }
-
-        if (clip.pending) {
-          render.pending = { kind: `clip-${open}`, request: clip.pending };
-          return finish();
-        }
-
-        shot.clip_url = await storeFile(client, clip.url, `${job.id}-cut-${open + 1}`);
-        shot.clip_ok = false;
-        render.pending = null;
-        spend(performanceCost(shot.seconds, render.performance_model));
-        return finish();
-      }
-
-      // 4. Review the take: sound, framing, and the same person and product.
-      if (!shot.clip_ok) {
-        const out = await inspectClip({
-          client,
-          videoUrl: shot.clip_url,
-          stillUrl: shot.frame_url,
-          product,
-          note:
-            render.frame_source === 'image'
-              ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
-              : '',
-          request: render.pending?.kind === `check-${open}` ? render.pending.request : null,
-          waitMs: budget(),
-        });
-
-        if (out.pending) {
-          render.pending = { kind: `check-${open}`, request: out.pending };
-          return finish();
-        }
-
-        render.pending = null;
-
-        if (out.ok) {
-          shot.clip_ok = true;
-          return finish();
-        }
-
-        shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
-        if (shot.clip_tries >= 2) {
-          // Reviewed twice and still not clean: the take is kept and the ad
-          // finishes, because a finished ad beats a failure notice.
-          shot.clip_ok = true;
-          shot.accepted = true;
-          shot.phase = 'done';
-          return finish();
-        }
-        shot.clip_issues = out.issues;
-        shot.clip_url = '';
-        return finish();
-      }
-
-      shot.phase = 'done';
-      return finish();
-    }
-
-    // A product cut: one short push-in on the pack shot.
-    if (!shot.clip_url) {
-      let clip;
 
       try {
-        clip =
-          render.pending?.kind === `broll-${open}`
-            ? await falPoll(render.pending.request, budget())
-            : await falRun(
-                MODELS.broll.turbo.id,
-                { image_url: shot.photo, prompt: shot.prompt },
-                budget()
-              );
-
-        if (clip.pending) {
-          render.pending = { kind: `broll-${open}`, request: clip.pending };
-          return finish();
+        if (shot.kind === 'creator' && !shot.muted) {
+          shot.req = await falSubmit(MODELS.performance.id, {
+            prompt: performancePrompt({
+              creator,
+              product,
+              line: shot.line,
+              action: shot.action || '',
+              casting,
+              seconds: shot.seconds,
+              fixes: shot.clip_issues || [],
+              cut: { index: index + 1, total: shots.length },
+            }),
+            image_url: shot.frame_url,
+            duration: String(shot.seconds || MODELS.performance.seconds),
+            generate_audio: true,
+          });
+          shot.req_name = `${job.id}-cut-${index + 1}`;
+        } else if (shot.kind === 'creator') {
+          // The talking model refused this cut twice: it becomes a moving clip of
+          // its own picture, so the ad still lands with all of its cuts.
+          render.performance_fell_back = true;
+          shot.req = await falSubmit(MODELS.broll.turbo.id, {
+            image_url: shot.frame_url,
+            prompt:
+              'Subtle natural motion only: the person breathes, blinks and holds the product steady to camera. Handheld phone camera, no camera moves.',
+          });
+          shot.req_name = `${job.id}-motion-${index + 1}`;
+        } else {
+          shot.req = await falSubmit(MODELS.broll.turbo.id, {
+            image_url: shot.photo,
+            prompt: shot.prompt,
+          });
+          shot.req_name = `${job.id}-broll-${index + 1}`;
         }
       } catch (error) {
-        try {
-          clip = await falRun(
-            MODELS.broll.fallback.id,
-            { image_url: shot.photo, prompt: shot.prompt },
-            budget()
-          );
-          if (clip.pending) {
-            render.pending = { kind: `broll-${open}`, request: clip.pending };
-            return finish();
-          }
-        } catch (fallbackError) {
-          // A product cut is a layer, not the ad: if it will not render, the
-          // talking cuts still carry the ad.
-          shot.phase = 'done';
-          shot.clip_url = '';
-          shot.skipped = true;
-          render.broll_skipped = true;
-          render.pending = null;
-          return finish();
-        }
+        giveUp(shot);
       }
-
-      shot.clip_url = await storeFile(client, clip.url, `${job.id}-broll-${open + 1}`);
-      render.pending = null;
-      spend(brollCost(shot.seconds));
     }
 
-    shot.phase = 'done';
+    // 2. Everything in flight is listened to together, and every finished file is
+    //    copied into our own storage straight away.
+    await Promise.all(
+      shots
+        .filter((shot) => shot.req)
+        .map(async (shot) => {
+          let polled;
+          try {
+            polled = await falPoll(shot.req, listen(5000));
+          } catch (error) {
+            shot.req = null;
+            giveUp(shot);
+            return;
+          }
+
+          if (polled.pending) return;
+
+          shot.clip_url = await storeFile(client, polled.url, shot.req_name);
+          shot.req = null;
+
+          if (shot.kind === 'broll' || shot.muted) {
+            shot.phase = 'done';
+            spend(brollCost(shot.seconds || MODELS.broll.seconds));
+          } else {
+            shot.clip_ok = false;
+            spend(performanceCost(shot.seconds || MODELS.performance.seconds));
+          }
+        })
+    );
+
+    // 3. Every filmed cut is reviewed, all of them at once: sound, framing, and
+    //    the same person and product as the scene it was animated from.
+    await Promise.all(
+      shots
+        .filter(
+          (shot) => shot.kind === 'creator' && !shot.muted && shot.clip_url && !shot.clip_ok
+        )
+        .map(async (shot) => {
+          const out = await inspectClip({
+            client,
+            videoUrl: shot.clip_url,
+            stillUrl: shot.frame_url,
+            product,
+            note:
+              render.frame_source === 'image'
+                ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
+                : '',
+            request: shot.check_req || null,
+            waitMs: listen(4000),
+          });
+
+          if (out.pending) {
+            shot.check_req = out.pending;
+            return;
+          }
+
+          shot.check_req = null;
+
+          if (out.ok) {
+            shot.clip_ok = true;
+            shot.phase = 'done';
+            return;
+          }
+
+          shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
+          if (shot.clip_tries >= 2) {
+            // Reviewed twice and still not clean: the take is kept and the ad
+            // finishes, because a finished ad beats a failure notice.
+            shot.clip_ok = true;
+            shot.accepted = true;
+            shot.phase = 'done';
+            return;
+          }
+
+          shot.clip_issues = out.issues;
+          shot.clip_url = '';
+        })
+    );
+
     return finish();
   }
 
@@ -641,31 +637,52 @@ export async function advanceRender({ client, db, job, script, creator, product,
   }
 
   const groups = render.merge_groups;
-  const openGroup = groups.findIndex((group) => !group.url);
 
-  if (openGroup >= 0) {
-    let merged;
-    try {
-      merged =
-        render.pending?.kind === `merge-${openGroup}`
-          ? await falPoll(render.pending.request, budget())
-          : await falRun(
-              MODELS.merge.id,
-              { video_urls: groups[openGroup].parts, resolution: 'portrait_16_9' },
-              budget()
-            );
+  // A merge an older tick already started is picked up rather than re-run.
+  const carriedMerge = String(render.pending?.kind || '').match(/^merge-(\d+)$/);
+  if (carriedMerge && groups[Number(carriedMerge[1])]) {
+    const group = groups[Number(carriedMerge[1])];
+    if (!group.url) group.req = group.req || render.pending.request;
+    render.pending = null;
+  }
 
-      if (merged.pending) {
-        render.pending = { kind: `merge-${openGroup}`, request: merged.pending };
-        return save('assemble');
+  const openGroups = groups
+    .map((group, index) => ({ group, index }))
+    .filter(({ group }) => !group.url);
+
+  // The groups are independent films, so they are joined at the same time.
+  if (openGroups.length > 0) {
+    for (const { group } of openGroups) {
+      if (group.req || group.parts.length < 2) continue;
+      try {
+        group.req = await falSubmit(MODELS.merge.id, {
+          video_urls: group.parts,
+          resolution: 'portrait_16_9',
+        });
+      } catch (error) {
+        group.url = group.parts[0];
       }
-
-      groups[openGroup].url = await storeFile(client, merged.url, `${job.id}-merge-${openGroup + 1}`);
-      render.pending = null;
-    } catch (error) {
-      groups[openGroup].url = groups[openGroup].parts[0];
-      render.pending = null;
     }
+
+    await Promise.all(
+      openGroups.map(async ({ group, index }) => {
+        if (group.url) return;
+        if (!group.req) {
+          group.url = group.parts[0];
+          return;
+        }
+        try {
+          const polled = await falPoll(group.req, listen(6000));
+          if (polled.pending) return;
+          group.url = await storeFile(client, polled.url, `${job.id}-merge-${index + 1}`);
+          group.req = null;
+        } catch (error) {
+          group.url = group.parts[0];
+          group.req = null;
+        }
+      })
+    );
+
     return save('assemble');
   }
 

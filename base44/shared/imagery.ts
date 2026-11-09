@@ -73,21 +73,20 @@ export function ugcFramePrompt({
     .join(' ');
 }
 
-// Returns {pending} while the render is queued, or {url, cost_usd}.
-export async function generateUgcFrame({
-  client,
+// One scene, ready to send: the model, its input and what the picture costs.
+// The renderer starts a whole board of these at once, so it builds the request
+// itself instead of waiting for one picture per tick.
+export function ugcFrameRequest({
   creator,
   portrait,
   product,
   script,
   brand,
-  name,
   setting,
   environment,
   framing,
   shot,
   fixes,
-  waitMs = 20000,
 }) {
   const creatorRef = portrait || creator?.avatar_image || '';
   const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
@@ -107,29 +106,34 @@ export async function generateUgcFrame({
   });
 
   if (refs.length === 0) {
-    const made = await falRun(
-      MODELS.portrait.id,
-      { prompt, image_size: MODELS.portrait.image_size, num_images: 1 },
-      waitMs
-    );
-    if (made.pending) return { pending: made.pending };
     return {
-      url: await storeFile(client, made.url, name),
+      model: MODELS.portrait.id,
+      input: { prompt, image_size: MODELS.portrait.image_size, num_images: 1 },
+      ref: '',
       cost_usd: MODELS.portrait.usd_per_image,
     };
   }
 
+  return {
+    model: MODELS.still.id,
+    input: { prompt, image_urls: refs, image_size: MODELS.still.image_size, num_images: 1 },
+    ref: refs[0],
+    cost_usd: round(MODELS.still.usd_per_image),
+  };
+}
+
+// Returns {pending} while the render is queued, or {url, cost_usd}.
+export async function generateUgcFrame({ client, name, waitMs = 20000, ...scene }) {
+  const request = ugcFrameRequest(scene);
+
   let out;
   try {
-    out = await falRun(
-      MODELS.still.id,
-      { prompt, image_urls: refs, image_size: MODELS.still.image_size, num_images: 1 },
-      waitMs
-    );
+    out = await falRun(request.model, request.input, waitMs);
   } catch (error) {
+    if (!request.ref) throw error;
     out = await falRun(
       MODELS.still.fallback.id,
-      { prompt, image_url: refs[0], strength: 0.7, num_images: 1 },
+      { prompt: request.input.prompt, image_url: request.ref, strength: 0.7, num_images: 1 },
       waitMs
     );
   }
@@ -139,7 +143,7 @@ export async function generateUgcFrame({
 
   return {
     url: await storeFile(client, out.url, name),
-    cost_usd: round(MODELS.still.usd_per_image),
+    cost_usd: request.cost_usd,
   };
 }
 
