@@ -1,6 +1,6 @@
 import { MODELS } from './models.ts';
 import { falPoll, falRun, storeFile } from './fal.ts';
-import { generateUgcFrame } from './imagery.ts';
+import { cleanPackShot, generateUgcFrame } from './imagery.ts';
 import { inspectClip } from './qa.ts';
 import { buildShotPlan } from './shots.ts';
 
@@ -151,9 +151,57 @@ export async function advanceRender({ client, db, job, script, creator, product,
   // picture first. Nothing is animated until the user has seen the scenes, has
   // had the chance to redraw any of them, and has started the video.
   if (render.step === 'storyboard') {
-    if (!Array.isArray(render.shots) || render.shots.length === 0) {
+    // The clean pack: the ad works from a photo of the packaging with no promo
+    // sticker laid over it, so neither the scenes nor the inserts carry one.
+    const withPack = (base) =>
+      render.pack_url && base
+        ? {
+            ...base,
+            images: [render.pack_url, ...(Array.isArray(base.images) ? base.images.slice(1) : [])],
+          }
+        : base;
+
+    const shopPhoto = (Array.isArray(product?.images) ? product.images : []).filter(Boolean)[0] || '';
+    const board = Array.isArray(render.shots) ? render.shots : [];
+    // Scenes already on the board are never redrawn, so a finished board does
+    // not pay for the clean a second time.
+    const needsDrawing = board.length === 0 || board.some((shot) => !shot.frame_url || !shot.frame_ok);
+
+    if (shopPhoto && needsDrawing && !render.pack_url) {
+        if (render.pending?.kind === 'clean-pack') {
+          const polled = await falPoll(render.pending.request, budget());
+          if (polled.pending) {
+            render.pending = { kind: 'clean-pack', request: polled.pending };
+            return save('storyboard');
+          }
+          render.pack_url = await storeFile(client, polled.url, `${job.id}-pack`);
+          render.pending = null;
+          spend(MODELS.pack.usd_per_image);
+        } else {
+          try {
+            const cleaned = await cleanPackShot({
+              client,
+              photo: shopPhoto,
+              name: `${job.id}-pack`,
+              waitMs: budget(),
+            });
+            if (cleaned.pending) {
+              render.pending = { kind: 'clean-pack', request: cleaned.pending };
+              return save('storyboard');
+            }
+            render.pack_url = cleaned.url;
+            spend(cleaned.cost_usd);
+          } catch (error) {
+            // A clean that will not run is no reason to hold the ad up: the
+            // shop photo is used exactly as it came.
+            render.pack_url = shopPhoto;
+          }
+        }
+      }
+
+    if (board.length === 0) {
       const shots = buildShotPlan({
-        product,
+        product: withPack(product),
         target: project?.target_seconds,
         setting: casting?.setting,
       });
@@ -278,7 +326,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
             client,
             creator,
             portrait,
-            product,
+            product: withPack(product),
             script,
             brand,
             name,

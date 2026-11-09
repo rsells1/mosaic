@@ -22,6 +22,14 @@ export const MODELS = {
     usd_per_image: 0.039,
     aspect_ratio: '9:16',
   },
+  // The shop's own pack shot, cleaned once before the storyboard is drawn.
+  // nano banana is the strongest of these at taking a promo sticker off a pack
+  // without touching the printing underneath, and it keeps the photo's own shape.
+  pack: {
+    id: 'fal-ai/nano-banana/edit',
+    usd_per_image: 0.039,
+    aspect_ratio: 'auto',
+  },
   // Creator angle shots and image-first UGC. Seedream 4.5 edits the reference
   // photo instead of inventing a scene, and it is the strongest of the image
   // models Mosaic uses at rendering real words inside the frame.

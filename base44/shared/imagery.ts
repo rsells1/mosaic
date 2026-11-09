@@ -143,6 +143,44 @@ export async function generateUgcFrame({
   };
 }
 
+// --- The clean pack shot --------------------------------------------------
+// Shop photography often carries a promo sticker laid over the pack: a "new"
+// burst, a mini-size callout, a sale tag. Every image and video model copies
+// whatever is in the picture it is handed, so the sticker ends up in every scene
+// and then trips the review. The pack is cleaned once, before the storyboard is
+// drawn, and the whole board works from that clean photo.
+export const PACK_CLEAN_PROMPT = [
+  'Edit this product photo into the same product photo, with the packaging left exactly as it is.',
+  'Remove anything stuck onto or laid over the pack that is not printed on the packaging itself: a promotional sticker, a "new" or mini-size callout, a sale flash, a price tag, a review star burst or a promo badge. Take it out cleanly and rebuild the packaging surface and the label underneath it.',
+  'Keep everything else identical: the same product, the same angle, the same framing, the same label and every printed word letter for letter, the same colours and background, sharp and photorealistic.',
+  'No text added, no text rewritten, no crop, no restyle, no people.',
+].join(' ');
+
+// Returns {pending} while the edit is queued, or {url, cost_usd}. A photo
+// already free of stickers comes back as the same clean pack.
+export async function cleanPackShot({ client, photo, name, pending, waitMs = 25000 }) {
+  const out = pending
+    ? await falPoll(pending, waitMs)
+    : await falRun(
+        MODELS.pack.id,
+        {
+          prompt: PACK_CLEAN_PROMPT,
+          image_urls: [photo],
+          num_images: 1,
+          aspect_ratio: MODELS.pack.aspect_ratio,
+        },
+        waitMs
+      );
+
+  if (out.pending) return { pending: out.pending };
+  if (!out.url) throw new Error('That product photo could not be cleaned.');
+
+  return {
+    url: await storeFile(client, out.url, name),
+    cost_usd: round(MODELS.pack.usd_per_image),
+  };
+}
+
 // --- Creator angles -------------------------------------------------------
 // Three more views of the same person, edited from the front portrait so the
 // identity never drifts. The library shows them, and the render models get
