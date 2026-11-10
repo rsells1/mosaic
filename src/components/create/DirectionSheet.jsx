@@ -3,9 +3,9 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { ROLE_LABELS, ROLE_TONES, sceneRole } from '@/lib/storyboard';
 
-// The beat sheet the video model is told to shoot: what is said, what the
-// creator does, and the silent product inserts in between. Everything here is
-// editable, because the user is the client and this is the script.
+// The shot list the video model is told to film: what the creator does with the
+// product, the words the voiceover says over it, and the silent product inserts
+// in between. Everything here is editable, because this is the script.
 export default function DirectionSheet({ shots = [], edits = [], onChange }) {
   return (
     <ol className="mt-4 space-y-2">
@@ -22,7 +22,7 @@ export default function DirectionSheet({ shots = [], edits = [], onChange }) {
                 <span className={cn('rounded-chip px-1.5 py-0.5', ROLE_TONES[role])}>
                   {ROLE_LABELS[role]}
                 </span>
-                Beat {index + 1} · {insert ? 'silent insert' : 'creator'}
+                Shot {index + 1} · {insert ? 'product insert' : 'creator in action'}
               </span>
               <span className="t-caption text-ink-muted">{shot.seconds || 5}s</span>
             </div>
@@ -33,7 +33,7 @@ export default function DirectionSheet({ shots = [], edits = [], onChange }) {
                 onChange(index, insert ? { insert: event.target.value } : { line: event.target.value })
               }
               rows={2}
-              placeholder={insert ? 'What the shot shows' : 'What they say'}
+              placeholder={insert ? 'What the shot shows' : 'What the voiceover says'}
               className="mt-2 min-h-[52px] resize-none"
             />
 

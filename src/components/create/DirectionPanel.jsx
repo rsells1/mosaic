@@ -41,8 +41,8 @@ export default function DirectionPanel({ casting, onCasting, seconds, onSeconds,
           })}
         </div>
         <p className="mt-2 t-caption text-ink-muted">
-          Each ad is cut together: the creator talking in a few different rooms, interleaved with
-          product shots.
+          Each ad is eight to ten quick shots of the creator using the product, with one voiceover
+          over the whole thing.
         </p>
       </div>
     </section>

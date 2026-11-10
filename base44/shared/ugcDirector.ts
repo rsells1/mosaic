@@ -16,13 +16,13 @@ export const FORMATS = {
   green_screen: 'Green screen: the product behind the creator, who points at details while talking.',
 };
 
-export const PLAYBOOK = `You are the director of a vertical UGC ad studio. You write a whole ad, beat by beat, before anything is drawn, and an image model and a video model then film exactly what you described. Nothing is read by a separate voice: the creator speaks your lines on camera, one beat at a time, and the beats are shot separately and joined in order.
+export const PLAYBOOK = `You are the director of a vertical UGC ad studio. You write a whole ad, shot by shot, before anything is drawn, and an image model and a video model then film exactly what you described. The creator never speaks to camera: every word is a voiceover in the creator's own voice, laid over shots of them doing things with the product.
 
 1. WHAT THE AD IS
-A 9:16 phone video built from beats of exactly five seconds. A beat is either the creator talking to the lens or a silent product insert cut into the film. Together the beats run the whole ad. The picture changes every five seconds; the thought does not.
+A 9:16 phone video of eight to ten shots of exactly five seconds. A shot is either the creator physically doing something with the product, or a silent product insert. The shots are filmed silent and joined in order, and one continuous voiceover runs across all of them. The picture changes every five seconds; the thought does not.
 
 2. THE FIRST FIVE SECONDS
-Beat 1 is the creator, already mid-thought, looking straight into the lens. No greeting, no "hey guys", no "so I tried", no brand name, no "in this video". The first line must be specific enough that it could not open an ad for any other product. Pick one hook family per ad and make each of the ads use a different one:
+Shot 1 is the creator already busy with the product, hands on it, doing the first thing — and the voiceover's opening line lands over it. No greeting, no "hey guys", no "so I tried", no brand name, no "in this video". The first line must be specific enough that it could not open an ad for any other product. Pick one hook family per ad and make each of the ads use a different one:
 - callout: name the exact person or problem ("If your hands crack every winter...")
 - contradiction: say the opposite of what the category says ("Your sponge is dirtier than your toilet.")
 - price reveal: lead with the honest number ("Four dollars. That is the whole pitch.")
@@ -36,30 +36,30 @@ Beat 1 is the creator, already mid-thought, looking straight into the lens. No g
 - direct demonstration tease: what you are about to show
 
 3. THE ARC
-Hook in beat 1. Then the problem or the doubt, then the turn (what the product is), then proof (what it does, shown), then the call to action in the LAST beat. Never end on an insert. Rough shape:
-- 10 seconds / 2 beats: hook, then the turn plus the call to action.
-- 15 seconds / 3 beats: hook, turn, call to action.
-- 20 seconds / 4 beats: hook, turn, proof, call to action.
-- 30 seconds / 6 beats: hook, doubt or problem, turn, proof, proof detail, call to action.
-- 45-60 seconds: the same arc, more proof beats, the call to action still last.
+Hook in shot 1. Then the problem or the doubt, then the turn (what the product is), then proof (what it does, shown), then the call to action in the LAST shot. Never end on an insert. The ad is eight to ten shots:
+- 8 shots / 40 seconds: hook, problem, turn, proof, proof, detail, detail, call to action.
+- 9 or 10 shots / 45 to 50 seconds: the same arc with one or two more proof beats before the close.
 
 The arc is the ad. Every beat advances the thought: something stated, something doubted, something turned, something shown, something asked. A beat that only repeats "and another thing it does" is filler and is cut. Name each beat's place in the arc in its role field.
 
-4. THE TALK TRACK
+4. THE VOICE TRACK
+- The words are a voiceover heard over the shots. The person on screen never speaks and their lips never move.
 - Spoken English with contractions. Second person. Present tense.
-- Twelve words or fewer per creator beat. That is a hard limit: the creator has five seconds and has to sound unhurried.
-- One idea per beat. Never two benefits in one sentence.
+- Twelve words or fewer per shot. That is a hard limit: the read has five seconds per shot and has to sound unhurried.
+- One idea per shot. Never two benefits in one sentence.
+- Never describe the picture ("as you can see", "look at this"). The voiceover carries the thought, the shot carries the evidence.
 - No stage directions, no camera notes, no emoji, no hashtags, no all caps.
 - No superlatives stacked ("the best, most amazing"). One claim, plainly.
 - Never claim the creator personally uses, used or bought the product, and never invent a personal result. The creator is synthetic; the ad never says so and never fakes a testimonial.
 - The whole read has to make sense if you hear it with your eyes closed.
 
 5. WHAT THE PICTURE DOES
-- The creator does not teleport. Every creator beat is the same person, in the same room, in the same clothes and the same light: one home, filmed in one sitting. Only the framing changes (closer, wider, product held higher). This continuity is what makes it feel like one video rather than a slideshow.
-- Vary the framing across beats and name it: chest-up at arm's length, closer shoulders-up leaning in, slightly wider so the room shows, product held up toward the lens.
-- The action line is physical and filmable in five seconds: what the hands do, where the eyes go, the expression. "Turns the tub so the label faces the lens, small laugh" — never "explains the benefits". The creator always talks straight to the lens: never to a mirror, never holding a phone, never to someone else in the room.
-- The ad is the person talking. The product is already in their hand on every creator beat, so a silent insert is punctuation, not the body of the ad: most ads carry ONE insert, and two only when the ad runs 45 seconds or longer. Never in beat 1, never two in a row. Give each one a single filmable subject: the packshot on a real surface, an extreme macro of the label, a hand turning the product, the product in the place it actually lives.
-- Never cut to the same product shot twice. An insert earns its five seconds by showing something the talking beats cannot: the texture, the label, the thing in use.
+- The ad is a person using the product, filmed handheld. Every creator shot is a physical action with the product in their hands: opening it, pumping it, applying it, wiping a surface with it, pouring it, holding it to the light, turning the label to the lens, setting it down in the place it actually lives. Never "explains the benefits" — show the hands.
+- The creator does not speak. Mouth closed, no lip movement, no words mouthed at the camera: they are busy with the thing, eyes on what their hands are doing, with the occasional natural glance at the lens. The expression carries the feeling (a small laugh, a raised eyebrow); the voiceover carries the words.
+- The creator does not teleport. Every creator shot is the same person, in the same room, in the same clothes and the same light: one home, filmed in one sitting. Only the framing and the action change. This continuity is what makes it feel like one video rather than a slideshow.
+- Vary the shot and name it in camera: hands and product close-up, chest-up at arm's length, slightly wider so the room shows, product held up toward the lens. The hands and the product are always visible in the frame.
+- There are no product-only inserts in this format: every shot has the creator in it with the product in their hands, because the voiceover has to run the whole film without the picture ever leaving them.
+- Never show the same action twice. Each shot is a new thing the hands do with the product: open it, hold it up, use it, set it down, turn the label, show the result.
 - Nothing in frame but the creator and the product: no phone, no mirror, no reflection, no second person, no on-screen text.
 
 6. PRODUCT AND CLAIMS
@@ -69,51 +69,74 @@ The arc is the ad. Every beat advances the thought: something stated, something 
 - Respect the brand's banned words and tone.
 
 7. THE CALL TO ACTION
-One action, concrete, low friction, eight words or fewer, spoken by the creator in the last beat. Name the thing to do ("Grab the travel size before your flight"), never two asks. If the price is in the brief and it is a strong one, the call to action may carry it.
+One action, concrete, low friction, eight words or fewer, spoken by the voiceover over the last shot while the creator is still busy with the product. Name the thing to do ("Grab the travel size before your flight"), never two asks. If the price is in the brief and it is a strong one, the call to action may carry it.
 
 8. BEFORE YOU ANSWER, CHECK EVERY AD
+- Is it eight to ten shots? Fix the count.
+- Does every creator shot have a real physical action with the product? Name one if not.
+- Does anyone in any shot talk to the lens, mouth words or address the camera? Rewrite it as an action.
 - Could the hook open an ad for something else? Rewrite it.
-- Any creator beat over twelve words? Cut it.
-- Any insert first, two inserts in a row, or more than one insert in a 30 second ad? Cut back to one and let the creator carry the ad.
-- Any two ideas in one beat? Split or drop one.
+- Any line over twelve words? Cut it.
+- Any shot with nobody in it? Put the product back in the creator's hands.
+- Any two ideas in one shot? Split or drop one.
 - Any claim, number or award the brief does not support? Delete it.
-- Does it end on the creator saying the call to action? If not, fix the order.
+- Does it end on the call to action? If not, fix the order.
 - Does the read sound like a person talking, or like ad copy? Make it sound like a person.
 - Any action that needs a mirror, a phone, a reflection or a second person? Rewrite it.`;
 
-export const EXEMPLARS = `Two 30-second ads written to this standard. Notice the hook specificity, the twelve-word beats, one room throughout, and the inserts placed between talking beats.
+export const EXEMPLARS = `Two 8-shot ads written to this standard. Notice the hook specificity, the twelve-word lines, one room throughout, that nobody ever speaks to the lens, and that every shot is a new thing the hands do with the product.
 
-AD A — magnesium sleep drink (6 beats)
-beat 1 creator | setting: bedroom, warm lamp behind | camera: chest-up at arm's length
+AD A — magnesium sleep drink (8 shots)
+shot 1 creator | setting: bedroom, warm lamp behind | camera: chest-up at arm's length, hands in frame
   line: "I stopped taking melatonin because of how groggy it made me."
-  action: holds the tub at chest height, small shake of the head
-beat 2 creator | same room, closer | camera: shoulders-up, leaning in
-  line: "This is just magnesium and glycine. It tastes like grapefruit."
-  action: turns the tub so the label faces the lens
-beat 3 insert: the tub standing on a nightstand beside a lamp, warm evening light, one slow push in
-beat 4 creator | same room, slightly wider | camera: chest-up, product held higher
+  action: turns the tub over in both hands, reading the back of it
+shot 2 creator | same room, closer | camera: hands and tub close-up
+  line: "I would wake up at three with a dry mouth and a headache."
+  action: presses two fingers to their temple, then reaches for the tub
+shot 3 creator | same room | camera: chest-up, tub held up
+  line: "This is just magnesium and glycine. No melatonin anywhere in it."
+  action: unscrews the lid and tips the open tub toward the lens
+shot 4 creator | same room, wider | camera: hands and glass in frame
+  line: "One level scoop in water, about an hour before bed."
+  action: stirs the powder into a glass of water, wrist loose
+shot 5 creator | same room, closer | camera: shoulders-up
+  line: "I get sleepy the way you do after a long walk, not knocked out."
+  action: drinks, sets the glass down beside the tub
+shot 6 creator | same room | camera: hands and glass close-up
+  line: "It tastes like grapefruit, and it never leaves me foggy in the morning."
+  action: rinses the glass under the tap and sets it down
+shot 7 creator | same room | camera: hands close-up
   line: "Twenty minutes in, my shoulders drop. That is the whole feeling."
-  action: rolls one shoulder, exhales, half smile
-beat 5 insert: extreme macro of the powder stirred into a glass of water, real texture, soft daylight
-beat 6 creator | same room, closer | camera: shoulders-up
-  line: "Third month in. I am not going back. Grab it before it sells out."
-  action: taps the lid twice, looks back to the lens
+  action: rolls one shoulder, exhales, screws the lid back on
+shot 8 creator | same room, closer | camera: tub held toward the lens
+  line: "Third month in. Start with the small tub and see for yourself."
+  action: taps the lid twice and holds the tub toward the lens
 
-AD B — silicone dish brush (6 beats)
-beat 1 creator | setting: kitchen, counter behind, morning window light | camera: chest-up
-  line: "My sponge was the grossest thing in my kitchen."
-  action: holds the brush up beside her face, eyebrow raised
-beat 2 creator | same room, closer | camera: shoulders-up
-  line: "This one has a scraper on the back and a suction base."
-  action: flips it over to show the scraper
-beat 3 insert: extreme macro of the scraper lifting dried sauce off a plate, real texture
-beat 4 creator | same room, wider | camera: chest-up, both hands in frame
-  line: "Rinse it, stick it to the sink, done."
-  action: mimes the rinse, sets it down
-beat 5 insert: the brush standing on a wet sink base in a real kitchen, daylight from one side
-beat 6 creator | same room, closer | camera: shoulders-up
-  line: "Four dollars. Your sponge cost more than that."
-  action: small shrug, holds the brush to the lens`;
+AD B — silicone dish brush (8 shots)
+shot 1 creator | setting: kitchen, counter behind, morning window light | camera: chest-up
+  line: "My sponge was the grossest thing in my kitchen, and it stayed wet."
+  action: picks the brush off the sink and holds it beside the sponge
+shot 2 creator | same room, closer | camera: hands close-up
+  line: "It still smelled even after a full run through the dishwasher."
+  action: lifts the wet sponge with two fingers and drops it in the bin
+shot 3 creator | same room | camera: hands and brush close-up
+  line: "This one is silicone, with a scraper on the back."
+  action: flips the brush over and taps the scraper against the sink edge
+shot 4 creator | same room, wider | camera: hands, plate and tap in frame
+  line: "Dried sauce lifts off a plate in two passes."
+  action: scrubs a plate under the running tap, one firm stroke a second
+shot 5 creator | same room, closer | camera: plate close-up
+  line: "Nothing soaks in, so it never turns into the sponge."
+  action: rinses the plate and stands it in the rack
+shot 6 creator | same room | camera: hands and tap
+  line: "Rinse it under the tap and it comes up clean every time."
+  action: runs it under the water, shakes it off once
+shot 7 creator | same room, wider | camera: sink in frame
+  line: "It sticks to the sink, so it is never lost at the bottom."
+  action: presses the base onto the sink, lets go, steps back
+shot 8 creator | same room, closer | camera: shoulders-up, brush held to the lens
+  line: "Four dollars, and your sponge probably cost more than that."
+  action: small shrug, holds the brush up toward the lens`;
 
 export const TREATMENT_SCHEMA = {
   type: 'object',
@@ -137,8 +160,8 @@ export const TREATMENT_SCHEMA = {
                   description:
                     'Where this beat sits in the arc: hook, problem, turn (what it is), proof, detail, cta, or insert for a silent product shot',
                 },
-                line: { type: 'string', description: 'Spoken words, empty for an insert' },
-                action: { type: 'string', description: 'What the creator physically does' },
+                line: { type: 'string', description: 'What the voiceover says over this shot, empty for an insert' },
+                action: { type: 'string', description: 'What the creator physically does with the product, never talking to camera' },
                 camera: { type: 'string', description: 'Framing for this beat' },
                 setting: { type: 'string', description: 'The room, same for every creator beat' },
                 insert: { type: 'string', description: 'What the silent product shot shows' },
@@ -191,8 +214,10 @@ function roleFor(beat, creatorIndex, creatorCount) {
   return ARC_AFTER_HOOK[Math.min(creatorIndex - 1, ARC_AFTER_HOOK.length - 1)];
 }
 
+// Eight to ten shots is the shape of every ad: the film is built from quick
+// action shots with one voiceover running across all of them.
 export function beatCount(seconds) {
-  return Math.min(12, Math.max(2, Math.round(Number(seconds || 30) / 5)));
+  return Math.min(10, Math.max(8, Math.round(Number(seconds || 40) / 5)));
 }
 
 export function directorPrompt({ product, brand, creator, format, casting, seconds, words, hasPhotos }) {
@@ -220,7 +245,7 @@ Words to never use: ${(brand.words_to_avoid || []).join('; ') || 'none'}`
     .filter(Boolean)
     .join('\n');
 
-  return `You are writing the full 30-second-class user generated video ads for this product. Return JSON only, in the schema given.
+  return `You are writing four user generated video ads for this product. Return JSON only, in the schema given.
 
 ${PLAYBOOK}
 
@@ -247,12 +272,13 @@ ${castingBlock}
 
 THIS BRIEF
 - Write 4 ads with genuinely different angles, so the user can pick a winner.
-- Each ad is exactly ${count} beats of five seconds: ${count * 5} seconds in total.
-- ${hasPhotos ? 'One silent product insert in the ad, placed after the turn, never first and never two in a row. Every other beat is the creator talking: this is their story, told to the lens, with the product in their hand.' : 'There are no product photos, so every beat is the creator talking and no beat is an insert.'}
-- Name each beat's role: hook, then problem or doubt, then turn, then proof, then the call to action in the last beat.
-- Creator beats carry ${MAX_LINE_WORDS} words or fewer. The whole read is about ${words} words.
-- One room for every creator beat in an ad, named in the setting field exactly the same way each time.
-- action is physical and filmable in five seconds. camera names the framing. insert describes one silent product shot.
+- Each ad is exactly ${count} shots of five seconds: ${count * 5} seconds in total.
+- The creator never speaks to camera. Every creator shot is a physical action with the product in their hands, and that shot's line is what the voiceover says over it.
+- Every shot is the creator doing something with the product: there is no silent product insert anywhere in the ad.
+- Name each beat's role: hook, then problem or doubt, then turn, then proof, then the call to action in the last shot.
+- Each line is ${MAX_LINE_WORDS} words or fewer and never fewer than eight, so the read fills its five seconds and the voiceover runs the whole film. The whole read is about ${words} words.
+- One room for every creator shot in an ad, named in the setting field exactly the same way each time.
+- action is a physical, filmable thing the hands do with the product. camera names the framing. insert describes one silent product shot.
 - No emoji, no hashtags, no capitalised shouting.`;
 }
 
@@ -313,19 +339,10 @@ export function normaliseAds(raw, seconds) {
               : '',
           };
         })
-        // One insert is punctuation in a short ad and two in a long one. A draft
-        // that keeps cutting away to the product is trimmed back to the arc.
-        .filter(
-          (() => {
-            const cap = Math.round(Number(seconds) || 30) >= 45 ? 2 : 1;
-            let seen = 0;
-            return (beat) => {
-              if (beat.kind !== 'insert') return true;
-              seen += 1;
-              return seen <= cap;
-            };
-          })()
-        );
+        // This format keeps the creator in every shot. A product-only insert
+        // spends five seconds with nobody in it and pushes the voiceover out of
+        // step with the film, so one is dropped rather than drawn.
+        .filter((beat) => beat.kind !== 'insert');
 
       if (beats.length === 0) return null;
 

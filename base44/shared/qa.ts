@@ -196,6 +196,7 @@ export async function inspectClip({
   line,
   note,
   request,
+  expectSound = true,
   waitMs = 15000,
 }) {
   // The metadata endpoint answers with measurements, not a media URL, so it is
@@ -222,7 +223,7 @@ export async function inspectClip({
 
   const problems = [];
   if (duration <= 0) problems.push('the clip has no video track');
-  if (!media.audio) problems.push('the clip came back silent');
+  if (!media.audio && expectSound) problems.push('the clip came back silent');
   if (width > 0 && height > 0 && height <= width) problems.push('the frame is not vertical');
 
   const frames = [media.start_frame_url, media.end_frame_url].filter(Boolean);

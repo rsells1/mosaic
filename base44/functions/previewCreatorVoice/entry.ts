@@ -1,7 +1,7 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { MODELS } from '../../shared/models.ts';
 import { falRun, storeFile } from '../../shared/fal.ts';
-import { voiceCost } from '../../shared/render.ts';
+import { voiceCost, voiceFor } from '../../shared/render.ts';
 
 // About five seconds of speech in the creator's own voice.
 function sampleLine(creator) {
@@ -41,7 +41,7 @@ export default async function (req) {
         MODELS.voice.id,
         {
           text: line,
-          voice: creator.voice_id || 'Rachel',
+          voice: voiceFor(creator),
           stability: ENERGY_STABILITY[data.energy] ?? ENERGY_STABILITY.natural,
           similarity_boost: 0.8,
           output_format: 'mp3_44100_128',
@@ -64,7 +64,7 @@ export default async function (req) {
       MODELS.voice.id,
       {
         text,
-        voice: creator.voice_id || 'Rachel',
+        voice: voiceFor(creator),
         stability: 0.45,
         similarity_boost: 0.8,
         output_format: 'mp3_44100_128',

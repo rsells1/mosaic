@@ -55,7 +55,7 @@ export function ugcFramePrompt({
     benefits ? `What it does: ${benefits}.` : '',
     hook ? `The energy of the moment, do not render these words: ${hook}.` : '',
     `Brand feel: ${tone}.`,
-    'Chest-up framing, camera slightly above eye level, they are mid-sentence looking straight into the lens, mouth relaxed and open, natural blink, real skin texture.',
+    'Camera slightly above eye level, they are caught mid-action with the product, hands busy, eyes on what their hands are doing or a natural glance to the lens, mouth relaxed and closed because they are not speaking, real skin texture.',
     environment
       ? `Setting: ${environment}. Slightly imperfect and candid, not a studio.`
       : CAST_SETTINGS[setting] || HOME_SETTING,

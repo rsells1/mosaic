@@ -144,7 +144,7 @@ export default function StepVideos({ project }) {
         : `Your ${jobs.length || 4} ads are being written`;
 
   const blurb = directed > 0
-    ? 'Each ad is written beat by beat first: what the creator says, what they do, and the silent product inserts in between. Edit anything you want, approve it, and the scenes are drawn from your version.'
+    ? 'Each ad is written shot by shot first: what the creator does with the product, and the words the voiceover says over it. Edit anything you want, approve it, and the shots are drawn from your version.'
     : storyboarded > 0
       ? 'Every ad is drawn scene by scene first. Redraw anything you want changed, then build the video: the cuts are filmed from these scenes and stitched into one file.'
       : 'Each ad is written first, then drawn scene by scene, then filmed cut by cut and stitched into one 9:16 video. You can leave this page — the work keeps going.';

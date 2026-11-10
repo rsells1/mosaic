@@ -8,7 +8,7 @@ import { useToast } from '@/components/ui/use-toast';
 import Btn from '@/components/Btn';
 
 const SCENE_LABELS = {
-  talking_head: 'Creator on camera',
+  talking_head: 'Creator action',
   broll: 'B-roll',
   text_card: 'Text card',
 };

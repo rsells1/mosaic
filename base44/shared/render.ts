@@ -10,8 +10,23 @@ export function voiceCost(chars) {
   return round((chars / 1000) * MODELS.voice.usd_per_1k_chars);
 }
 
-export function performanceCost(seconds = MODELS.performance.seconds) {
-  return round(seconds * MODELS.performance.usd_per_sec);
+// How steady the voice stays for each Energy setting. Lower is more animated.
+const VOICE_STABILITY = { calm: 0.7, natural: 0.45, hype: 0.25 };
+
+// The voices this model will actually speak. A creator carrying a name it does
+// not know would otherwise leave the ad with no voice at all, so anything else
+// falls back to a default of the same character.
+const VOICES = [
+  'Aria', 'Roger', 'Sarah', 'Laura', 'Charlie', 'George', 'Callum', 'River',
+  'Liam', 'Charlotte', 'Alice', 'Matilda', 'Will', 'Jessica', 'Eric', 'Chris',
+  'Brian', 'Daniel', 'Lily', 'Bill',
+];
+
+export function voiceFor(creator) {
+  const wanted = String(creator?.voice_id || '').trim().toLowerCase();
+  const known = VOICES.find((name) => name.toLowerCase() === wanted);
+  if (known) return known;
+  return creator?.gender === 'man' ? 'Brian' : 'Aria';
 }
 
 export function brollCost(seconds = MODELS.broll.seconds) {
@@ -59,43 +74,25 @@ export function splitLine(text, lengths) {
   return parts;
 }
 
-const DELIVERY = {
-  calm: 'Their delivery is calm and unhurried, with an even pace. ',
-  hype: 'Their delivery is high energy and upbeat, with a quick pace and big expression. ',
-};
-
-// One scene, performed. The clip carries its own voice: the model speaks the
-// scene's own words and lip-syncs them in the same pass, so every scene of the
-// ad is a real talking cut and the merge joins them into one film.
-export function performancePrompt({ creator, product, casting, line, action, fixes, seconds, cut }) {
-  const energy = [
-    creator?.gender,
-    creator?.age_range ? `in their ${creator.age_range}` : '',
-    creator?.vibe,
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  const direction = String(casting?.direction || '').trim();
-  const length = Number(seconds) || MODELS.performance.seconds;
+// One shot, filmed silent. The approved picture comes to life around a single
+// physical action with the product; the words are a voiceover laid over the
+// whole film, so nothing is spoken inside the shot.
+export function motionPrompt({ product, action, fixes, seconds, cut }) {
+  const length = Number(seconds) || MODELS.broll.seconds;
   const title = product?.title ? `the ${product.title}` : 'the product';
-  const words = String(line || '').replace(/\s+/g, ' ').trim();
 
   return [
-    `TAKE: one continuous vertical 9:16 phone selfie clip, ${length} seconds, the scene in the start image coming to life.`,
+    `TAKE: one continuous vertical 9:16 phone clip, ${length} seconds, the scene in the start image coming to life.`,
     'WHO: the only person in the frame is the person in the start image — the same face, hair, skin tone, body and clothes. Do not restyle, beautify, slim, age or replace them. No second person, no reflection, no duplicate of them.',
-    `PROP: ${title} stays in their hand exactly as in the start image — same shape, packaging, printing, colours and proportions. Never redraw, rewrite, add, crop or invent any text, label or logo on it.`,
+    `PROP: ${title} stays in their hands exactly as in the start image — same shape, packaging, printing, colours and proportions. Never redraw, rewrite, add, crop or invent any text, label or logo on it.`,
     'WHERE: the same room, the same background and the same light as the start image. Do not move them somewhere else and do not change the set.',
-    words
-      ? `THE LINE, spoken once, word for word, in their own natural voice: "${words}"`
-      : 'They speak straight to the lens as if halfway through a thought.',
-    `PERFORMANCE: ${energy ? `${energy} energy. ` : ''}${DELIVERY[casting?.energy] || ''}They talk to the lens the way someone sends a video to a friend: unscripted, warm, small hand gestures, real blinks. Their lips must land on the words, in time, with no garbled speech and no added lines.`,
-    direction ? `STAGE DIRECTION: ${direction}.` : '',
-    action ? `WHAT THEY DO: ${action}.` : '',
-    'CAMERA: one unbroken handheld take, chest-up, natural micro-shake, no cuts, no zoom, no pan, no camera move.',
-    'SOUND: their voice only, clean and close as if recorded on the phone, no music, no effects, no second voice.',
+    action
+      ? `WHAT THEY DO: ${action}.`
+      : `WHAT THEY DO: they handle ${title} naturally, hands busy, small real movements.`,
+    'THEY DO NOT SPEAK: mouth closed, no talking to camera, no lip movement, no mouthing words. The clip carries no voice and no sound.',
+    'CAMERA: one unbroken handheld take, natural micro-shake, no cuts, no zoom, no pan, no camera move.',
     cut && cut.total > 1
-      ? `CONTINUITY: this is cut ${cut.index} of ${cut.total} of one ad, filmed minutes apart. The same creator, the same clothes, the same product and the same energy as the other cuts, so the merge joins without a jump in look.`
+      ? `CONTINUITY: this is shot ${cut.index} of ${cut.total} of one ad. The same creator, the same clothes, the same product and the same room, so the cuts join without a jump in look.`
       : '',
     fixes?.length ? `FIX FROM THE LAST TAKE: ${fixes.join('; ')}.` : '',
     'NEVER: no on-screen text, captions, subtitles, stickers, watermark, app interface, phone, phone case, selfie stick or mirror; no extra product or prop; nothing printed on the product changes.',
@@ -106,6 +103,7 @@ export function performancePrompt({ creator, product, casting, line, action, fix
 
 const PHASE = {
   storyboard: { status: 'rendering_still', progress: 8, label: 'Planning the scenes', next: 'storyboard' },
+  voicing: { status: 'voicing', progress: 34, label: 'Recording the voiceover', next: 'takes' },
   takes: { status: 'rendering_creator', progress: 42, label: 'Filming the scenes', next: 'assemble' },
   assemble: { status: 'assembling', progress: 92, label: 'Merging the cut', next: 'done' },
 };
@@ -384,13 +382,68 @@ export async function advanceRender({ client, db, job, script, creator, product,
   }
 
   // --- The scenes -----------------------------------------------------------
-  // Each approved scene is filmed from its own picture, speaking its own part
-  // of the script, and the whole list is merged into one file.
+  // Each approved scene is filmed from its own picture as one silent take of one
+  // action, and the whole list is merged into one film.
   if (render.step === 'takes') {
     const shots = Array.isArray(render.shots) ? render.shots : [];
     if (shots.length === 0) {
       render.step = 'storyboard';
       return save('storyboard');
+    }
+
+    // --- The read -----------------------------------------------------------
+    // The whole script is spoken once, in the creator's own voice, as one
+    // continuous voiceover. It is made before the clips, because the cut is
+    // silent and this is the track the film is played over.
+    if (!render.voice_url && !render.voiceless) {
+      const text =
+        voiceScript(script) ||
+        shots
+          .map((shot) => String(shot.line || '').trim())
+          .filter(Boolean)
+          .join(' ');
+
+      if (!text) {
+        render.voiceless = true;
+      } else if (render.pending?.kind === 'voice') {
+        let spoken = null;
+        try {
+          spoken = await falPoll(render.pending.request, listen(6000));
+        } catch (error) {
+          render.voiceless = true;
+        }
+
+        if (spoken?.pending) {
+          render.pending = { kind: 'voice', request: spoken.pending };
+          return save('voicing');
+        }
+
+        if (spoken?.url) {
+          render.voice_url = await storeFile(client, spoken.url, `${job.id}-voice`);
+          spend(voiceCost(text.length));
+        } else if (spoken) {
+          // The read came back empty: the film is finished without it instead of
+          // paying for another attempt on every tick.
+          render.voiceless = true;
+        }
+        render.pending = null;
+      } else {
+        try {
+          const request = await falSubmit(MODELS.voice.id, {
+            text,
+            voice: voiceFor(creator),
+            stability: VOICE_STABILITY[casting?.energy] ?? VOICE_STABILITY.natural,
+            similarity_boost: 0.8,
+            output_format: 'mp3_44100_128',
+          });
+          render.pending = { kind: 'voice', request };
+        } catch (error) {
+          // A voice that will not run is no reason to hold the film back: the
+          // ad lands silent rather than not at all.
+          render.voiceless = true;
+        }
+        return save('voicing');
+      }
     }
 
     // The whole read is shared across the talking scenes, in order, so between
@@ -435,16 +488,16 @@ export async function advanceRender({ client, db, job, script, creator, product,
     // A cut the provider will not take is given up on rather than held against
     // the whole ad: a product insert is dropped, and a talking cut falls back to
     // a moving clip of its own picture.
+    // A shot the provider will not take is given up on rather than held against
+    // the whole ad: the cut is dropped and the film is joined from the rest.
     const giveUp = (shot) => {
-      if (shot.kind === 'broll') {
+      shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
+      if (shot.clip_tries >= 2) {
         shot.phase = 'done';
         shot.clip_url = '';
         shot.skipped = true;
-        render.broll_skipped = true;
-        return;
+        if (shot.kind === 'broll') render.broll_skipped = true;
       }
-      shot.clip_tries = (Number(shot.clip_tries) || 0) + 1;
-      if (shot.clip_tries >= 2) shot.muted = true;
     };
 
     // 1. Every cut that has not been asked for yet is started now, so the whole
@@ -461,40 +514,22 @@ export async function advanceRender({ client, db, job, script, creator, product,
       }
 
       try {
-        if (shot.kind === 'creator' && !shot.muted) {
-          shot.req = await falSubmit(MODELS.performance.id, {
-            prompt: performancePrompt({
-              creator,
-              product,
-              line: shot.line,
-              action: shot.action || '',
-              casting,
-              seconds: shot.seconds,
-              fixes: shot.clip_issues || [],
-              cut: { index: index + 1, total: shots.length },
-            }),
-            image_url: shot.frame_url,
-            duration: String(shot.seconds || MODELS.performance.seconds),
-            generate_audio: true,
-          });
-          shot.req_name = `${job.id}-cut-${index + 1}`;
-        } else if (shot.kind === 'creator') {
-          // The talking model refused this cut twice: it becomes a moving clip of
-          // its own picture, so the ad still lands with all of its cuts.
-          render.performance_fell_back = true;
-          shot.req = await falSubmit(MODELS.broll.turbo.id, {
-            image_url: shot.frame_url,
-            prompt:
-              'Subtle natural motion only: the person breathes, blinks and holds the product steady to camera. Handheld phone camera, no camera moves.',
-          });
-          shot.req_name = `${job.id}-motion-${index + 1}`;
-        } else {
-          shot.req = await falSubmit(MODELS.broll.turbo.id, {
-            image_url: shot.photo,
-            prompt: shot.prompt,
-          });
-          shot.req_name = `${job.id}-broll-${index + 1}`;
-        }
+        // Every shot is one silent take of one action: an action shot of the
+        // creator, or a product insert. Nobody speaks in the clip.
+        shot.req = await falSubmit(MODELS.broll.turbo.id, {
+          image_url: shot.kind === 'creator' ? shot.frame_url : shot.photo,
+          prompt:
+            shot.kind === 'creator'
+              ? motionPrompt({
+                  product,
+                  action: shot.action || '',
+                  seconds: shot.seconds,
+                  fixes: shot.clip_issues || [],
+                  cut: { index: index + 1, total: shots.length },
+                })
+              : shot.prompt,
+        });
+        shot.req_name = `${job.id}-${shot.kind === 'creator' ? 'cut' : 'broll'}-${index + 1}`;
       } catch (error) {
         giveUp(shot);
       }
@@ -519,13 +554,12 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
           shot.clip_url = await storeFile(client, polled.url, shot.req_name);
           shot.req = null;
+          spend(brollCost(shot.seconds || MODELS.broll.seconds));
 
-          if (shot.kind === 'broll' || shot.muted) {
+          if (shot.kind === 'broll') {
             shot.phase = 'done';
-            spend(brollCost(shot.seconds || MODELS.broll.seconds));
           } else {
             shot.clip_ok = false;
-            spend(performanceCost(shot.seconds || MODELS.performance.seconds));
           }
         })
     );
@@ -534,9 +568,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
     //    the same person and product as the scene it was animated from.
     await Promise.all(
       shots
-        .filter(
-          (shot) => shot.kind === 'creator' && !shot.muted && shot.clip_url && !shot.clip_ok
-        )
+        .filter((shot) => shot.kind === 'creator' && shot.clip_url && !shot.clip_ok)
         .map(async (shot) => {
           const out = await inspectClip({
             client,
@@ -548,6 +580,8 @@ export async function advanceRender({ client, db, job, script, creator, product,
                 ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
                 : '',
             request: shot.check_req || null,
+            // The cut is silent by design: the voiceover is laid over it later.
+            expectSound: false,
             waitMs: listen(4000),
           });
 
@@ -717,6 +751,41 @@ export async function advanceRender({ client, db, job, script, creator, product,
         render.pending = null;
         final = render.final_url;
       }
+    }
+  }
+
+  // The read on top of the cut: the whole voiceover laid over the finished film,
+  // so what the user watches is a silent film and one continuous read.
+  if (final && render.voice_url && !render.scored && !render.voice_skipped) {
+    let scored = null;
+    try {
+      scored =
+        render.pending?.kind === 'sound'
+          ? await falPoll(render.pending.request, budget())
+          : await falRun(
+              MODELS.audioMerge.id,
+              { video_url: final, audio_url: render.voice_url },
+              budget()
+            );
+    } catch (error) {
+      render.voice_skipped = true;
+      render.pending = null;
+    }
+
+    if (scored?.pending) {
+      render.pending = { kind: 'sound', request: scored.pending };
+      return save('assemble');
+    }
+
+    if (scored?.url) {
+      final = await storeFile(client, scored.url, `${job.id}-sound`);
+      render.scored = true;
+      render.pending = null;
+    } else if (scored) {
+      // The mix came back empty: the film ships without the read rather than
+      // stalling on a request that will never fill.
+      render.voice_skipped = true;
+      render.pending = null;
     }
   }
 

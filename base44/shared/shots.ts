@@ -36,6 +36,17 @@ const BROLL = [
     `the ${title} resting where it actually lives, soft daylight from one side, the camera drifting slowly past it`,
 ];
 
+// What the creator is doing with the product while the voiceover talks. Every
+// shot is a physical action: nobody speaks to the lens.
+const ACTIONS = [
+  'turns the product in both hands so the label reads to the lens',
+  'opens it and shows what is inside to the camera',
+  'uses it in the place it actually lives, then holds it up',
+  'works it between their hands, eyes on what their hands are doing',
+  'sets it down in front of them and taps it once',
+  'picks it up, uses it, and holds it toward the lens',
+];
+
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 export function cutSeconds(project) {
@@ -53,7 +64,9 @@ export function buildShotPlan({ product, target, setting }) {
   const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
   const title = product?.title || 'the product';
 
-  const count = clamp(Math.round(total / SCENE_SECONDS), 2, 12);
+  // Eight to ten shots is the shape of the ad, whatever its target length: the
+  // voiceover runs the whole film and the picture keeps changing under it.
+  const count = clamp(Math.round(total / SCENE_SECONDS), 8, 10);
   // The ad is the creator talking and the product already in their hand, so a
   // silent insert is punctuation: one in the middle of the film, a second only
   // in a long ad, and never the opening or the closing beat.
@@ -100,6 +113,7 @@ export function buildShotPlan({ product, target, setting }) {
         take === 0 ? '' : ENVIRONMENTS[(take + ENVIRONMENTS.length - 1) % ENVIRONMENTS.length],
       framing: FRAMING[take % FRAMING.length],
       seconds: SCENE_SECONDS,
+      action: ACTIONS[take % ACTIONS.length],
       line: '',
       phase: 'clip',
     };

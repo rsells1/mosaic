@@ -38,23 +38,14 @@ export const MODELS = {
     usd_per_image: 0.04,
     image_size: 'portrait_16_9',
   },
-  // Library voice samples only. Ads never use this: the performance model
-  // speaks the line itself.
+  // The voiceover: the whole read, spoken once in the creator's own voice and
+  // laid over the finished film. Also used for the library voice samples.
   voice: {
     id: 'fal-ai/elevenlabs/tts/eleven-v4-turbo',
     usd_per_1k_chars: 0.04,
   },
-  // The performance: Kling O3 animates the approved scene photo, speaks the line
-  // in the same pass and lip-syncs it. It is a fifth of the price of the model it
-  // replaces and comes back far quicker, which is what keeps an ad to minutes
-  // rather than an hour.
-  performance: {
-    id: 'fal-ai/kling-video/o3/standard/image-to-video',
-    usd_per_sec: 0.112,
-    seconds: 5,
-    // Image-to-video always keeps the start frame's own shape.
-    aspect_ratio: 'auto',
-  },
+  // Every shot, creator or product, is filmed silently from its own drawn frame:
+  // nothing is spoken on camera, so no model is paid to speak or lip-sync.
   // Reads a finished clip back: real duration, frame size, whether it carries
   // sound at all, and its first and last frame for the review.
   inspect: { id: 'fal-ai/ffmpeg-api/metadata' },
@@ -65,6 +56,8 @@ export const MODELS = {
     seconds: 5,
   },
   merge: { id: 'fal-ai/ffmpeg-api/merge-videos' },
+  // Lays the finished voiceover over the finished cut.
+  audioMerge: { id: 'fal-ai/ffmpeg-api/merge-audio-video' },
 };
 
 export const ASPECT = 'portrait_16_9';
