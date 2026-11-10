@@ -26,6 +26,10 @@ export default function Create() {
   const [project, setProject] = useState(null);
   const [scripts, setScripts] = useState([]);
   const [seconds, setSeconds] = useState(30);
+  // A reference clip picked in the UGC library: /create?template=<id>
+  const [templateId, setTemplateId] = useState(
+    () => new URLSearchParams(window.location.search).get('template') || ''
+  );
 
   // /create?image=<image ad> starts a video project from a picture already made.
   const [imageAdId] = useState(
@@ -104,6 +108,8 @@ export default function Create() {
             product={product}
             format={format}
             creatorId={creatorId}
+            templateId={templateId}
+            onTemplate={setTemplateId}
             accent={accent}
             casting={casting}
             onCasting={(patch) => setCasting((prev) => ({ ...prev, ...patch }))}

@@ -24,6 +24,7 @@ export default async function (req) {
     const patch = {};
     if (data.casting) patch.casting = readCasting(data.casting);
     if (data.target_seconds) patch.target_seconds = readSeconds(data.target_seconds);
+    if (typeof data.template_id === 'string') patch.template_id = data.template_id;
     if (Object.keys(patch).length > 0) {
       Object.assign(project, patch);
       await db.Project.update(projectId, patch);
@@ -48,6 +49,11 @@ export default async function (req) {
 
     const product = project.product_id
       ? await db.Product.get(project.product_id).catch(() => null)
+      : null;
+
+    // A reference clip the ad follows, when the user picked one.
+    const template = project.template_id
+      ? await db.UgcTemplate.get(project.template_id).catch(() => null)
       : null;
 
     // Every ad starts on its direction: the beat sheet the director wrote, with
@@ -76,6 +82,9 @@ export default async function (req) {
             angle: script.angle || '',
             shots,
             cost_usd: 0,
+            template_id: template?.id || '',
+            template_url: template?.video_url || '',
+            template_seconds: Number(template?.duration_s) || 0,
             frame_url: frame,
             image_url: frame,
             frame_source: frame ? 'image' : '',

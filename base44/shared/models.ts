@@ -55,6 +55,16 @@ export const MODELS = {
     fallback: { id: 'minimax/h3-max/image-to-video', usd_per_sec: 0.04 },
     seconds: 5,
   },
+  // Reference-cut ads: a real UGC clip the model follows for camera, pacing and
+  // hand actions, restaged with our AI creator and our product. The only model
+  // here that reads a video as direction instead of a start frame.
+  template: {
+    id: 'kling/v4/reference-to-video',
+    // 720p, billed on the reference length plus the length it writes.
+    usd_per_sec: 0.094,
+    max_seconds: 30,
+    min_seconds: 3,
+  },
   merge: { id: 'fal-ai/ffmpeg-api/merge-videos' },
   // Lays the finished voiceover over the finished cut.
   audioMerge: { id: 'fal-ai/ffmpeg-api/merge-audio-video' },

@@ -17,6 +17,7 @@ import ProjectDetail from '@/pages/ProjectDetail';
 import Credits from '@/pages/Credits';
 import Settings from '@/pages/Settings';
 import Creators from '@/pages/Creators';
+import Templates from '@/pages/Templates';
 import BrandKits from '@/pages/BrandKits';
 import Library from '@/pages/Library';
 import Billing from '@/pages/Billing';
@@ -58,6 +59,7 @@ const AuthenticatedApp = () => {
         <Route path="/create" element={<Create />} />
         <Route path="/create/image" element={<CreateImage />} />
         <Route path="/creators" element={<Creators />} />
+        <Route path="/templates" element={<Templates />} />
         <Route path="/brand-kits" element={<BrandKits />} />
         <Route path="/library" element={<Library />} />
         <Route path="/billing" element={<Billing />} />

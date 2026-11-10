@@ -1,0 +1,68 @@
+{
+  "name": "UgcTemplate",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Name"
+    },
+    "niche": {
+      "type": "string",
+      "title": "Niche"
+    },
+    "direction": {
+      "type": "string",
+      "title": "What happens in the clip",
+      "description": "One line describing the performance: what the person does with the product and how the camera behaves"
+    },
+    "script_hint": {
+      "type": "string",
+      "title": "Hook line in the clip",
+      "description": "What the original creator says, kept only as a note about the beat structure"
+    },
+    "video_url": {
+      "type": "string",
+      "title": "Reference clip",
+      "description": "The 9:16 clip the video model follows: same camera, pacing and hand actions"
+    },
+    "source_url": {
+      "type": "string",
+      "title": "Original clip"
+    },
+    "poster_url": {
+      "type": "string",
+      "title": "Poster"
+    },
+    "duration_s": {
+      "type": "number",
+      "title": "Length (seconds)"
+    },
+    "active": {
+      "type": "boolean",
+      "default": true,
+      "title": "Active"
+    }
+  },
+  "required": [
+    "name",
+    "video_url"
+  ],
+  "rls": {
+    "read": {},
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "admin"
+      }
+    },
+    "delete": {
+      "user_condition": {
+        "role": "admin"
+      }
+    }
+  }
+}

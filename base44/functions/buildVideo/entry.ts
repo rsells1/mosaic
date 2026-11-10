@@ -59,16 +59,20 @@ export default async function (req) {
           };
         });
 
+        // An ad following a reference clip needs no storyboard: the clip is the
+        // direction, so the next step restages it with the creator and product.
+        const following = Boolean(job.render.template_url);
+
         built.push(
           await db.VideoJob.update(job.id, {
-            status: 'rendering_still',
-            progress: 6,
-            current_step_label: 'Drawing the scenes',
+            status: following ? 'rendering_creator' : 'rendering_still',
+            progress: following ? 30 : 6,
+            current_step_label: following ? 'Following your reference clip' : 'Drawing the scenes',
             error_message: '',
             render: {
               ...job.render,
               shots,
-              step: 'storyboard',
+              step: following ? 'template' : 'storyboard',
               directed: true,
               approved: true,
               pending: null,

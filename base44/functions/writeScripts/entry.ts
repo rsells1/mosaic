@@ -63,6 +63,7 @@ export default async function (req) {
       frame_url: imageAd?.image_url || '',
       status: 'draft',
       casting,
+      template_id: String(data.template_id || ''),
     });
 
     const brand = product.brand_id

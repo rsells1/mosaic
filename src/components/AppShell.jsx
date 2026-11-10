@@ -33,6 +33,9 @@ export default function AppShell() {
             <NavLink to="/creators" className={navClass}>
               Creators
             </NavLink>
+            <NavLink to="/templates" className={navClass}>
+              UGC library
+            </NavLink>
             <NavLink to="/brand-kits" className={navClass}>
               Brand kits
             </NavLink>

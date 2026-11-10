@@ -32,6 +32,11 @@
       "type": "string",
       "title": "Creator"
     },
+    "template_id": {
+      "type": "string",
+      "title": "Reference clip",
+      "description": "The real UGC clip the video model follows for camera, pacing and hand actions"
+    },
     "aspect_ratio": {
       "type": "string",
       "default": "9:16",

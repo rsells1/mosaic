@@ -32,6 +32,12 @@ export async function toggleFavorite(creatorId, isFavorite) {
   return true;
 }
 
+export async function fetchTemplates({ limit = 40 } = {}) {
+  return listOf(
+    await base44.entities.UgcTemplate.filter({ active: true }, { sort: 'created_date', limit })
+  );
+}
+
 export async function fetchBrands() {
   return listOf(await base44.entities.Brand.list({ sort: '-created_date', limit: 50 }));
 }

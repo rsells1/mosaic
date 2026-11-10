@@ -3,6 +3,7 @@ import { falPoll, falRun, falSubmit, storeFile } from './fal.ts';
 import { cleanPackShot, ugcFrameRequest } from './imagery.ts';
 import { inspectClip } from './qa.ts';
 import { buildShotPlan } from './shots.ts';
+import { templateRequest, templateSeconds } from './templates.ts';
 
 const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 
@@ -379,6 +380,71 @@ export async function advanceRender({ client, db, job, script, creator, product,
       progress: Math.round(8 + (ready / Math.max(1, total)) * 20),
       current_step_label: `${ready} of ${total} scenes drawn`,
     });
+  }
+
+  // --- Following a reference clip -------------------------------------------
+  // A template is a real UGC clip the model follows: its camera, its pacing and
+  // its hand actions are the direction, and our creator and our product are put
+  // inside it. One clip carries the whole ad, so there is no board to approve and
+  // nothing to cut together.
+  if (render.template_url && !render.template_clip && !render.template_skipped) {
+    const seconds = templateSeconds(render.template_seconds || project?.target_seconds);
+    const request = templateRequest({
+      template: { video_url: render.template_url, duration_s: render.template_seconds },
+      creator,
+      product,
+      seconds,
+      direction: casting?.direction || '',
+    });
+
+    let made = null;
+    try {
+      made =
+        render.pending?.kind === 'template'
+          ? await falPoll(render.pending.request, budget())
+          : { pending: await falSubmit(request.model, request.input) };
+    } catch (error) {
+      // A clip the provider will not take does not end the ad: it is built from
+      // drawn scenes instead, on the next tick.
+      render.template_skipped = true;
+      render.pending = null;
+      render.step = 'storyboard';
+      return save('storyboard');
+    }
+
+    if (made.pending) {
+      render.pending = { kind: 'template', request: made.pending };
+      return db.VideoJob.update(job.id, {
+        render,
+        status: 'rendering_creator',
+        progress: 40,
+        current_step_label: 'Following your reference clip',
+      });
+    }
+
+    render.template_clip = await storeFile(client, made.url, `${job.id}-reference`);
+    render.pending = null;
+    spend(request.cost_usd);
+
+    if (!render.template_clip) {
+      render.template_skipped = true;
+      render.step = 'storyboard';
+      return save('storyboard');
+    }
+
+    // The ad is this one clip. The read is recorded over it in the next step.
+    render.shots = [
+      {
+        kind: 'creator',
+        phase: 'done',
+        clip_url: render.template_clip,
+        seconds,
+        line: '',
+        action: '',
+      },
+    ];
+    render.step = 'takes';
+    return save('takes');
   }
 
   // --- The scenes -----------------------------------------------------------
