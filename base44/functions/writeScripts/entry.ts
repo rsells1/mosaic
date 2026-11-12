@@ -11,6 +11,10 @@ import {
   normaliseAds,
 } from '../../shared/ugcDirector.ts';
 
+// The orchestration model: the director and its review pass both run on the
+// strongest reasoning model, because this pass decides the whole ad.
+const DIRECTOR_MODEL = 'claude_opus_5_5';
+
 function parseResult(result) {
   if (!result) return {};
   if (typeof result === 'string') {
@@ -87,6 +91,7 @@ export default async function (req) {
     const draft = parseResult(
       await base44.asServiceRole.integrations.Core.InvokeLLM({
         prompt,
+        model: DIRECTOR_MODEL,
         response_json_schema: TREATMENT_SCHEMA,
       })
     );
@@ -98,6 +103,7 @@ export default async function (req) {
       const critique = parseResult(
         await base44.asServiceRole.integrations.Core.InvokeLLM({
           prompt: criticPrompt(draft),
+          model: DIRECTOR_MODEL,
           response_json_schema: CRITIC_SCHEMA,
         })
       );
