@@ -30,7 +30,7 @@
     "scenes": {
       "type": "array",
       "title": "Beats",
-      "description": "The directed beat sheet: what is said, what the creator does, the room, and what each silent product insert shows",
+      "description": "The directed beat sheet, one line per shot: the words, whether the face is on camera for them, what the creator does, the room, and how it is framed",
       "items": {
         "type": "object",
         "properties": {
@@ -42,12 +42,19 @@
               "text_card"
             ]
           },
+          "face": {
+            "type": "boolean",
+            "title": "On camera",
+            "description": "The creator is speaking to the lens on this beat and is lip-synced to it. Only the hook, a punchline, the payoff reaction and the sign-off."
+          },
           "text": {
             "type": "string",
             "description": "The spoken line, or what the insert shows"
           },
           "duration_s": {
-            "type": "number"
+            "type": "number",
+            "title": "Length",
+            "description": "How long the line takes to say, which is how long the shot is"
           },
           "role": {
             "type": "string",
@@ -67,7 +74,7 @@
           "setting": {
             "type": "string",
             "title": "Setting",
-            "description": "The room, the same for every creator beat in the ad"
+            "description": "The room, the same for every beat in the ad"
           },
           "insert": {
             "type": "string",

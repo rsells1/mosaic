@@ -84,7 +84,7 @@ export default async function (req) {
       format,
       casting,
       seconds,
-      words: Math.round(beats * 12),
+      words: Math.round(seconds * 2.5),
       hasPhotos: photos.length > 0,
     });
 

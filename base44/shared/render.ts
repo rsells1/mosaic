@@ -34,6 +34,11 @@ export function brollCost(seconds = MODELS.broll.seconds) {
   return round(seconds * MODELS.broll.turbo.usd_per_sec);
 }
 
+// A lip-synced face beat is billed on the length of the clip it returns.
+export function avatarCost(seconds = MODELS.avatar.seconds) {
+  return round((Number(seconds) || MODELS.avatar.seconds) * MODELS.avatar.usd_per_sec);
+}
+
 export async function generatePortrait(client, prompt, name, waitMs = 25000) {
   const out = await falRun(
     MODELS.portrait.id,
@@ -102,11 +107,44 @@ export function motionPrompt({ product, action, fixes, seconds, cut }) {
     .join('\n');
 }
 
+// A face beat is the creator speaking to the lens, lip-synced to its own line.
+// The prompt only directs the performance around the words.
+export function avatarPrompt({ product, action, setting }) {
+  const title = product?.title ? `the ${product.title}` : 'the product';
+
+  return [
+    'Casual handheld iPhone selfie video, unedited and amateur: slight shake, natural autofocus.',
+    setting ? `WHERE: ${setting}, the same light and background as the photo.` : 'WHERE: the same room as the photo.',
+    'WHO: exactly the person in the photo — same face, hair, skin tone and clothes. Exactly two arms and two hands, each connecting to its own shoulder. No second person.',
+    `PROP: ${title} exactly as in the photo — same shape, packaging, printing and colours; nothing redrawn, added or cropped.`,
+    action
+      ? `WHAT THEY DO: ${action}, while they talk to the camera.`
+      : 'WHAT THEY DO: they hold it and talk straight to the lens, warm and conversational, like a voice note to a friend.',
+    'NEVER: no on-screen text, captions, watermark, app interface, phone in frame, mirror, or second person; nothing printed on the product changes.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+// How long a recorded line actually runs. The cut is timed from the file, never
+// from the word count, so the picture stays on the words.
+async function audioSeconds({ url, waitMs }) {
+  if (!url) return 0;
+  try {
+    const polled = await falPoll(await falSubmit(MODELS.inspect.id, { media_url: url }), waitMs);
+    if (polled.pending) return 0;
+    return Number(polled.data?.media?.duration) || 0;
+  } catch (error) {
+    return 0;
+  }
+}
+
 const PHASE = {
   storyboard: { status: 'rendering_still', progress: 8, label: 'Planning the scenes', next: 'storyboard' },
-  voicing: { status: 'voicing', progress: 34, label: 'Recording the voiceover', next: 'takes' },
-  takes: { status: 'rendering_creator', progress: 42, label: 'Filming the scenes', next: 'assemble' },
-  assemble: { status: 'assembling', progress: 92, label: 'Merging the cut', next: 'done' },
+  voicing: { status: 'voicing', progress: 34, label: 'Recording the lines', next: 'takes' },
+  takes: { status: 'rendering_creator', progress: 46, label: 'Filming the scenes', next: 'assemble' },
+  assemble: { status: 'assembling', progress: 88, label: 'Cutting the ad together', next: 'captions' },
+  captions: { status: 'uploading', progress: 96, label: 'Adding the captions', next: 'done' },
 };
 
 // Drives one job as far as the tick's time budget allows. Every finished file
@@ -457,70 +495,82 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return save('storyboard');
     }
 
-    // --- The read -----------------------------------------------------------
-    // The whole script is spoken once, in the creator's own voice, as one
-    // continuous voiceover. It is made before the clips, because the cut is
-    // silent and this is the track the film is played over.
-    if (!render.voice_url && !render.voiceless) {
-      const text =
-        voiceScript(script) ||
-        shots
-          .map((shot) => String(shot.line || '').trim())
-          .filter(Boolean)
-          .join(' ');
-
-      if (!text) {
-        render.voiceless = true;
-      } else if (render.pending?.kind === 'voice') {
-        let spoken = null;
-        try {
-          spoken = await falPoll(render.pending.request, listen(6000));
-        } catch (error) {
-          render.voiceless = true;
-        }
-
-        if (spoken?.pending) {
-          render.pending = { kind: 'voice', request: spoken.pending };
-          return save('voicing');
-        }
-
-        if (spoken?.url) {
-          render.voice_url = await storeFile(client, spoken.url, `${job.id}-voice`);
-          spend(voiceCost(text.length));
-        } else if (spoken) {
-          // The read came back empty: the film is finished without it instead of
-          // paying for another attempt on every tick.
-          render.voiceless = true;
-        }
-        render.pending = null;
-      } else {
-        try {
-          const request = await falSubmit(MODELS.voice.id, {
-            text,
-            voice: voiceFor(creator),
-            stability: VOICE_STABILITY[casting?.energy] ?? VOICE_STABILITY.natural,
-            similarity_boost: 0.8,
-            output_format: 'mp3_44100_128',
-          });
-          render.pending = { kind: 'voice', request };
-        } catch (error) {
-          // A voice that will not run is no reason to hold the film back: the
-          // ad lands silent rather than not at all.
-          render.voiceless = true;
-        }
-        return save('voicing');
-      }
-    }
-
-    // The whole read is shared across the talking scenes, in order, so between
-    // them the cuts say the entire script the writer returned for this length.
-    if (!render.spoken && !render.directed) {
+    // --- The lines -----------------------------------------------------------
+    // Every line is spoken on its own, in the same voice at the same setting, so
+    // each shot is cut to the exact length of the words it shows and a face beat
+    // can be lip-synced to its own line. The recordings are the timing of the ad.
+    // A plan built here (an image the user brought, a project with no direction)
+    // carries no lines of its own, so the script's read is spread across its shots.
+    if (!shots.some((shot) => shot.kind === 'creator' && String(shot.line || '').trim())) {
       const talking = shots.filter((shot) => shot.kind === 'creator');
       const parts = splitLine(voiceScript(script), talking.map((shot) => shot.seconds));
       talking.forEach((shot, index) => {
-        shot.line = parts[index] || shot.line || '';
+        shot.line = parts[index] || '';
       });
-      render.spoken = true;
+    }
+
+    const lines = shots.filter((shot) => shot.kind === 'creator' && String(shot.line || '').trim());
+
+    for (const shot of lines) {
+      if (shot.audio_url || shot.voice_dead || shot.voice_req) continue;
+
+      const text = String(shot.line || '').trim();
+      try {
+        shot.voice_req = await falSubmit(MODELS.voice.id, {
+          text,
+          voice: voiceFor(creator),
+          stability: VOICE_STABILITY[casting?.energy] ?? VOICE_STABILITY.natural,
+          similarity_boost: 0.8,
+          output_format: 'mp3_44100_128',
+        });
+        shot.voice_name = `${job.id}-line-${shots.indexOf(shot) + 1}`;
+        shot.voice_text = text;
+      } catch (error) {
+        // A line the voice will not speak is dropped from the read rather than
+        // holding the whole ad back.
+        shot.voice_dead = true;
+      }
+    }
+
+    await Promise.all(
+      lines
+        .filter((shot) => shot.voice_req && !shot.audio_url)
+        .map(async (shot) => {
+          let polled;
+          try {
+            polled = await falPoll(shot.voice_req, listen(5000));
+          } catch (error) {
+            shot.voice_req = null;
+            shot.voice_tries = (Number(shot.voice_tries) || 0) + 1;
+            if (shot.voice_tries >= 2) shot.voice_dead = true;
+            return;
+          }
+
+          if (polled.pending) return;
+
+          shot.audio_url = await storeFile(client, polled.url, shot.voice_name || `${job.id}-line`);
+          shot.voice_req = null;
+          const said = String(shot.voice_text || shot.line || '');
+          spend(voiceCost(said.length));
+
+          // The shot is as long as the recording, measured from the file.
+          const measured = await audioSeconds({ url: shot.audio_url, waitMs: listen(3500) });
+          const estimate = Math.max(1.2, said.trim().split(/\s+/).filter(Boolean).length / 2.5);
+          shot.seconds = Math.round((measured || estimate) * 100) / 100;
+        })
+    );
+
+    // Nothing is filmed until every line is in: the picture is timed from these
+    // recordings, so a line still being spoken holds the cut.
+    const spoken = lines.filter((shot) => shot.audio_url || shot.voice_dead).length;
+    if (lines.length > 0 && spoken < lines.length) {
+      return db.VideoJob.update(job.id, {
+        render,
+        cost_usd: round(render.cost_usd),
+        status: 'voicing',
+        progress: 36,
+        current_step_label: `Recording the lines · ${spoken} of ${lines.length} done`,
+      });
     }
 
     // A request an older tick left on the job belongs to the cut it named, so a
@@ -580,22 +630,37 @@ export async function advanceRender({ client, db, job, script, creator, product,
       }
 
       try {
-        // Every shot is one silent take of one action: an action shot of the
-        // creator, or a product insert. Nobody speaks in the clip.
-        shot.req = await falSubmit(MODELS.broll.turbo.id, {
-          image_url: shot.kind === 'creator' ? shot.frame_url : shot.photo,
-          prompt:
-            shot.kind === 'creator'
-              ? motionPrompt({
-                  product,
-                  action: shot.action || '',
-                  seconds: shot.seconds,
-                  fixes: shot.clip_issues || [],
-                  cut: { index: index + 1, total: shots.length },
-                })
-              : shot.prompt,
-        });
-        shot.req_name = `${job.id}-${shot.kind === 'creator' ? 'cut' : 'broll'}-${index + 1}`;
+        // A face beat is the creator talking: its own recording drives the
+        // lip-sync. Every other shot is a silent take of one physical thing.
+        if (shot.face && shot.audio_url) {
+          shot.req = await falSubmit(MODELS.avatar.id, {
+            image_url: shot.frame_url,
+            audio_url: shot.audio_url,
+            prompt: avatarPrompt({
+              product,
+              action: shot.action || '',
+              setting: shot.setting || '',
+            }),
+          });
+          shot.req_name = `${job.id}-face-${index + 1}`;
+        } else {
+          shot.req = await falSubmit(MODELS.broll.turbo.id, {
+            image_url: shot.kind === 'creator' ? shot.frame_url : shot.photo,
+            // As long as the line it carries, so the voice never outruns it.
+            duration: Math.min(5, Math.max(3, Math.ceil(Number(shot.seconds) || 3))),
+            prompt:
+              shot.kind === 'creator'
+                ? motionPrompt({
+                    product,
+                    action: shot.action || '',
+                    seconds: shot.seconds,
+                    fixes: shot.clip_issues || [],
+                    cut: { index: index + 1, total: shots.length },
+                  })
+                : shot.prompt,
+          });
+          shot.req_name = `${job.id}-${shot.kind === 'creator' ? 'cut' : 'broll'}-${index + 1}`;
+        }
       } catch (error) {
         giveUp(shot);
       }
@@ -620,7 +685,17 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
           shot.clip_url = await storeFile(client, polled.url, shot.req_name);
           shot.req = null;
-          spend(brollCost(shot.seconds || MODELS.broll.seconds));
+          // How long the take actually runs: the cut is timed from the files,
+          // never from what was asked for.
+          shot.clip_seconds =
+            (await audioSeconds({ url: shot.clip_url, waitMs: listen(2500) })) ||
+            shot.seconds ||
+            MODELS.broll.seconds;
+          spend(
+            shot.face && shot.audio_url
+              ? avatarCost(shot.seconds)
+              : brollCost(shot.seconds || MODELS.broll.seconds)
+          );
 
           if (shot.kind === 'broll') {
             shot.phase = 'done';
@@ -646,8 +721,9 @@ export async function advanceRender({ client, db, job, script, creator, product,
                 ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
                 : '',
             request: shot.check_req || null,
-            // The cut is silent by design: the voiceover is laid over it later.
-            expectSound: false,
+            // A face beat carries its own recording; every other cut is silent
+            // by design, with the voice laid over it.
+            expectSound: Boolean(shot.face && shot.audio_url),
             waitMs: listen(4000),
           });
 
@@ -682,20 +758,19 @@ export async function advanceRender({ client, db, job, script, creator, product,
     return finish();
   }
 
-  // assemble
-  const clips = (Array.isArray(render.shots) ? render.shots : [])
-    .map((shot) => shot.clip_url)
-    .filter(Boolean);
+  // --- The cut --------------------------------------------------------------
+  // The edit is one timeline: every shot sits at the second its own line starts,
+  // so the picture shows exactly the words being said. The recordings and the
+  // picture are laid down together, then the captions are burned into the film.
+  const shots = Array.isArray(render.shots) ? render.shots : [];
 
-  // No cut survived: one gentle clip of the ad photo still hands the user a
-  // finished video instead of an error.
-  if (clips.length === 0) {
-    const frame = render.frame_url || job.image_url || product?.images?.[0] || '';
-    if (!frame) throw new Error('That script has no scenes to render.');
+  if (!render.cut_url) {
+    // No cut survived: one gentle clip of the ad photo still hands the user a
+    // finished video instead of an error.
+    if (!shots.some((shot) => shot.clip_url)) {
+      const frame = render.frame_url || job.image_url || product?.images?.[0] || '';
+      if (!frame) throw new Error('That script has no scenes to render.');
 
-    if (render.fallback_clip) {
-      clips.push(render.fallback_clip);
-    } else {
       const motion = {
         image_url: frame,
         prompt:
@@ -720,148 +795,128 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
       render.fallback_clip = await storeFile(client, made.url, `${job.id}-fallback`);
       render.pending = null;
-      clips.push(render.fallback_clip);
-    }
-  }
-
-  // Long ads have too many cuts for one merge, so they are joined in groups of
-  // four and those groups are joined once more.
-  if (!Array.isArray(render.merge_groups) || render.merge_groups.length === 0) {
-    const groups = [];
-    for (let i = 0; i < clips.length; i += 4) {
-      const parts = clips.slice(i, i + 4);
-      groups.push(parts.length > 1 ? { parts, url: '' } : { parts, url: parts[0] });
-    }
-    render.merge_groups = groups;
-    return save('assemble');
-  }
-
-  const groups = render.merge_groups;
-
-  // A merge an older tick already started is picked up rather than re-run.
-  const carriedMerge = String(render.pending?.kind || '').match(/^merge-(\d+)$/);
-  if (carriedMerge && groups[Number(carriedMerge[1])]) {
-    const group = groups[Number(carriedMerge[1])];
-    if (!group.url) group.req = group.req || render.pending.request;
-    render.pending = null;
-  }
-
-  const openGroups = groups
-    .map((group, index) => ({ group, index }))
-    .filter(({ group }) => !group.url);
-
-  // The groups are independent films, so they are joined at the same time.
-  if (openGroups.length > 0) {
-    for (const { group } of openGroups) {
-      if (group.req || group.parts.length < 2) continue;
-      try {
-        group.req = await falSubmit(MODELS.merge.id, {
-          video_urls: group.parts,
-          resolution: 'portrait_16_9',
-        });
-      } catch (error) {
-        group.url = group.parts[0];
-      }
+      shots.push({
+        kind: 'creator',
+        phase: 'done',
+        seconds: MODELS.broll.seconds,
+        clip_url: render.fallback_clip,
+      });
+      render.shots = shots;
     }
 
-    await Promise.all(
-      openGroups.map(async ({ group, index }) => {
-        if (group.url) return;
-        if (!group.req) {
-          group.url = group.parts[0];
-          return;
-        }
-        try {
-          const polled = await falPoll(group.req, listen(6000));
-          if (polled.pending) return;
-          group.url = await storeFile(client, polled.url, `${job.id}-merge-${index + 1}`);
-          group.req = null;
-        } catch (error) {
-          group.url = group.parts[0];
-          group.req = null;
-        }
-      })
-    );
+    const placed = [];
+    let at = 0;
+    shots.forEach((shot) => {
+      if (!shot.clip_url) return;
+      const ms = Math.max(
+        800,
+        Math.round((Number(shot.clip_seconds || shot.seconds) || MODELS.broll.seconds) * 1000)
+      );
+      placed.push({ shot, timestamp: at, duration: ms });
+      at += ms;
+    });
 
-    if (groups.some((group) => !group.url)) return save('assemble');
-  }
+    const picture = placed.map(({ timestamp, duration, shot }) => ({
+      timestamp,
+      duration,
+      url: shot.clip_url,
+    }));
+    const voice = placed
+      .filter(({ shot }) => shot.audio_url)
+      .map(({ timestamp, duration, shot }) => {
+        const said = Math.round((Number(shot.seconds) || 0) * 1000);
+        return {
+          timestamp,
+          // A line starts on its own shot and never runs past it.
+          duration: said > 0 ? Math.min(said, duration) : duration,
+          url: shot.audio_url,
+        };
+      });
 
-  const ready = groups.map((group) => group.url).filter(Boolean);
-  let final = ready[0];
-
-  if (ready.length > 1) {
-    if (render.final_url) {
-      final = render.final_url;
-    } else {
-      let merged = null;
-      try {
-        merged =
-          render.pending?.kind === 'merge-final'
-            ? await falPoll(render.pending.request, budget())
-            : await falRun(
-                MODELS.merge.id,
-                { video_urls: ready, resolution: 'portrait_16_9' },
-                budget()
-              );
-      } catch (error) {
-        render.merge_skipped = true;
-      }
-
-      if (merged?.pending) {
-        render.pending = { kind: 'merge-final', request: merged.pending };
-        return save('assemble');
-      }
-
-      if (merged) {
-        render.final_url = await storeFile(client, merged.url, `${job.id}-final`);
-        render.pending = null;
-        final = render.final_url;
-      }
-    }
-  }
-
-  // The read on top of the cut: the whole voiceover laid over the finished film,
-  // so what the user watches is a silent film and one continuous read.
-  if (final && render.voice_url && !render.scored && !render.voice_skipped) {
-    let scored = null;
+    let cut = null;
     try {
-      scored =
-        render.pending?.kind === 'sound'
+      cut =
+        render.pending?.kind === 'cut'
           ? await falPoll(render.pending.request, budget())
           : await falRun(
-              MODELS.audioMerge.id,
-              { video_url: final, audio_url: render.voice_url },
+              MODELS.compose.id,
+              {
+                tracks: [
+                  { id: 'picture', type: 'video', keyframes: picture },
+                  ...(voice.length > 0 ? [{ id: 'voice', type: 'audio', keyframes: voice }] : []),
+                ],
+              },
               budget()
             );
     } catch (error) {
-      render.voice_skipped = true;
-      render.pending = null;
+      cut = null;
     }
 
-    if (scored?.pending) {
-      render.pending = { kind: 'sound', request: scored.pending };
+    if (cut?.pending) {
+      render.pending = { kind: 'cut', request: cut.pending };
       return save('assemble');
     }
 
-    if (scored?.url) {
-      final = await storeFile(client, scored.url, `${job.id}-sound`);
-      render.scored = true;
-      render.pending = null;
-    } else if (scored) {
-      // The mix came back empty: the film ships without the read rather than
-      // stalling on a request that will never fill.
-      render.voice_skipped = true;
-      render.pending = null;
-    }
+    if (!cut?.url) throw new Error('The cut could not be put together. Try again.');
+
+    render.cut_url = await storeFile(client, cut.url, `${job.id}-cut`);
+    render.pending = null;
+    render.total_seconds = Math.round((at / 1000) * 100) / 100;
+    spend(((render.total_seconds || 0) / 60) * 0.02);
   }
+
+  // --- The captions ---------------------------------------------------------
+  // Word-timed from the finished audio of the ad itself, one word at a time with
+  // the spoken word lit: this is what makes it readable with the sound off.
+  if (render.cut_url && !render.final_url) {
+    let captioned = null;
+    try {
+      captioned =
+        render.pending?.kind === 'captions'
+          ? await falPoll(render.pending.request, budget())
+          : await falRun(
+              MODELS.captions.id,
+              {
+                video_url: render.cut_url,
+                language: 'en',
+                font_name: MODELS.captions.font,
+                font_size: MODELS.captions.size,
+                font_weight: 'black',
+                font_color: 'white',
+                highlight_color: MODELS.captions.highlight,
+                stroke_width: MODELS.captions.stroke,
+                stroke_color: 'black',
+                position: 'bottom',
+                y_offset: MODELS.captions.y_offset,
+                words_per_subtitle: 1,
+                enable_animation: true,
+              },
+              budget()
+            );
+    } catch (error) {
+      // Captions failing is no reason to lose the film: it ships uncaptioned.
+      render.caption_skipped = true;
+    }
+
+    if (captioned?.pending) {
+      render.pending = { kind: 'captions', request: captioned.pending };
+      return save('captions');
+    }
+
+    if (captioned?.url) {
+      render.final_url = await storeFile(client, captioned.url, `${job.id}-captioned`);
+      spend((Number(render.total_seconds) || 0) * MODELS.captions.usd_per_sec);
+      render.captioned = true;
+    }
+    render.pending = null;
+  }
+
+  // Without a caption pass the cut itself is the deliverable: a finished ad
+  // always beats a stalled one.
+  const final = render.final_url || render.cut_url;
 
   render.step = 'done';
   render.video_url = final;
-
-  const duration = (Array.isArray(render.shots) ? render.shots : []).reduce(
-    (sum, shot) => sum + (shot.clip_url ? Number(shot.seconds) || 0 : 0),
-    0
-  );
 
   const thumbnail =
     render.frame_url ||
@@ -878,6 +933,6 @@ export async function advanceRender({ client, db, job, script, creator, product,
     current_step_label: 'Ready',
     video_url: final,
     thumbnail_url: thumbnail,
-    duration_s: duration || (render.fallback_clip ? MODELS.broll.seconds : 0),
+    duration_s: Number(render.total_seconds) || 0,
   });
 }

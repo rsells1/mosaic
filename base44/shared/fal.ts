@@ -46,6 +46,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function fileUrl(data) {
   return (
     data?.video?.url ||
+    data?.video_url ||
     data?.audio?.url ||
     data?.images?.[0]?.url ||
     data?.output?.url ||

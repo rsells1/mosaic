@@ -44,6 +44,29 @@ export const MODELS = {
     id: 'fal-ai/elevenlabs/tts/eleven-v4-turbo',
     usd_per_1k_chars: 0.04,
   },
+  // A face beat: the approved keyframe and that line's own recording go in, and
+  // the creator comes back speaking the line, lip-synced. Only the hook, a
+  // punchline, the payoff reaction and the sign-off are ever on camera.
+  avatar: {
+    id: 'fal-ai/kling-video/ai-avatar/v2/standard',
+    usd_per_sec: 0.06,
+    seconds: 5,
+  },
+  // Word-timed captions burned into the finished film: one word at a time, the
+  // spoken word lit, phone-readable with the sound off.
+  captions: {
+    id: 'fal-ai/workflow-utilities/auto-subtitle',
+    usd_per_sec: 0.002,
+    font: 'Inter',
+    size: 76,
+    // The service takes a named colour, not a hex, and a y offset up to 200.
+    highlight: 'yellow',
+    stroke: 8,
+    y_offset: 120,
+  },
+  // Lays every shot and every recorded line at its own timestamp, so the picture
+  // shows exactly the words being said and the two cannot drift apart.
+  compose: { id: 'fal-ai/ffmpeg-api/compose' },
   // Every shot, creator or product, is filmed silently from its own drawn frame:
   // nothing is spoken on camera, so no model is paid to speak or lip-sync.
   // Reads a finished clip back: real duration, frame size, whether it carries
