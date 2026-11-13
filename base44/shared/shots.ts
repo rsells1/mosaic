@@ -1,6 +1,7 @@
-// The cut list for one ad. Real UGC is not one take: it is a few talking cuts in
-// different rooms, interleaved with product shots, joined into one file. This
-// module only decides what the cuts are — the render drives them.
+// The cut list for one ad. Real UGC is not one take: it is a few silent action
+// cuts in different rooms, interleaved with product shots, joined into one file
+// under a single voiceover. This module only decides what the cuts are — the
+// render drives them.
 
 // Rooms a creator actually films in. Kept candid and imperfect, never a studio,
 // and never with a second person or a mirror in the frame.
@@ -15,11 +16,12 @@ export const ENVIRONMENTS = [
   'a home desk with a laptop and a plant behind them, warm desk lamp light',
 ];
 
-// Each cut is framed a little differently, the way a real edit is.
+// Each cut is framed a little differently, the way a real edit is. None of them
+// is a talking head: the creator is always in the middle of doing something.
 const FRAMING = [
-  'Chest-up framing at arm’s length.',
-  'Slightly wider framing, more of the room visible behind them.',
-  'Closer framing, shoulders up, leaning toward the lens.',
+  'Close framing on their hands and the product, their face out of the frame.',
+  'Slightly wider framing, the room and their body in the shot as they work.',
+  'Closer framing, leaning in toward what their hands are doing.',
   'Three-quarter framing, the product held up higher toward the camera.',
 ];
 
@@ -67,8 +69,8 @@ export function buildShotPlan({ product, target, setting }) {
   // Eight to ten shots is the shape of the ad, whatever its target length: the
   // voiceover runs the whole film and the picture keeps changing under it.
   const count = clamp(Math.round(total / SCENE_SECONDS), 8, 10);
-  // The ad is the creator talking and the product already in their hand, so a
-  // silent insert is punctuation: one in the middle of the film, a second only
+  // The ad is the creator acting the ad out with the product already in their
+  // hand, so a product-only insert is punctuation: one in the middle, a second only
   // in a long ad, and never the opening or the closing beat.
   const productShots = photos.length && count >= 3 ? (total >= 45 ? 2 : 1) : 0;
 

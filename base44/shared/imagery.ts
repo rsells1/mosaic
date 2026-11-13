@@ -48,7 +48,7 @@ export function ugcFramePrompt({
     : `They hold ${product?.title ? `a ${product.title}` : 'the product'} in one hand, turned enough to read clearly, with no promotional stickers, badges or price tags on it.`;
 
   return [
-    'Vertical 9:16 opening frame of a user generated video ad, shot on a phone front camera at arm’s length.',
+    'Vertical 9:16 frame from a user generated video ad, filmed handheld on a phone in a real home, nobody addressing the camera.',
     person,
     productLine,
     product?.description ? `What it is: ${product.description}.` : '',

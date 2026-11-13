@@ -22,7 +22,7 @@ export const FORMATS = [
   {
     id: 'green_screen',
     name: 'Green screen',
-    desc: 'A product shot behind a creator talking to camera.',
+    desc: 'A product shot behind a creator pointing out its details.',
   },
 ];
 

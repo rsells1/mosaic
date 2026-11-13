@@ -34,11 +34,6 @@ export function brollCost(seconds = MODELS.broll.seconds) {
   return round(seconds * MODELS.broll.turbo.usd_per_sec);
 }
 
-// A lip-synced face beat is billed on the length of the clip it returns.
-export function avatarCost(seconds = MODELS.avatar.seconds) {
-  return round((Number(seconds) || MODELS.avatar.seconds) * MODELS.avatar.usd_per_sec);
-}
-
 export async function generatePortrait(client, prompt, name, waitMs = 25000) {
   const out = await falRun(
     MODELS.portrait.id,
@@ -102,25 +97,6 @@ export function motionPrompt({ product, action, fixes, seconds, cut }) {
       : '',
     fixes?.length ? `FIX FROM THE LAST TAKE: ${fixes.join('; ')}.` : '',
     'NEVER: no on-screen text, captions, subtitles, stickers, watermark, app interface, phone, phone case, selfie stick or mirror; no extra product or prop; nothing printed on the product changes.',
-  ]
-    .filter(Boolean)
-    .join('\n');
-}
-
-// A face beat is the creator speaking to the lens, lip-synced to its own line.
-// The prompt only directs the performance around the words.
-export function avatarPrompt({ product, action, setting }) {
-  const title = product?.title ? `the ${product.title}` : 'the product';
-
-  return [
-    'Casual handheld iPhone selfie video, unedited and amateur: slight shake, natural autofocus.',
-    setting ? `WHERE: ${setting}, the same light and background as the photo.` : 'WHERE: the same room as the photo.',
-    'WHO: exactly the person in the photo — same face, hair, skin tone and clothes. Exactly two arms and two hands, each connecting to its own shoulder. No second person.',
-    `PROP: ${title} exactly as in the photo — same shape, packaging, printing and colours; nothing redrawn, added or cropped.`,
-    action
-      ? `WHAT THEY DO: ${action}, while they talk to the camera.`
-      : 'WHAT THEY DO: they hold it and talk straight to the lens, warm and conversational, like a voice note to a friend.',
-    'NEVER: no on-screen text, captions, watermark, app interface, phone in frame, mirror, or second person; nothing printed on the product changes.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -497,8 +473,8 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     // --- The lines -----------------------------------------------------------
     // Every line is spoken on its own, in the same voice at the same setting, so
-    // each shot is cut to the exact length of the words it shows and a face beat
-    // can be lip-synced to its own line. The recordings are the timing of the ad.
+    // each silent shot is cut to the exact length of the words read over it. The
+    // recordings are the timing of the ad.
     // A plan built here (an image the user brought, a project with no direction)
     // carries no lines of its own, so the script's read is spread across its shots.
     if (!shots.some((shot) => shot.kind === 'creator' && String(shot.line || '').trim())) {
@@ -606,9 +582,6 @@ export async function advanceRender({ client, db, job, script, creator, product,
       return save('assemble');
     }
 
-    // A cut the provider will not take is given up on rather than held against
-    // the whole ad: a product insert is dropped, and a talking cut falls back to
-    // a moving clip of its own picture.
     // A shot the provider will not take is given up on rather than held against
     // the whole ad: the cut is dropped and the film is joined from the rest.
     const giveUp = (shot) => {
@@ -635,37 +608,24 @@ export async function advanceRender({ client, db, job, script, creator, product,
       }
 
       try {
-        // A face beat is the creator talking: its own recording drives the
-        // lip-sync. Every other shot is a silent take of one physical thing.
-        if (shot.face && shot.audio_url) {
-          shot.req = await falSubmit(MODELS.avatar.id, {
-            image_url: shot.frame_url,
-            audio_url: shot.audio_url,
-            prompt: avatarPrompt({
-              product,
-              action: shot.action || '',
-              setting: shot.setting || '',
-            }),
-          });
-          shot.req_name = `${job.id}-face-${index + 1}`;
-        } else {
-          shot.req = await falSubmit(MODELS.broll.turbo.id, {
-            image_url: shot.kind === 'creator' ? shot.frame_url : shot.photo,
-            // As long as the line it carries, so the voice never outruns it.
-            duration: Math.min(5, Math.max(3, Math.ceil(Number(shot.seconds) || 3))),
-            prompt:
-              shot.kind === 'creator'
-                ? motionPrompt({
-                    product,
-                    action: shot.action || '',
-                    seconds: shot.seconds,
-                    fixes: shot.clip_issues || [],
-                    cut: { index: index + 1, total: shots.length },
-                  })
-                : shot.prompt,
-          });
-          shot.req_name = `${job.id}-${shot.kind === 'creator' ? 'cut' : 'broll'}-${index + 1}`;
-        }
+        // Nobody speaks on camera: every shot is a silent take of one physical
+        // thing the creator does, and the voice is laid over the finished film.
+        shot.req = await falSubmit(MODELS.broll.turbo.id, {
+          image_url: shot.kind === 'creator' ? shot.frame_url : shot.photo,
+          // As long as the line it carries, so the voice never outruns it.
+          duration: Math.min(5, Math.max(3, Math.ceil(Number(shot.seconds) || 3))),
+          prompt:
+            shot.kind === 'creator'
+              ? motionPrompt({
+                  product,
+                  action: shot.action || '',
+                  seconds: shot.seconds,
+                  fixes: shot.clip_issues || [],
+                  cut: { index: index + 1, total: shots.length },
+                })
+              : shot.prompt,
+        });
+        shot.req_name = `${job.id}-${shot.kind === 'creator' ? 'cut' : 'broll'}-${index + 1}`;
       } catch (error) {
         giveUp(shot);
       }
@@ -696,11 +656,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
             (await audioSeconds({ url: shot.clip_url, waitMs: listen(2500) })) ||
             shot.seconds ||
             MODELS.broll.seconds;
-          spend(
-            shot.face && shot.audio_url
-              ? avatarCost(shot.seconds)
-              : brollCost(shot.seconds || MODELS.broll.seconds)
-          );
+          spend(brollCost(shot.seconds || MODELS.broll.seconds));
 
           if (shot.kind === 'broll') {
             shot.phase = 'done';
@@ -726,9 +682,8 @@ export async function advanceRender({ client, db, job, script, creator, product,
                 ? 'Any on-screen text comes from the opening frame the user chose, so do not reject the take for text alone.'
                 : '',
             request: shot.check_req || null,
-            // A face beat carries its own recording; every other cut is silent
-            // by design, with the voice laid over it.
-            expectSound: Boolean(shot.face && shot.audio_url),
+            // Every cut is silent by design: the voice is laid over the film.
+            expectSound: false,
             waitMs: listen(4000),
           });
 

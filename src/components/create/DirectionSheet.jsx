@@ -22,8 +22,7 @@ export default function DirectionSheet({ shots = [], edits = [], onChange }) {
                 <span className={cn('rounded-chip px-1.5 py-0.5', ROLE_TONES[role])}>
                   {ROLE_LABELS[role]}
                 </span>
-                Shot {index + 1} ·{' '}
-                {insert ? 'product insert' : shot.face ? 'on camera, speaking' : 'b-roll, talking over'}
+                Shot {index + 1} · {insert ? 'product only' : 'action shot, voiceover'}
               </span>
               <span className="t-caption text-ink-muted">
                 {Math.round((Number(shot.seconds) || 0) * 10) / 10}s

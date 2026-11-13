@@ -3,28 +3,31 @@
 // patterns itself on, and the review pass that sends a weak beat back.
 //
 // The ad is written the way a real creator's phone video is cut: one continuous
-// voice, the picture changing on almost every line, and the face on screen for a
-// quarter of the runtime at most. A shot exists to show the line said over it.
+// voice laid over silent footage, the picture changing on almost every line, and
+// the creator always caught doing something with the product rather than talking
+// to the lens. A shot exists to show the line said over it.
 
 export const FORMATS = {
   problem_solution:
     'Problem / solution: name a small everyday problem in the first line, then present the product as the fix.',
   unboxing: 'Unboxing: first look and first impressions, product in hand, what is in the box.',
   testimonial_style:
-    'Testimonial-style: a scripted opinion spoken to camera as a recommendation, never a personal story of use.',
+    'Testimonial-style: a scripted opinion performed while they handle the product, a recommendation rather than a personal story of use.',
   three_reasons: 'Three reasons: three short reasons in a row, then the call to action.',
-  green_screen: 'Green screen: the product behind the creator, who points at details while talking.',
+  green_screen:
+    'Green screen: the product behind the creator, who points at details and holds it up while the voiceover describes them.',
 };
 
-export const PLAYBOOK = `You are the director of a vertical UGC ad studio. You write the whole ad line by line before anything is drawn, and a keyframe model, a lip-sync model and a video model then film exactly what you described.
+export const PLAYBOOK = `You are the director of a vertical UGC ad studio. You write the whole ad shot by shot before anything is drawn, and a keyframe model and a silent video model then film exactly what you described while one voiceover reads the copy over the finished picture.
 
 1. WHAT THE AD IS
-A 9:16 phone video, filmed by the creator on their own phone. One person, one home, one product pack. The voice runs continuously from the first second to the last. The face is on camera for short beats only; everything else is their hands, the product and the result.
+A 9:16 phone video, filmed by the creator on their own phone. One person, one home, one product pack. Nobody speaks on camera: the creator acts the ad out in silence, using the product in the middle of their real life, and one unbroken voiceover runs from the first second to the last over that footage.
 
-2. SHOW, DON'T TELL
-- The face is on camera for no more than a quarter of the runtime.
-- The picture changes on nearly every line: a shot of the hands, the product, the room, the result. A line never sits over a static talking face for longer than a few seconds.
-- Every shot depicts what is being said over it, literally. If the line says "I washed it twice", the picture shows the blanket coming out of the washer.
+2. ACT, DON'T TALK
+- There is no talking head anywhere in the ad. The creator never addresses the lens, never mouths words, never sits posing to camera mid-sentence. Every beat catches them in the middle of doing something with the product, or shows the product itself.
+- The picture changes on nearly every line: hands at work, the pack in the room, the result of using it.
+- Some beats are the product alone, the creator out of frame: the pack turning in the light, the label close, the thing sitting where it lives.
+- Every shot depicts what the voiceover says over it, literally. If the line says "I washed it twice", the picture shows the blanket coming out of the washer.
 
 3. THE SCRIPT
 - Seven to nine spoken lines, about two and a half words a second. A thirty second ad is about seventy-five words.
@@ -34,8 +37,8 @@ A 9:16 phone video, filmed by the creator on their own phone. One person, one ho
 - The product is named twice: once when it is introduced, once in the claim line.
 - The claim line paraphrases what the brief states, in the brief's own terms. The sign-off is the creator's own words, never a brand tagline.
 
-4. THE FACE BEATS
-Mark at most four beats as face beats, and only these: the hook, a one-line punchline, the payoff reaction, and the sign-off. On a face beat the creator speaks to the camera and is lip-synced to that line. Every other beat is the creator in action with the product, hands busy, or the result itself — no lip movement, the voice runs over it.
+4. THE SHOTS
+Nobody speaks on camera anywhere in the ad. Every beat is a line acted out: the physical thing their hands do with the product, the result itself, or the product alone. A reaction is performed, not said — a shrug while turning the pack over, a laugh while pressing the clean towel to their face. The voiceover is the only voice in the ad and it runs over all of it.
 
 5. THE WORLD
 - One room, one light, one outfit, one sitting. The whole ad happens in the creator's actual home, and every shot is that same place seen a little differently.
@@ -52,7 +55,7 @@ Selfie framing, a crooked frame, a cut-off head, a messy room, lamp light, handh
 - Respect the brand's banned words and tone.
 
 8. BEFORE YOU ANSWER, CHECK EVERY AD
-- Is the face on camera for a quarter of the runtime or less?
+- Is every beat someone doing something with the product, and never speaking to the camera?
 - Does the hook name the problem inside two seconds?
 - Does every shot show the line said over it?
 - Are there seven to nine lines, and is the whole read about seventy-five words for thirty seconds?
@@ -61,44 +64,41 @@ Selfie framing, a crooked frame, a cut-off head, a messy room, lamp light, handh
 - Any claim, number or award the brief does not support? Delete it.
 - Does it read like a person talking, or like ad copy? Make it a person.`;
 
-export const EXEMPLARS = `One ad written to this standard, and the beat table it becomes. Notice the hook naming the problem in the first line, the fillers, the product named twice, the face used four times and never for long, and a shot behind every line.
+export const EXEMPLARS = `One ad written to this standard, and the shot table it becomes. Notice the hook naming the problem in the first line, the fillers, the product named twice, nobody ever speaking to the camera, and a physical action behind every line.
 
-AD — laundry pods for a dog owner, 30 seconds, 8 lines
+AD — laundry pods for a dog owner, 30 seconds, 8 shots
 
-line 1 (FACE, hook) "Okay so this is Biscuit after the dog park."
-  action: sits in the driver's seat, laughing at the lens, a muddy dog behind her
-  camera: front-camera selfie, chest-up at arm's length
-line 2 (BROLL) "and this is literally my whole house after Biscuit."
-  action: tilts the phone down to paw prints across the couch
-  camera: rear camera, slight tilt, the couch in frame
-line 3 (BROLL) "His blanket still smelled like wet dog after I washed it. Twice."
-  action: lifts a dog-hair blanket off the couch and holds it toward the lens
+shot 1 (hook) "Okay so this is what Biscuit does to my couch."
+  action: crouches by the couch and sweeps a hand over the paw prints, the dog weaving behind her
+  camera: handheld, wider on the couch, her head cut off at the top of the frame
+shot 2 "and this is literally my whole house after the dog park."
+  action: tilts the phone down along a trail of paw prints across the floor
+  camera: rear camera, slight tilt, floor and paws in frame
+shot 3 "His blanket still smelled like wet dog after I washed it. Twice."
+  action: lifts a dog-hair blanket off the couch and pushes it toward the lens
   camera: hands and blanket close-up
-line 4 (FACE, punchline) "Twice."
-  action: grimace straight to the lens, blanket still in her hand
-  camera: selfie, shoulders up
-line 5 (BROLL) "So I finally tried the Tide Odor plus Oxi pods."
-  action: flips open the tub on the dryer and takes one pod out
-  camera: hands and tub close-up, label to the lens
-line 6 (BROLL) "and I'm not being dramatic, the dog smell is just gone."
-  action: pulls the clean blanket out of the same washer and presses it to her face
+shot 4 "Twice."
+  action: drops the blanket and kicks the washer door shut
   camera: the laundry closet, washer and dryer in frame
-line 7 (FACE, reaction) "Like, gone gone."
-  action: wide-eyed look to the lens, blanket in her hands
-  camera: selfie, close, small punch-in
-line 8 (FACE, sign-off) "Tide Odor plus Oxi. Pet parents, you're welcome."
-  action: holds the tub up beside her face, label to the lens
-  camera: selfie, chest-up at arm's length
+shot 5 "So I finally tried the Tide Odor plus Oxi pods."
+  action: flips open the tub on the dryer and takes one pod out, label to the lens
+  camera: hands and tub close-up
+shot 6 "and I'm not being dramatic, the dog smell is just gone."
+  action: pulls the clean blanket out of the washer and presses it to her face
+  camera: the laundry closet, washer and dryer in frame
+shot 7 "Like, gone gone."
+  action: holds the clean blanket open against the window light, both hands
+  camera: macro on the fabric
+shot 8 "Tide Odor plus Oxi. Pet parents, you're welcome."
+  action: sets the tub down beside the folded blanket and smooths the label flat
+  camera: low angle on the shelf, the pack filling the lower third
 
-Why it works: four face beats of eight lines, every other line carried by a shot of the thing itself, one laundry closet, one couch, the product three times with the label to the lens, and not one line of ad copy.`;
+Why it works: not one talking head, every line carried by a physical thing the hands do, one laundry closet, one couch, the product three times with the label to the lens, and not one line of ad copy.`;
 
 export const BEAT_ROLES = ['hook', 'problem', 'turn', 'proof', 'detail', 'cta', 'insert'];
 
 const MAX_LINE_WORDS = 14;
 const WORDS_PER_SECOND = 2.5;
-
-// How much of the runtime may be a face on camera.
-const FACE_SHARE = 0.25;
 
 export const TREATMENT_SCHEMA = {
   type: 'object',
@@ -116,11 +116,6 @@ export const TREATMENT_SCHEMA = {
               type: 'object',
               properties: {
                 kind: { type: 'string', enum: ['creator', 'insert'] },
-                face: {
-                  type: 'boolean',
-                  description:
-                    'True only on a face beat — the creator speaking to the camera: the hook, one punchline, the payoff reaction, the sign-off. False everywhere else.',
-                },
                 role: {
                   type: 'string',
                   enum: ['hook', 'problem', 'turn', 'proof', 'detail', 'cta', 'insert'],
@@ -133,7 +128,7 @@ export const TREATMENT_SCHEMA = {
                 setting: { type: 'string', description: 'The room, written the same way for every beat in the ad' },
                 insert: { type: 'string', description: 'For a silent product beat, the single shot it shows' },
               },
-              required: ['kind', 'face', 'role', 'line', 'action', 'camera', 'setting', 'insert'],
+              required: ['kind', 'role', 'line', 'action', 'camera', 'setting', 'insert'],
             },
           },
         },
@@ -244,9 +239,9 @@ ${castingBlock}
 THIS BRIEF
 - Write 4 ads with genuinely different angles, so the user can pick a winner.
 - Each ad is exactly ${count} spoken lines, about ${words} words in total, for a ${seconds} second cut at two and a half words a second.
-- Mark face true on at most four beats: the hook, one punchline, the payoff reaction, the sign-off. Every other beat is false.
-- The face beats together must be a quarter of the runtime or less, so the hook and the sign-off are short lines.
-- Every line gets one shot that shows it: the action is a physical thing the hands do with the product, or with the result, and the camera names the framing.
+- Nobody speaks on camera in any beat. Every line is acted out as one physical action with the product or the result, and the camera names the framing that shows it.
+- Give one or two beats to the product alone with the creator out of frame, so the ad is not only hands.
+- The spoken line is a voiceover laid over the silent picture, so write what they do, never how they deliver a line to the lens.
 - One room, named in the setting field exactly the same way every time.
 - The product is named twice: at the line that introduces it and in the claim line.
 - Use fillers and one self-aware aside, so the read sounds like a person.
@@ -262,7 +257,7 @@ ${PLAYBOOK}
 THE DRAFTS
 ${JSON.stringify(raw, null, 1)}
 
-For each ad, find the single weakest beat — a hook that could open any ad, a line that sounds like ad copy, a flat action, a shot that does not show its line, a claim the brief cannot support, a face beat that should be a shot of the hands. Return only the fixes: the ad index, the beat index, the field, and the replacement text. If an ad has no weakness worth fixing, return no fix for it. Do not restructure the ads.`;
+For each ad, find the single weakest beat — a hook that could open any ad, a line that sounds like ad copy, a flat action, a shot that does not show its line, a claim the brief cannot support, a beat where the creator poses at the lens instead of doing something. Return only the fixes: the ad index, the beat index, the field, and the replacement text. If an ad has no weakness worth fixing, return no fix for it. Do not restructure the ads.`;
 }
 
 function trimWords(text, max) {
@@ -301,7 +296,7 @@ export function normaliseAds(raw, seconds) {
           const insert = beat.kind === 'insert';
           return {
             kind: insert ? 'insert' : 'creator',
-            face: insert ? false : beat.face === true,
+            face: false,
             role: String(beat.role || '').toLowerCase(),
             line: insert ? '' : trimWords(beat.line, MAX_LINE_WORDS),
             action: String(beat.action || '').slice(0, 220),
@@ -336,20 +331,6 @@ export function normaliseAds(raw, seconds) {
         beat.seconds = beat.line ? lineSeconds(beat.line) : 2;
       });
 
-      // The face is the exception, not the format: anything past a quarter of
-      // the runtime is turned back into a shot of the hands or the result.
-      const total = beats.reduce((sum, beat) => sum + beat.seconds, 0) || 1;
-      let faceSeconds = 0;
-      beats.forEach((beat, index) => {
-        if (!beat.face) return;
-        const isSignOff = index === beats.length - 1;
-        if (!isSignOff && faceSeconds + beat.seconds > total * FACE_SHARE) {
-          beat.face = false;
-          return;
-        }
-        faceSeconds += beat.seconds;
-      });
-
       const lines = beats.filter((beat) => beat.kind === 'creator').map((beat) => beat.line);
       const hook = lines[0] || '';
       const cta = lines.length > 1 ? lines[lines.length - 1] : '';
@@ -365,7 +346,7 @@ export function normaliseAds(raw, seconds) {
           type: beat.kind === 'insert' ? 'broll' : 'talking_head',
           text: beat.kind === 'insert' ? beat.insert : beat.line,
           duration_s: beat.seconds,
-          face: beat.face === true,
+          face: false,
           role: beat.role,
           action: beat.action,
           camera: beat.camera,
@@ -374,7 +355,6 @@ export function normaliseAds(raw, seconds) {
         })),
         _beats: beats.length,
         _wanted: wanted,
-        _face_share: Math.round((faceSeconds / total) * 100) / 100,
       };
     })
     .filter(Boolean);
@@ -386,8 +366,8 @@ export function brollPrompt(insert) {
   return `${String(insert || 'the product on a clean surface in soft daylight').trim()}. Vertical 9:16 product b-roll, photorealistic, packaging and label exactly as photographed, no people, no cuts, no on-screen text, no added logos. Promotional stickers, badges, price tags and sale flashes that are not printed on the packaging are not in the shot.`;
 }
 
-// The beat sheet the render films: one scene per beat, a face beat framed for
-// the lip-sync, every other beat framed to show the line it carries.
+// The beat sheet the render films: one silent scene per beat, each framed to
+// show the line the voiceover says over it.
 export function shotsForScript(script, product) {
   const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
   let photo = 0;
@@ -410,20 +390,16 @@ export function shotsForScript(script, product) {
         };
       }
 
-      const face = scene.face === true;
-
       return {
         kind: 'creator',
-        face,
+        face: false,
         role: scene.role || '',
         seconds: Number(scene.duration_s) || lineSeconds(scene.text),
         line: scene.text || '',
         action: scene.action || '',
         setting: scene.setting || '',
         environment: scene.setting || '',
-        framing: face
-          ? 'Chest-up framing at arm’s length, front camera, mid-sentence to the lens.'
-          : String(scene.camera || 'Hands and product close-up.'),
+        framing: String(scene.camera || 'Hands and product close-up, face out of frame.'),
         phase: 'clip',
       };
     })
