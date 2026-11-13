@@ -110,7 +110,9 @@ export async function falRun(model, input, waitMs = 20000, fallbackModel = '') {
 
 // Copies a rendered file into Base44 storage so the output outlives the
 // provider URL. Falls back to the provider URL if the copy fails.
-export async function storeFile(client, url, name) {
+const KNOWN_EXT = ['mp4', 'mp3', 'png', 'webp', 'jpg', 'jpeg'];
+
+export async function storeFile(client, url, name, hint = '') {
   if (!url) return '';
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
@@ -118,15 +120,27 @@ export async function storeFile(client, url, name) {
 
     const blob = await res.blob();
     const type = blob.type || 'application/octet-stream';
-    const ext = type.includes('mp4')
-      ? 'mp4'
-      : type.includes('mpeg') || type.includes('mp3')
-        ? 'mp3'
-        : type.includes('png')
-          ? 'png'
-          : type.includes('webp')
-            ? 'webp'
-            : 'jpg';
+    // What a file is called decides how it is served back, so the name is taken
+    // from the source URL or the hint first: a rendered video the provider sends
+    // as a generic octet-stream would otherwise be stored as an image and never
+    // play in the app.
+    const fromUrl = String(url.split('?')[0].match(/\.([a-z0-9]{2,4})$/i)?.[1] || '').toLowerCase();
+    const wanted = hint.toLowerCase();
+    const ext = KNOWN_EXT.includes(fromUrl)
+      ? fromUrl
+      : type.includes('mp4')
+        ? 'mp4'
+        : type.includes('mpeg') || type.includes('mp3')
+          ? 'mp3'
+          : type.includes('png')
+            ? 'png'
+            : type.includes('webp')
+              ? 'webp'
+              : type.includes('jpeg')
+                ? 'jpg'
+                : KNOWN_EXT.includes(wanted)
+                  ? wanted
+                  : 'jpg';
 
     const file = new File([blob], `${name}-${Date.now()}.${ext}`, { type });
     const stored = await client.integrations.Core.UploadPublicFile({ file });
