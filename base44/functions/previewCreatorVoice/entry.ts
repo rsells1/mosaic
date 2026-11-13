@@ -76,7 +76,7 @@ export default async function (req) {
       return Response.json({ error: 'That sample is still rendering. Try again.' }, { status: 409 });
     }
 
-    const url = await storeFile(client, out.url, `${creator.id}-sample`);
+    const url = await storeFile(client, out.url, `${creator.id}-sample`, 'mp3');
     await db.Creator.update(creator.id, { voice_sample_url: url });
 
     return Response.json({ url, cost_usd: voiceCost(text.length) });

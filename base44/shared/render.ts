@@ -460,7 +460,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
       });
     }
 
-    render.template_clip = await storeFile(client, made.url, `${job.id}-reference`);
+    render.template_clip = await storeFile(client, made.url, `${job.id}-reference`, 'mp4');
     render.pending = null;
     spend(request.cost_usd);
 
@@ -548,7 +548,12 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
           if (polled.pending) return;
 
-          shot.audio_url = await storeFile(client, polled.url, shot.voice_name || `${job.id}-line`);
+          shot.audio_url = await storeFile(
+            client,
+            polled.url,
+            shot.voice_name || `${job.id}-line`,
+            'mp3'
+          );
           shot.voice_req = null;
           const said = String(shot.voice_text || shot.line || '');
           spend(voiceCost(said.length));
@@ -683,7 +688,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
           if (polled.pending) return;
 
-          shot.clip_url = await storeFile(client, polled.url, shot.req_name);
+          shot.clip_url = await storeFile(client, polled.url, shot.req_name, 'mp4');
           shot.req = null;
           // How long the take actually runs: the cut is timed from the files,
           // never from what was asked for.
@@ -793,7 +798,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
         return save('assemble');
       }
 
-      render.fallback_clip = await storeFile(client, made.url, `${job.id}-fallback`);
+      render.fallback_clip = await storeFile(client, made.url, `${job.id}-fallback`, 'mp4');
       render.pending = null;
       shots.push({
         kind: 'creator',
@@ -859,7 +864,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
 
     if (!cut?.url) throw new Error('The cut could not be put together. Try again.');
 
-    render.cut_url = await storeFile(client, cut.url, `${job.id}-cut`);
+    render.cut_url = await storeFile(client, cut.url, `${job.id}-cut`, 'mp4');
     render.pending = null;
     render.total_seconds = Math.round((at / 1000) * 100) / 100;
     spend(((render.total_seconds || 0) / 60) * 0.02);
@@ -904,7 +909,7 @@ export async function advanceRender({ client, db, job, script, creator, product,
     }
 
     if (captioned?.url) {
-      render.final_url = await storeFile(client, captioned.url, `${job.id}-captioned`);
+      render.final_url = await storeFile(client, captioned.url, `${job.id}-captioned`, 'mp4');
       spend((Number(render.total_seconds) || 0) * MODELS.captions.usd_per_sec);
       render.captioned = true;
     }
