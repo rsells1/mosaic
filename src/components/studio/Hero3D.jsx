@@ -1,9 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { Float, RoundedBox, Sparkles } from '@react-three/drei';
-import * as THREE from 'three';
-import { loadImage } from '@/lib/layers';
-import Lighting from '@/components/editor/Lighting';
+import { useMemo, useRef, useState } from 'react';
 import { Element } from '@/components/editor/Shape3D';
 
 const SAMPLE = [
@@ -14,140 +9,149 @@ const SAMPLE = [
   { top: '#f5c451', bottom: '#33240a', kicker: 'BESTSELLER', line: 'The one\neveryone asks for', cta: 'Get yours' },
 ];
 
-// A stand-in ad drawn on a canvas, for accounts that have not rendered yet.
-function sampleTexture(ad) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 540;
-  canvas.height = 960;
-  const ctx = canvas.getContext('2d');
-  const g = ctx.createLinearGradient(0, 0, 540, 960);
-  g.addColorStop(0, ad.top);
-  g.addColorStop(1, ad.bottom);
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 540, 960);
-  const r = ctx.createRadialGradient(380, 380, 20, 380, 380, 380);
-  r.addColorStop(0, 'rgba(255,255,255,0.55)');
-  r.addColorStop(1, 'rgba(255,255,255,0)');
-  ctx.fillStyle = r;
-  ctx.fillRect(0, 0, 540, 960);
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.font = '700 26px "Inter Tight", system-ui, sans-serif';
-  ctx.fillText(ad.kicker, 44, 90);
-  ctx.fillStyle = '#fff';
-  ctx.font = '900 68px "Archivo Black", "Inter Tight", system-ui, sans-serif';
-  ad.line.split('\n').forEach((line, i) => ctx.fillText(line, 44, 620 + i * 76));
-  ctx.fillStyle = '#fff';
-  ctx.beginPath();
-  ctx.roundRect(44, 820, 220, 70, 35);
-  ctx.fill();
-  ctx.fillStyle = '#111';
-  ctx.font = '700 26px "Inter Tight", system-ui, sans-serif';
-  ctx.fillText(ad.cta, 74, 865);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function useCardTextures(urls) {
-  const samples = useMemo(() => SAMPLE.map(sampleTexture), []);
-  const [textures, setTextures] = useState(samples);
-  useEffect(() => {
-    let live = true;
-    Promise.all(
-      urls.slice(0, 5).map((url) =>
-        loadImage(url)
-          .then((img) => {
-            const tex = new THREE.Texture(img);
-            tex.colorSpace = THREE.SRGBColorSpace;
-            tex.needsUpdate = true;
-            return tex;
-          })
-          .catch(() => null)
-      )
-    ).then((loaded) => {
-      if (!live) return;
-      setTextures(samples.map((sample, i) => loaded[i] || sample));
-    });
-    return () => {
-      live = false;
-    };
-  }, [urls, samples]);
-  return textures;
-}
-
 const CARDS = [
-  { pos: [-1.9, 0.2, -0.6], rot: [0, 0.45, -0.06], scale: 0.95 },
-  { pos: [0, 0.35, 0.4], rot: [0, 0.05, 0.02], scale: 1.12 },
-  { pos: [1.95, 0.05, -0.4], rot: [0, -0.42, 0.05], scale: 0.98 },
-  { pos: [-0.95, -0.25, -1.9], rot: [0, 0.25, 0.04], scale: 0.85 },
-  { pos: [1.05, 0.6, -2.1], rot: [0, -0.2, -0.04], scale: 0.85 },
+  { left: 1, top: 20, width: 21, rot: -9, z: -160, delay: 0 },
+  { left: 24, top: 6, width: 25, rot: -3, z: 70, delay: 0.9 },
+  { left: 54, top: 24, width: 21, rot: 8, z: -110, delay: 1.8 },
+  { left: 12, top: 56, width: 19, rot: -6, z: -260, delay: 2.7 },
+  { left: 61, top: 60, width: 19, rot: 6, z: -240, delay: 3.6 },
 ];
 
-function AdCard({ texture, pos, rot, scale, index }) {
-  const w = 1.2 * scale;
-  const h = w * (16 / 9);
-  if (texture?.image && texture.image.width) {
-    const imgAspect = texture.image.width / texture.image.height;
-    const boxAspect = w / h;
-    if (imgAspect > boxAspect) {
-      texture.repeat.set(boxAspect / imgAspect, 1);
-      texture.offset.set((1 - boxAspect / imgAspect) / 2, 0);
-    }
-  }
+const ORBS = [
+  {
+    layer: { type: 'shape3d', shape: 'knot', material: 'chrome', color: '#e8ecf4' },
+    left: 46,
+    top: 2,
+    size: 74,
+    delay: 0.4,
+  },
+  {
+    layer: { type: 'shape3d', shape: 'coin', material: 'gold', color: '#f5c451' },
+    left: 43,
+    top: 62,
+    size: 62,
+    delay: 1.4,
+  },
+  {
+    layer: { type: 'shape3d', shape: 'badge', material: 'neon', color: '#ff2fd0' },
+    left: 2,
+    top: 40,
+    size: 54,
+    delay: 2.2,
+  },
+];
+
+// A stand-in ad, for accounts that have not rendered yet.
+function SampleCard({ ad }) {
   return (
-    <Float speed={1.4 + index * 0.15} rotationIntensity={0.25} floatIntensity={0.6}>
-      <group position={pos} rotation={rot}>
-        <RoundedBox args={[w + 0.04, h + 0.04, 0.03]} radius={0.06} smoothness={4} position={[0, 0, -0.025]}>
-          <meshPhysicalMaterial color="#ffffff" metalness={0.2} roughness={0.15} transmission={0.6} thickness={0.4} transparent opacity={0.35} />
-        </RoundedBox>
-        <mesh>
-          <planeGeometry args={[w, h]} />
-          <meshBasicMaterial map={texture} toneMapped={false} />
-        </mesh>
-      </group>
-    </Float>
+    <div
+      className="relative h-full w-full"
+      style={{ background: `linear-gradient(160deg, ${ad.top}, ${ad.bottom})` }}
+    >
+      <div
+        className="absolute inset-0"
+        style={{
+          background: 'radial-gradient(circle at 62% 34%, rgba(255,255,255,0.5), transparent 62%)',
+        }}
+      />
+      <span className="absolute left-3 top-3 font-mono text-[9px] tracking-[0.16em] text-white/85">
+        {ad.kicker}
+      </span>
+      <p className="absolute inset-x-3 bottom-12 whitespace-pre-line text-[13px] font-black leading-[1.05] text-white">
+        {ad.line}
+      </p>
+      <span className="absolute bottom-4 left-3 rounded-full bg-white px-3 py-1 text-[9px] font-bold text-[#111]">
+        {ad.cta}
+      </span>
+    </div>
   );
 }
 
-function Parallax({ children }) {
-  const group = useRef(null);
-  useFrame((state) => {
-    if (!group.current) return;
-    const { x, y } = state.pointer;
-    group.current.rotation.y = THREE.MathUtils.lerp(group.current.rotation.y, x * 0.25, 0.05);
-    group.current.rotation.x = THREE.MathUtils.lerp(group.current.rotation.x, -y * 0.12, 0.05);
-  });
-  return <group ref={group}>{children}</group>;
+function AdCard({ cover, ad, config }) {
+  return (
+    <div
+      className="absolute"
+      style={{
+        left: `${config.left}%`,
+        top: `${config.top}%`,
+        width: `${config.width}%`,
+        transform: `translateZ(${config.z}px) rotate(${config.rot}deg)`,
+        transformStyle: 'preserve-3d',
+      }}
+    >
+      <div style={{ animation: `hero-float 7s ease-in-out ${config.delay}s infinite` }}>
+        <div className="relative aspect-[9/16] overflow-hidden rounded-[14px] border border-white/15 shadow-[0_30px_70px_rgba(0,0,0,0.6)]">
+          {cover ? (
+            <img src={cover} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <SampleCard ad={ad} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
-const ORBS = [
-  { layer: { type: 'shape3d', shape: 'knot', material: 'chrome', color: '#e8ecf4', rx: 0.3, ry: 0.4, rz: 0, spin: true }, pos: [-2.6, 1.55, 0.4], scale: 0.42 },
-  { layer: { type: 'shape3d', shape: 'sphere', material: 'glass', color: '#cfe3ff', rx: 0, ry: 0, rz: 0, spin: false }, pos: [2.6, 1.45, 0.6], scale: 0.38 },
-  { layer: { type: 'shape3d', shape: 'coin', material: 'gold', color: '#f5c451', rx: 1.2, ry: 0.4, rz: 0.3, spin: true }, pos: [0.95, -1.75, 1.2], scale: 0.32 },
-  { layer: { type: 'shape3d', shape: 'badge', material: 'neon', color: '#ff2fd0', rx: 0.2, ry: -0.3, rz: 0.2, spin: true }, pos: [-1.6, -1.6, 1], scale: 0.3 },
-  { layer: { type: 'shape3d', shape: 'blob', material: 'pearl', color: '#fff4fb', rx: 0, ry: 0, rz: 0, spin: true }, pos: [2.9, -1.0, -1.2], scale: 0.36 },
-];
-
+// The studio's floating wall of finished ads, turning a little with the pointer.
 export default function Hero3D({ covers = [] }) {
-  const textures = useCardTextures(covers);
+  const box = useRef(null);
+  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const ads = useMemo(() => CARDS.map((_, i) => covers[i] || ''), [covers]);
+
+  const move = (event) => {
+    const el = box.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setTilt({
+      x: (event.clientX - rect.left) / rect.width - 0.5,
+      y: (event.clientY - rect.top) / rect.height - 0.5,
+    });
+  };
+
   return (
-    <Canvas dpr={[1, 2]} camera={{ position: [0.4, 0, 8.6], fov: 42 }} gl={{ antialias: true, alpha: true }}>
-      <Lighting intensity={1.1} />
-      <Suspense fallback={null}>
-        <Parallax>
-          {CARDS.map((card, i) => (
-            <AdCard key={i} index={i} texture={textures[i]} {...card} />
+    <div
+      ref={box}
+      className="relative h-full w-full overflow-hidden"
+      onPointerMove={move}
+      onPointerLeave={() => setTilt({ x: 0, y: 0 })}
+    >
+      <div className="absolute inset-0" style={{ perspective: '1200px' }}>
+        <div
+          className="absolute inset-0"
+          style={{
+            transformStyle: 'preserve-3d',
+            transform: `rotateY(${tilt.x * 16}deg) rotateX(${tilt.y * -10}deg)`,
+            transition: 'transform 400ms ease-out',
+          }}
+        >
+          {CARDS.map((config, index) => (
+            <AdCard key={index} cover={ads[index]} ad={SAMPLE[index]} config={config} />
           ))}
-          {ORBS.map((orb, i) => (
-            <Float key={i} speed={2 + i * 0.3} rotationIntensity={0.8} floatIntensity={1.2}>
-              <group position={orb.pos}>
-                <Element layer={orb.layer} scale={orb.scale} />
-              </group>
-            </Float>
+          {ORBS.map((orb, index) => (
+            <div
+              key={`orb-${index}`}
+              className="absolute"
+              style={{
+                left: `${orb.left}%`,
+                top: `${orb.top}%`,
+                width: `${orb.size}px`,
+                height: `${orb.size}px`,
+                transform: `translateZ(${120 + index * 40}px)`,
+                animation: `hero-float 6s ease-in-out ${orb.delay}s infinite`,
+              }}
+            >
+              <Element layer={orb.layer} className="h-full w-full" />
+            </div>
           ))}
-        </Parallax>
-      </Suspense>
-      <Sparkles count={80} scale={[10, 6, 6]} size={2} speed={0.3} opacity={0.5} color="#b9c7ff" />
-    </Canvas>
+        </div>
+      </div>
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(70% 60% at 70% 20%, rgba(185,199,255,0.16), transparent 70%)',
+        }}
+      />
+    </div>
   );
 }
