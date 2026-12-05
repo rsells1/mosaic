@@ -1,9 +1,12 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { modelLabels } from '../../shared/studioModels.ts';
 import { tickCampaign } from '../../shared/studioRender.ts';
+import { isUnlimited } from '../../shared/credits.ts';
 
 const BUDGET_MS = 40000;
-const LOCK_MS = 45000;
+// A tick that runs an Opus review can overrun its budget, so the lock outlives
+// it: two tabs must never review the same take twice.
+const LOCK_MS = 75000;
 
 // Drives a campaign's renders forward. The studio calls this on a loop while
 // anything is rendering; a lock keeps two open tabs from doubling the work.
@@ -29,7 +32,7 @@ export default async function (req) {
     await db.AdCampaign.update(campaign.id, { tick_lock_at: Date.now() });
 
     try {
-      const result = await tickCampaign({ client, db, campaign, deadline, labels: modelLabels() });
+      const result = await tickCampaign({ client, db, campaign, deadline, labels: modelLabels(), unlimited: isUnlimited(user) });
       return Response.json({ campaign: result.campaign, active: result.active, counts: result.counts });
     } catch (error) {
       await db.AdCampaign.update(campaign.id, { tick_lock_at: 0 }).catch(() => {});

@@ -1,5 +1,8 @@
 // The Ad Studio renderer. Each ad is a small state machine —
 //   queued → keyframe (image model) → motion (video model, videos only) → ready
+// and a video, when the director reviews, also passes through
+//   keyframe → frame_review (re-shoot or approve) → motion → film_review (retake or ship)
+// (see studioVideo.ts)
 // — and one tick drives a whole campaign: it listens to every request in
 // flight at once, stores whatever finished, and starts new work up to a
 // concurrency cap, so a hundred-ad batch renders in parallel on fal's queue
@@ -14,6 +17,16 @@ import {
   videoRequest,
 } from './studioModels.ts';
 import { framePrompt, frameRefs, motionPrompt } from './studioDirector.ts';
+import {
+  MAX_FRAME_TAKES,
+  REVIEW_MIN_MS,
+  directedMotion,
+  extraCredits,
+  grabFrames,
+  reviewEntry,
+  reviewFilm,
+  reviewFrame,
+} from './studioVideo.ts';
 import { getBalance } from './credits.ts';
 
 export const ACTIVE = ['queued', 'keyframe', 'motion'];
@@ -68,10 +81,34 @@ export async function reserveFor({ client, db, unlimited, creatives }) {
   };
 }
 
+const EXTRA_TAGS = ['frame2', 'frame3', 'film2'];
+
 export async function refundFor(db, creative) {
   const cycle = Number(creative.render?.cycle) || 0;
   if (!cycle) return 0;
-  const key = jobKey(creative, cycle);
+  let total = 0;
+  for (const key of [jobKey(creative, cycle), ...EXTRA_TAGS.map((tag) => `${jobKey(creative, cycle)}:${tag}`)]) {
+    total += await refundKey(db, key);
+  }
+  return total;
+}
+
+// A re-shoot or retake reserves its own credits; false when they are short.
+async function reserveExtra(ctx, creative, tag) {
+  if (ctx.unlimited) return true;
+  const credits = extraCredits(creative, tag.startsWith('frame') ? 'frame' : 'film');
+  const balance = await getBalance(ctx.client).catch(() => 0);
+  if (balance < credits) return false;
+  await ctx.client.entities.CreditLedger.create({
+    delta: -credits,
+    reason: 'reserve',
+    job_id: `${jobKey(creative, Number(creative.render?.cycle) || 0)}:${tag}`,
+    note: `Ad Studio: director's ${tag.startsWith('frame') ? 're-shoot' : 'retake'}`,
+  });
+  return true;
+}
+
+async function refundKey(db, key) {
   const reserved = listOf(await db.CreditLedger.filter({ job_id: key, reason: 'reserve' }, { limit: 1 }));
   if (!reserved.length) return 0;
   const refunded = listOf(await db.CreditLedger.filter({ job_id: key, reason: 'refund' }, { limit: 1 }));
@@ -137,7 +174,10 @@ function submitStill(creative, ctx, model, tried) {
 }
 
 function submitMotion(creative, ctx, model, image) {
-  const prompt = motionPrompt({ creative, product: ctx.product });
+  // The director's prompt is written for one model's style; a fallback model
+  // gets the plain version.
+  const directed = creative.render?.final_model === model ? directedMotion(creative, ctx.product) : '';
+  const prompt = directed || motionPrompt({ creative, product: ctx.product });
   return videoRequest(model, {
     prompt,
     image,
@@ -206,7 +246,7 @@ async function finishStage(creative, ctx, polled) {
   const cost = round((Number(creative.cost_usd) || 0) + (Number(render.usd) || 0));
 
   if (render.stage === 'keyframe') {
-    const stored = await storeFile(ctx.client, polled.url, `${creative.id}-frame`, 'png');
+    const stored = await storeFile(ctx.client, polled.url, `${creative.id}-frame-${Date.now()}`, 'png');
     const next = { ...creative, image_url: stored, cost_usd: cost, used_models: used };
     if (creative.kind !== 'video') {
       return {
@@ -218,26 +258,184 @@ async function finishStage(creative, ctx, polled) {
         render: { cycle: render.cycle, done_at: Date.now(), ...keep(render) },
       };
     }
+    if (ctx.review) {
+      // The director looks at the frame before anything is filmed.
+      return {
+        status: 'keyframe',
+        stage_label: 'Opus is reviewing the frame',
+        image_url: stored,
+        cost_usd: cost,
+        used_models: used,
+        render: { ...render, stage: 'frame_review', req: null, frame_takes: (Number(render.frame_takes) || 0) + 1 },
+      };
+    }
     const started = await startStage(next, ctx, 'motion', creative.video_model);
     return { image_url: stored, cost_usd: cost, used_models: used, ...started };
   }
 
-  const stored = await storeFile(ctx.client, polled.url, `${creative.id}-film`, 'mp4');
+  const takes = (Number(render.film_takes) || 0) + 1;
+  const stored = await storeFile(ctx.client, polled.url, `${creative.id}-film-${takes}`, 'mp4');
+  if (ctx.review) {
+    return {
+      status: 'motion',
+      stage_label: 'Opus is watching the take',
+      video_url: stored,
+      cost_usd: cost,
+      used_models: used,
+      render: { ...render, stage: 'film_review', req: null, film_takes: takes },
+    };
+  }
+  return shipFilm({ ...creative, video_url: stored, cost_usd: cost, used_models: used }, render);
+}
+
+function shipFilm(creative, render) {
   return {
     status: 'ready',
     stage_label: 'Ready',
-    video_url: stored,
-    cost_usd: cost,
-    used_models: used,
-    render: { cycle: render.cycle, done_at: Date.now(), from_still: render.from_still, ...keep(render) },
+    video_url: creative.video_url,
+    cost_usd: creative.cost_usd,
+    used_models: creative.used_models,
+    error_message: '',
+    render: {
+      cycle: render.cycle,
+      done_at: Date.now(),
+      from_still: render.from_still,
+      // Shown on the ad so the client can read the prompt that was filmed.
+      ...(render.final_motion ? { final_motion: render.final_motion, final_model: render.final_model } : {}),
+      ...keep(render),
+    },
   };
+}
+
+const reviewsOf = (creative) => (Array.isArray(creative.review) ? creative.review : []);
+
+// Step 2–3 of the director's loop: approve or re-shoot the frame, then film it
+// with a prompt written for that frame and that model.
+async function directFrame(creative, ctx) {
+  const render = { ...(creative.render || {}) };
+  let result;
+  try {
+    result = await reviewFrame(ctx.client, creative, ctx);
+  } catch (error) {
+    ctx.notes.push(`${creative.title}: the frame review did not come back — filming as planned`);
+    return startStage({ ...creative, render: { ...render, stage: 'motion' } }, ctx, 'motion', creative.video_model);
+  }
+  const take = Number(render.frame_takes) || 1;
+  const review = [...reviewsOf(creative), reviewEntry('frame', take, result)].slice(-12);
+
+  if (result.verdict === 'reshoot' && (await reserveExtra(ctx, creative, `frame${take + 1}`))) {
+    ctx.notes.push(`${creative.title}: Opus re-shot the frame (${result.score}/10) — ${result.issues[0] || result.note}`);
+    const reshoot = {
+      ...creative,
+      image_prompt: result.frame_prompt,
+      review,
+      render: { ...render, prev_frame: creative.image_url, tried: [] },
+    };
+    const started = await startStage(reshoot, ctx, 'keyframe', creative.image_model);
+    if (started.status !== 'failed') {
+      return { image_prompt: result.frame_prompt, review, ...started, stage_label: 'Re-shooting the frame' };
+    }
+    // No model would take the re-shoot: film the frame there is.
+    result.verdict = 'approve';
+  }
+
+  const filmed = {
+    ...creative,
+    video_model: result.video_model,
+    duration_s: result.duration_s,
+    spoken_line: result.spoken_line,
+    review,
+    render: {
+      ...render,
+      final_motion: result.motion_prompt,
+      final_model: result.video_model,
+      frame_takes: MAX_FRAME_TAKES,
+      tried: [],
+    },
+  };
+  const started = await startStage(filmed, ctx, 'motion', result.video_model);
+  return {
+    video_model: result.video_model,
+    duration_s: result.duration_s,
+    spoken_line: result.spoken_line,
+    review,
+    ...started,
+    ...(started.status === 'motion' ? { stage_label: `Filming on ${ctx.label(result.video_model)} · directed` } : {}),
+  };
+}
+
+// Step 5: watch the take, ship it or film it once more.
+async function directFilm(creative, ctx) {
+  const render = { ...(creative.render || {}) };
+  let grabs = [];
+  try {
+    grabs = await grabFrames(creative.video_url);
+  } catch {
+    grabs = [];
+  }
+  if (!grabs.length) return shipFilm(creative, render);
+
+  let result;
+  try {
+    result = await reviewFilm(ctx.client, creative, ctx, grabs);
+  } catch {
+    return shipFilm(creative, render);
+  }
+  const take = Number(render.film_takes) || 1;
+  const review = [...reviewsOf(creative), reviewEntry('film', take, result)].slice(-12);
+
+  if (result.verdict === 'retake' && (await reserveExtra(ctx, creative, `film${take + 1}`))) {
+    const tried = [render.model].filter(Boolean);
+    const model = result.switch_model ? nextVideoModel(render.model, tried) || render.model : render.model;
+    ctx.notes.push(`${creative.title}: Opus called a retake (${result.score}/10) — ${result.issues[0] || result.note}`);
+    const retake = {
+      ...creative,
+      review,
+      render: {
+        ...render,
+        prev_video: creative.video_url,
+        final_motion: result.motion_prompt || render.final_motion,
+        final_model: model,
+        tried: [],
+      },
+    };
+    const started = await startStage(retake, ctx, 'motion', model);
+    if (started.status !== 'failed') return { review, ...started, stage_label: `Retake on ${ctx.label(model)}` };
+  }
+
+  return { review, ...shipFilm(creative, render) };
+}
+
+// A re-shoot or retake that could not render falls back to what it replaced.
+function fallBack(creative, patch) {
+  const render = creative.render || {};
+  if (patch?.status !== 'failed') return patch;
+  if (render.prev_video && creative.kind === 'video') {
+    return { ...shipFilm({ ...creative, video_url: render.prev_video }, render), error_message: '' };
+  }
+  if (render.prev_frame && render.stage === 'keyframe') {
+    return {
+      status: 'keyframe',
+      stage_label: 'Opus is reviewing the frame',
+      image_url: render.prev_frame,
+      error_message: '',
+      render: { ...render, ...(patch.render || {}), stage: 'frame_review', req: null, frame_takes: MAX_FRAME_TAKES },
+    };
+  }
+  return patch;
 }
 
 async function retryStage(creative, ctx, error) {
   const render = creative.render || {};
   const tried = [...(Array.isArray(render.tried) ? render.tried : []), render.model].filter(Boolean);
-  const next =
-    render.stage === 'keyframe' ? nextImageModel(render.model, tried) : nextVideoModel(render.model, tried);
+  // A failed reshoot or retake never hands off to another model: the take the
+  // director already has is kept instead (see fallBack).
+  const kept = render.stage === 'keyframe' ? render.prev_frame : render.prev_video;
+  const next = kept
+    ? ''
+    : render.stage === 'keyframe'
+      ? nextImageModel(render.model, tried)
+      : nextVideoModel(render.model, tried);
   ctx.notes.push(
     `${creative.title}: ${ctx.label(render.model)} failed (${String(error.message || 'error').slice(0, 80)})${
       next ? ` — handing to ${ctx.label(next)}` : ''
@@ -257,19 +455,54 @@ async function retryStage(creative, ctx, error) {
 // Moves one ad as far as it can go this tick. Returns the fields to save, or
 // null when nothing changed.
 export async function advanceCreative(creative, ctx) {
+  const patch = await advance(creative, ctx);
+  const kept = fallBack(creative, patch);
+  if (kept !== patch) {
+    // The extra take did not come back: give its credits back.
+    const render = creative.render || {};
+    const tag = render.stage === 'keyframe'
+      ? `frame${(Number(render.frame_takes) || 1) + 1}`
+      : `film${(Number(render.film_takes) || 1) + 1}`;
+    await refundKey(ctx.client.entities, `${jobKey(creative, Number(render.cycle) || 0)}:${tag}`).catch(() => 0);
+  }
+  return kept;
+}
+
+// Opus reviews are the slow part of a tick: a few at a time, and only with
+// enough time left to finish.
+function mayReview(ctx) {
+  if (ctx.deadline - Date.now() < REVIEW_MIN_MS) return false;
+  if (ctx.reviewSlots <= 0) return false;
+  ctx.reviewSlots -= 1;
+  return true;
+}
+
+async function advance(creative, ctx) {
   const render = creative.render || {};
 
   if (creative.status === 'queued') {
     if (creative.kind === 'video' && render.from_still && creative.image_url) {
+      if (ctx.review) {
+        // Animating a finished still: nothing to re-shoot, but the motion is
+        // still written for the frame that is there.
+        return {
+          status: 'keyframe',
+          stage_label: 'Opus is reviewing the frame',
+          render: { ...render, stage: 'frame_review', req: null, frame_takes: MAX_FRAME_TAKES },
+        };
+      }
       return startStage(creative, ctx, 'motion', creative.video_model);
     }
     return startStage(creative, ctx, 'keyframe', creative.image_model);
   }
 
+  if (render.stage === 'frame_review') return mayReview(ctx) ? directFrame(creative, ctx) : null;
+  if (render.stage === 'film_review') return mayReview(ctx) ? directFilm(creative, ctx) : null;
+
   if (!render.req) {
     // A stage with nothing in flight lost its request: start that stage again.
     const stage = creative.status === 'motion' ? 'motion' : 'keyframe';
-    const model = stage === 'motion' ? creative.video_model : creative.image_model;
+    const model = stage === 'motion' ? render.final_model || creative.video_model : creative.image_model;
     return startStage(creative, ctx, stage, model, render.tried || []);
   }
 
@@ -287,7 +520,9 @@ export async function advanceCreative(creative, ctx) {
 
 // --- One tick over a campaign -------------------------------------------------------
 
-export async function tickCampaign({ client, db, campaign, deadline, labels }) {
+const REVIEWS_PER_TICK = 6;
+
+export async function tickCampaign({ client, db, campaign, deadline, labels, unlimited = false }) {
   const product = campaign.product_id ? await db.Product.get(campaign.product_id).catch(() => null) : null;
   const brand = campaign.brand_id ? await db.Brand.get(campaign.brand_id).catch(() => null) : null;
 
@@ -304,12 +539,18 @@ export async function tickCampaign({ client, db, campaign, deadline, labels }) {
     creators: new Map(creatorRows.map((row) => [row.id, row])),
     label: (key) => labels[key] || key || 'the bench',
     notes: [],
+    deadline,
+    unlimited,
+    review: campaign.video_review !== false,
+    reviewSlots: REVIEWS_PER_TICK,
   };
 
   const inFlight = all.filter((row) => row.status === 'keyframe' || row.status === 'motion');
   const waiting = all.filter((row) => row.status === 'queued');
   const room = Math.max(0, MAX_IN_FLIGHT - inFlight.length);
-  const work = [...inFlight, ...waiting.slice(0, room)];
+  // Ads waiting on the director go first, while the tick has time for them.
+  const reviewing = (row) => ['frame_review', 'film_review'].includes(row.render?.stage);
+  const work = [...inFlight.filter(reviewing), ...inFlight.filter((row) => !reviewing(row)), ...waiting.slice(0, room)];
 
   const changed = new Map();
   const failed = [];

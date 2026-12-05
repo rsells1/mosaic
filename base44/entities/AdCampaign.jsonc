@@ -98,6 +98,12 @@
       "title": "Creative directions",
       "description": "Empty means the director chooses"
     },
+    "video_review": {
+      "type": "boolean",
+      "default": true,
+      "title": "Director reviews video",
+      "description": "Opus checks every keyframe before filming, writes the motion for that frame, and watches each take, re-shooting or retaking when it falls short"
+    },
     "cast_mode": {
       "type": "string",
       "enum": [

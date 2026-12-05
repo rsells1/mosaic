@@ -153,6 +153,8 @@ export const VIDEO_MODELS = {
     audio: true,
     tier: 'cinematic',
     tags: ['Cinematic', 'Native audio', 'Dialogue'],
+    prompt_guide:
+      `Write one continuous cinematic shot as flowing prose, in this order: shot size and lens, the subject and exactly what they do beat by beat, the camera move, lighting and mood, then a separate sentence starting 'Audio:' with ambience and sound effects. Dialogue goes in as: The woman says: "..." (or man/creator). About 2.5 spoken words per second, leaving the first and last second silent. Say 'no subtitles, no on-screen text'. Veo follows detail literally, so name what must NOT change (the product's label, the face).`,
     best_for:
       'Hero films: cinematic camera, real sound design and a creator speaking a line to camera with lip-sync, all in one take.',
     fallback: 'veo_31_fast',
@@ -175,6 +177,8 @@ export const VIDEO_MODELS = {
     audio: true,
     tier: 'pro',
     tags: ['Native audio', 'Dialogue', 'Value'],
+    prompt_guide:
+      `Same as Veo 3.1: one continuous shot in prose — shot size, subject action beat by beat, camera move, light, then 'Audio:' with ambience and SFX, dialogue as: The creator says: "..." at about 2.5 words per second with a silent first and last second. Keep it simple: one action, one camera move. Add 'no subtitles, no on-screen text'.`,
     best_for: 'Talking creator ads and testimonials with native voice at volume.',
     fallback: 'kling_25',
     build: ({ prompt, image, aspect, seconds }) => ({
@@ -196,6 +200,8 @@ export const VIDEO_MODELS = {
     audio: true,
     tier: 'pro',
     tags: ['UGC realism', 'Native audio', 'Handheld'],
+    prompt_guide:
+      `Write it like a shot list for a phone-shot social video: the setting, who is on camera, the camera (handheld selfie, propped phone, over-the-shoulder), then the actions in order with rough timings ('0-2s: ...'). Put spoken words in quotes after the speaker's name, natural and imperfect, about 2.5 words per second. Real-world physics, natural light, no music unless asked, no captions.`,
     best_for:
       'Phone-shot UGC that feels real: handheld selfie energy, natural speech, reactions and everyday physics.',
     fallback: 'veo_31_fast',
@@ -216,6 +222,8 @@ export const VIDEO_MODELS = {
     audio: false,
     tier: 'pro',
     tags: ['Product motion', 'Physics', 'Camera moves'],
+    prompt_guide:
+      `Short and concrete, 25–60 words: one main subject action and one camera move (slow push-in, orbit, pan, tilt, crane up). Describe the motion of things that move (liquid, fabric, hair, light) with physical verbs. Repeat that the product keeps its exact shape and label. No dialogue, no text, no multiple scene changes.`,
     best_for:
       'Silent product films: pours, splashes, fabric, macro reveals and smooth orbit or push-in camera moves.',
     fallback: 'minimax_h3',
@@ -236,6 +244,8 @@ export const VIDEO_MODELS = {
     audio: false,
     tier: 'cinematic',
     tags: ['Multi-shot', 'Fashion', 'Dynamic camera'],
+    prompt_guide:
+      `Can cut between shots: write 1–3 shots separated by '[cut]', each with shot size, subject action and camera move ('tracking shot following...', 'dolly in on...'). Keep the same subject, outfit and product across cuts. Energetic, editorial pacing; 1080p. No dialogue, no text.`,
     best_for:
       'Multi-shot sequences and fashion or lifestyle energy: cuts within one clip, dynamic tracking shots, crisp 1080p.',
     fallback: 'kling_25',
@@ -255,6 +265,8 @@ export const VIDEO_MODELS = {
     audio: false,
     tier: 'draft',
     tags: ['Fast', 'Value'],
+    prompt_guide:
+      `Concise, 20–50 words: subject action plus camera direction written in brackets, e.g. [Push in], [Pan left], [Tracking shot], [Static shot]. One idea only. No dialogue, no text.`,
     best_for: 'Fast silent drafts at the lowest cost per second.',
     fallback: '',
     build: ({ prompt, image, seconds }) => ({ prompt, image_url: image, duration: seconds }),

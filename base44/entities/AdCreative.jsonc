@@ -178,6 +178,14 @@
       "title": "Layer job",
       "description": "The layer operation in flight: decompose, edit, element or extract"
     },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      },
+      "title": "Director's review",
+      "description": "Opus's notes on each frame and take: stage (frame/film), take, verdict, score, issues, note"
+    },
     "versions": {
       "type": "array",
       "items": {

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Brain, Coins, Loader2, Rocket, Zap } from 'lucide-react';
+import { ArrowLeft, Brain, Clapperboard, Coins, Loader2, Rocket, Zap } from 'lucide-react';
 import { errorMessage, invoke } from '@/lib/api';
 import { estimateCredits, fetchCatalog, modelLabel } from '@/lib/studio';
 import { useAccount } from '@/hooks/useAccount';
@@ -102,6 +102,26 @@ function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, on
         </span>
       </label>
 
+      {form.videos ? (
+        <label className="mt-4 flex cursor-pointer items-start gap-3">
+          <input
+            type="checkbox"
+            checked={form.videoReview}
+            onChange={(event) => form.set({ videoReview: event.target.checked })}
+            className="mt-1 h-4 w-4 accent-[#2f5bff]"
+          />
+          <span>
+            <span className="inline-flex items-center gap-1.5 t-label text-ink">
+              <Clapperboard size={14} /> Director's review
+            </span>
+            <span className="block t-caption text-ink-muted">
+              Opus checks each keyframe, writes the motion for that exact frame in the video model's own style, then
+              watches every take and calls a retake when it falls short. Re-shoots and retakes use extra credits.
+            </span>
+          </span>
+        </label>
+      ) : null}
+
       <div className="mt-5">
         <ErrorLine text={error} />
       </div>
@@ -147,6 +167,7 @@ export default function StudioNew() {
     imageModel: 'auto',
     videoModel: 'auto',
     autopilot: true,
+    videoReview: true,
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -205,6 +226,7 @@ export default function StudioNew() {
         image_model: state.imageModel,
         video_model: state.videoModel,
         autopilot: state.autopilot,
+        video_review: state.videoReview,
       });
       if (!out?.campaign?.id) throw new Error(out?.error || 'The director did not start. Try again.');
       queryClient.invalidateQueries({ queryKey: ['studio-campaigns'] });

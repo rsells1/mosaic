@@ -437,7 +437,8 @@ const AD_RULES = [
   `- cta: one of ${CTAS.join(', ')}`,
   '- overlay_lines: IMAGE ads only — 0 to 3 short lines of type set inside the picture (each max 32 characters), e.g. a hook, a proof line, the offer. Empty for clean photographic ads. Always empty for video ads.',
   '- image_prompt: the frame, written like a shot list for a world-class photographer: subject and action, product placement, setting, light quality and direction, lens and camera height, composition with room for the overlay type and platform UI, colour palette, texture. 50–110 words. Never put words in quotes here — type belongs in overlay_lines.',
-  '- motion_prompt: VIDEO ads only — what happens over the clip, second by second: the action, the camera move, the pacing, the final beat, and (for models with sound) the sound design. 40–90 words. Empty for image ads.',
+  '- motion_prompt: VIDEO ads only — the shot plan: one clear action that sells the product, one camera move, the beats in order with rough timings, the end frame a CTA can sit on, and (for models with sound) the sound. 40–90 words. One continuous shot unless the model cuts. After the keyframe is rendered the director looks at it and rewrites this in the video model\'s own prompt style, so make the intent unmistakable. Empty for image ads.',
+  '- For VIDEO ads the image_prompt is FRAME ONE of that shot, not a poster: the subject caught at the start of the action, room in the direction of movement, the product in focus and unobstructed, hands natural, and never any words in the frame.',
   '- spoken_line: VIDEO ads only, and only when a person talks to camera and the chosen video model has native audio — the exact words, natural and conversational, max 22 words for 8 seconds. Empty otherwise.',
   '- duration_s: VIDEO ads only — the length the idea needs, within what the chosen model offers.',
   '- image_model and video_model: the bench key that will make this ad best. Text in frame → a model strong at typography. A real person → identity-locked models. Talking to camera → a video model with native audio. Product physics or camera moves → a silent motion specialist. Spend cinematic models on hero concepts. video_model empty for image ads.',
@@ -618,6 +619,9 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
   return [
     `A ${creative.aspect_ratio} ${creative.kind === 'video' ? 'opening frame of a video' : 'still'} ad for ${creative.platform || 'social feeds'}${product?.title ? `, advertising ${product.title}` : ''}.`,
     creative.image_prompt,
+    creative.kind === 'video'
+      ? `This image is the FIRST FRAME of a video shot that continues: ${clip(creative.motion_prompt, 400) || 'a slow hero move on the product'}. Compose for that motion — the subject caught at the start of the action with room to move, the product unobstructed and in sharp focus, natural hands and pose, real depth and light that a camera can travel through. Absolutely no words, captions or graphics.`
+      : '',
     hasPerson
       ? `Reference image 1 is the creator who appears in this ad: keep this exact person — same face, hair, skin tone and build. Do not beautify or restyle them.${creator?.look ? ` (${clip(creator.look, 160)})` : ''}`
       : '',

@@ -7,6 +7,7 @@ import { errorMessage, invoke } from '@/lib/api';
 import { ACTIVE, ASPECT_INFO, STAGE_LABELS, downloadFile, fileSafe, modelLabel } from '@/lib/studio';
 import ErrorLine from '@/components/create/ErrorLine';
 import CreatorSelect from '@/components/studio/CreatorSelect';
+import DirectorReview from '@/components/studio/DirectorReview';
 
 function Area({ label, value, onChange, rows = 3, hint = '' }) {
   return (
@@ -261,6 +262,8 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
             </div>
 
             <ErrorLine text={error} />
+
+            {creative.kind === 'video' ? <DirectorReview creative={creative} catalog={catalog} /> : null}
 
             <div className="rounded-card border border-white/10 bg-white/[0.02] p-3">
               <div className="flex items-center justify-between gap-2">

@@ -107,6 +107,7 @@ export default async function (req) {
       video_model: videoModel(data.video_model) ? data.video_model : 'auto',
       quality: ['draft', 'pro', 'cinematic'].includes(data.quality) ? data.quality : 'pro',
       autopilot: Boolean(data.autopilot),
+      video_review: data.video_review !== false,
       cast_mode: data.cast_mode === 'always' && creators.length ? 'always' : 'director',
       target_count: total,
       planned_count: 0,

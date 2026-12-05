@@ -37,6 +37,13 @@ async function call(url, init = {}) {
   return data;
 }
 
+// A quick job run inline instead of through the queue (frame grabs and the
+// like). Returns {url, data}.
+export async function falNow(model, input) {
+  const data = await call(`https://fal.run/${model}`, { method: 'POST', body: JSON.stringify(input) });
+  return { data, url: fileUrl(data) };
+}
+
 export async function falSubmit(model, input) {
   return call(`${QUEUE}/${model}`, { method: 'POST', body: JSON.stringify(input) });
 }
