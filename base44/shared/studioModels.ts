@@ -14,20 +14,49 @@ const round = (value) => Math.round((Number(value) || 0) * 10000) / 10000;
 // One credit is worth about ten cents of render cost.
 const USD_PER_CREDIT = 0.1;
 
-export const ASPECTS = ['9:16', '4:5', '1:1', '16:9'];
-
-// Named sizes the Seedream / FLUX / Ideogram family accepts.
-const IMAGE_SIZE = {
-  '9:16': 'portrait_16_9',
-  '4:5': 'portrait_4_3',
-  '1:1': 'square_hd',
-  '16:9': 'landscape_16_9',
+// Every social format the studio builds. `size` is the delivered file, `ratio`
+// the nearest framing the Gemini image models take (they snap to a fixed list;
+// the studio crops to the exact size on export), and `tall` says which way a
+// vertical/horizontal-only video model should frame it.
+export const ASPECT_SPECS = {
+  '9:16': { size: [1080, 1920], ratio: '9:16', named: 'portrait_16_9', tall: true },
+  '4:5': { size: [1080, 1350], ratio: '4:5', named: '', tall: true },
+  '3:4': { size: [1080, 1440], ratio: '3:4', named: 'portrait_4_3', tall: true },
+  '2:3': { size: [1000, 1500], ratio: '2:3', named: '', tall: true },
+  '1:1': { size: [1080, 1080], ratio: '1:1', named: 'square_hd', tall: false },
+  '1.91:1': { size: [1200, 628], ratio: '16:9', named: '', tall: false },
+  '16:9': { size: [1920, 1080], ratio: '16:9', named: 'landscape_16_9', tall: false },
 };
 
-const sizeFor = (aspect) => IMAGE_SIZE[aspect] || IMAGE_SIZE['9:16'];
+export const ASPECTS = Object.keys(ASPECT_SPECS);
+
+const spec = (aspect) => ASPECT_SPECS[aspect] || ASPECT_SPECS['9:16'];
+
+// The size to ask the Seedream / FLUX / Ideogram family for: a named size when
+// one matches exactly, otherwise exact custom dimensions of about 3.7 MP,
+// rounded to 16 px.
+const sizeFor = (aspect) => {
+  const item = spec(aspect);
+  if (item.named) return item.named;
+  const [w, h] = item.size;
+  const r = w / h;
+  const pixels = 2560 * 1440;
+  const width = Math.round(Math.sqrt(pixels * r) / 16) * 16;
+  const height = Math.round(width / r / 16) * 16;
+  return { width, height };
+};
+
+const ratioFor = (aspect) => spec(aspect).ratio;
 
 // Veo and Sora only frame vertical or horizontal; the keyframe decides the rest.
-const wideOrTall = (aspect) => (aspect === '16:9' ? '16:9' : '9:16');
+const wideOrTall = (aspect) => (aspect === '1:1' ? '9:16' : spec(aspect).tall ? '9:16' : '16:9');
+
+// Video models that take the keyframe's own shape render any format exactly.
+export const videoFitsAspect = (key, aspect) => {
+  const model = VIDEO_MODELS[key];
+  if (!model) return false;
+  return !model.aspects || model.aspects.includes(aspect);
+};
 
 export const IMAGE_MODELS = {
   nano_banana_pro: {
@@ -44,8 +73,8 @@ export const IMAGE_MODELS = {
     fallback: 'nano_banana',
     build: ({ prompt, refs, aspect }) =>
       refs.length
-        ? { prompt, image_urls: refs, aspect_ratio: aspect, num_images: 1, output_format: 'png' }
-        : { prompt, aspect_ratio: aspect, num_images: 1, output_format: 'png' },
+        ? { prompt, image_urls: refs, aspect_ratio: ratioFor(aspect), num_images: 1, output_format: 'png' }
+        : { prompt, aspect_ratio: ratioFor(aspect), num_images: 1, output_format: 'png' },
   },
   seedream_45: {
     label: 'Seedream 4.5',
@@ -108,8 +137,8 @@ export const IMAGE_MODELS = {
     fallback: 'seedream_45',
     build: ({ prompt, refs, aspect }) =>
       refs.length
-        ? { prompt, image_urls: refs, aspect_ratio: aspect, num_images: 1, output_format: 'png' }
-        : { prompt, aspect_ratio: aspect, num_images: 1, output_format: 'png' },
+        ? { prompt, image_urls: refs, aspect_ratio: ratioFor(aspect), num_images: 1, output_format: 'png' }
+        : { prompt, aspect_ratio: ratioFor(aspect), num_images: 1, output_format: 'png' },
   },
 };
 
@@ -119,6 +148,7 @@ export const VIDEO_MODELS = {
     vendor: 'Google',
     i2v: 'fal-ai/veo3.1/image-to-video',
     usd_per_sec: 0.4,
+    aspects: ['9:16', '16:9'],
     durations: [4, 6, 8],
     audio: true,
     tier: 'cinematic',
@@ -140,6 +170,7 @@ export const VIDEO_MODELS = {
     vendor: 'Google',
     i2v: 'fal-ai/veo3.1/fast/image-to-video',
     usd_per_sec: 0.15,
+    aspects: ['9:16', '16:9'],
     durations: [4, 6, 8],
     audio: true,
     tier: 'pro',
@@ -160,6 +191,7 @@ export const VIDEO_MODELS = {
     vendor: 'OpenAI',
     i2v: 'fal-ai/sora-2/image-to-video',
     usd_per_sec: 0.1,
+    aspects: ['9:16', '16:9'],
     durations: [4, 8, 12],
     audio: true,
     tier: 'pro',
@@ -310,7 +342,18 @@ export const DIRECTIONS = {
   },
 };
 
-export const PLATFORMS = ['Meta', 'Instagram', 'TikTok', 'YouTube Shorts', 'Pinterest', 'LinkedIn', 'Snapchat'];
+export const PLATFORMS = [
+  'Meta',
+  'Instagram',
+  'TikTok',
+  'YouTube Shorts',
+  'YouTube',
+  'Pinterest',
+  'LinkedIn',
+  'Snapchat',
+  'X',
+  'Google Demand Gen',
+];
 
 export const CTAS = [
   'Shop now',
@@ -404,12 +447,19 @@ export function pickImageModel({ wanted, locked, direction, hasText, hasRefs, qu
   return routeImage({ direction, hasText, hasRefs, quality });
 }
 
-export function pickVideoModel({ wanted, locked, direction, speaks, quality }) {
+export function pickVideoModel({ wanted, locked, direction, speaks, quality, aspect = '9:16' }) {
   const lock = videoModel(locked) ? locked : '';
   if (lock) return lock;
   const candidate = videoModel(wanted) ? wanted : '';
-  if (candidate && (!speaks || videoModel(candidate).audio)) return candidate;
-  return routeVideo({ direction, speaks, quality });
+  const fits = (key) => videoFitsAspect(key, aspect);
+  // A speaking ad needs sound more than an exact frame: the voice models film
+  // vertical or wide and the director keeps the action in the centre.
+  if (candidate && (!speaks || videoModel(candidate).audio) && (speaks || fits(candidate))) return candidate;
+  const routed = routeVideo({ direction, speaks, quality });
+  if (speaks || fits(routed)) return routed;
+  const tier = QUALITY_TIERS.includes(quality) ? quality : 'pro';
+  if (tier === 'draft') return 'minimax_h3';
+  return tier === 'cinematic' || direction === 'lifestyle' || direction === 'before_after' ? 'seedance_pro' : 'kling_25';
 }
 
 // The request for one model in a chain. A model without an edit endpoint is
@@ -483,6 +533,7 @@ export function catalog() {
     directions: Object.entries(DIRECTIONS).map(([key, item]) => ({ key, ...item })),
     platforms: PLATFORMS,
     aspects: ASPECTS,
+    aspect_specs: ASPECT_SPECS,
     ctas: CTAS,
   };
 }

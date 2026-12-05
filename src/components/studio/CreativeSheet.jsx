@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Copy, Download, Film, Layers3, Loader2, RotateCw, Shuffle, Trash2, Wand2 } from 'lucide-react';
+import { Check, Copy, Download, Film, Layers3, Loader2, Maximize2, RotateCw, Shuffle, Trash2, Wand2 } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, invoke } from '@/lib/api';
 import { ACTIVE, ASPECT_INFO, STAGE_LABELS, downloadFile, fileSafe, modelLabel } from '@/lib/studio';
 import ErrorLine from '@/components/create/ErrorLine';
+import CreatorSelect from '@/components/studio/CreatorSelect';
 
 function Area({ label, value, onChange, rows = 3, hint = '' }) {
   return (
@@ -39,6 +40,7 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  const [formats, setFormats] = useState([]);
 
   useEffect(() => {
     if (!creative) return;
@@ -52,7 +54,9 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
       spoken_line: creative.spoken_line || '',
       image_model: creative.image_model || '',
       video_model: creative.video_model || '',
+      creator_id: creative.creator_id || '',
     });
+    setFormats([]);
     setError('');
   }, [creative?.id, open]);
 
@@ -81,7 +85,31 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
     spoken_line: videoModel?.audio ? draft.spoken_line.trim() : '',
     image_model: draft.image_model,
     video_model: creative.kind === 'video' ? draft.video_model : '',
+    creator_id: draft.creator_id || '',
   });
+
+  // A creator is kept from their photo, which only a model that edits can do.
+  const pickCreator = (creator_id) => {
+    const model = catalog?.image_models?.find((item) => item.key === draft.image_model);
+    set({ creator_id, ...(creator_id && model && !model.edits ? { image_model: 'seedream_45' } : {}) });
+  };
+
+  const otherFormats = (catalog?.aspects || Object.keys(ASPECT_INFO)).filter((key) => key !== creative.aspect_ratio);
+  const resize = () =>
+    run(
+      'formats',
+      async () => {
+        const out = await invoke('expandAdCampaign', {
+          campaign_id: creative.campaign_id,
+          remix_of: creative.id,
+          mode: 'formats',
+          aspects: formats.length ? formats : otherFormats,
+        });
+        if (out?.error) throw new Error(out.error);
+        setFormats([]);
+      },
+      `Resizing to ${formats.length || otherFormats.length} formats`
+    );
 
   const run = async (key, task, success) => {
     setBusy(key);
@@ -213,7 +241,7 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
                 <ActionButton
                   icon={Download}
                   onClick={() =>
-                    downloadFile(media, `${fileSafe(creative.title)}.${creative.video_url ? 'mp4' : 'png'}`)
+                    downloadFile(media, `${fileSafe(creative.title)}.${creative.video_url ? 'mp4' : 'png'}`, creative.aspect_ratio)
                   }
                 >
                   Download
@@ -233,6 +261,46 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
             </div>
 
             <ErrorLine text={error} />
+
+            <div className="rounded-card border border-white/10 bg-white/[0.02] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="t-caption uppercase tracking-[0.14em] text-ink-muted">Every format</span>
+                <span className="t-caption text-ink-muted">
+                  {formats.length ? `${formats.length} picked` : 'All other formats'}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {otherFormats.map((key) => {
+                  const on = formats.includes(key);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      title={ASPECT_INFO[key]?.where}
+                      onClick={() => setFormats(on ? formats.filter((item) => item !== key) : [...formats, key])}
+                      className={`rounded-full border px-2.5 py-1 font-mono t-caption transition-colors ${
+                        on ? 'border-white/50 bg-white/10 text-ink' : 'border-white/10 text-ink-muted hover:text-ink'
+                      }`}
+                    >
+                      {key}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(busy) || rendering}
+                onClick={resize}
+                className="mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-btn border border-white/15 t-label text-ink transition-colors hover:bg-white/[0.06] disabled:opacity-40"
+              >
+                {busy === 'formats' ? <Loader2 size={14} className="animate-spin" /> : <Maximize2 size={14} />}
+                Resize to {formats.length || otherFormats.length} format{(formats.length || otherFormats.length) === 1 ? '' : 's'}
+              </button>
+              <p className="mt-2 t-caption text-ink-muted">
+                Same copy, creator and look, recomposed for each frame
+                {creative.image_url ? ' using this render as the reference' : ''}.
+              </p>
+            </div>
 
             <div className="space-y-4 border-t border-white/10 pt-5">
               <Area label="Headline" value={draft.headline} onChange={(headline) => set({ headline })} rows={1} />
@@ -258,6 +326,13 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
                   hint="One line each, up to three. Leave empty for a clean photo."
                 />
               ) : null}
+              <div>
+                <span className="t-caption uppercase tracking-[0.14em] text-ink-muted">Creator</span>
+                <CreatorSelect value={draft.creator_id} onChange={pickCreator} className="mt-1.5" />
+                {draft.creator_id !== (creative.creator_id || '') ? (
+                  <p className="mt-1.5 t-caption text-coral">Re-render to put the new creator in the ad.</p>
+                ) : null}
+              </div>
               <Area label="Frame direction" value={draft.image_prompt} onChange={(image_prompt) => set({ image_prompt })} rows={5} />
               {creative.kind === 'video' ? (
                 <>

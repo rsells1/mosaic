@@ -98,6 +98,16 @@
       "title": "Creative directions",
       "description": "Empty means the director chooses"
     },
+    "cast_mode": {
+      "type": "string",
+      "enum": [
+        "director",
+        "always"
+      ],
+      "default": "director",
+      "title": "Cast use",
+      "description": "director: the cast fronts the people-led ads Opus chooses; always: one of the cast is in every ad"
+    },
     "creator_ids": {
       "type": "array",
       "items": {

@@ -165,7 +165,8 @@ export default function StudioCampaign() {
     for (const [index, row] of rows.entries()) {
       await downloadFile(
         creativeMedia(row),
-        `${String(index + 1).padStart(3, '0')}-${fileSafe(row.title)}-${row.aspect_ratio.replace(':', 'x')}.${row.video_url ? 'mp4' : 'png'}`
+        `${String(index + 1).padStart(3, '0')}-${fileSafe(row.title)}-${row.aspect_ratio.replace(':', 'x')}.${row.video_url ? 'mp4' : 'png'}`,
+        row.aspect_ratio
       );
     }
     setBusy('');

@@ -38,10 +38,13 @@ import LayersPanel from '@/components/editor/LayersPanel';
 import Inspector, { DIRECTOR } from '@/components/editor/Inspector';
 import PromptBar from '@/components/editor/PromptBar';
 import AddMenu from '@/components/editor/AddMenu';
+import CreatorDialog from '@/components/editor/CreatorDialog';
+import { fetchCampaign } from '@/lib/studio';
 
 const POLL_MS = 2500;
 const JOB_LABEL = {
   decompose: 'Splitting into layers',
+  creator: 'Casting the creator',
   edit: 'Re-imagining the layer',
   element: 'Making the element',
   extract: 'Lifting the object out',
@@ -143,6 +146,17 @@ function Editor({ creative, campaignId, refetch }) {
   const [autosaved, setAutosaved] = useState(true);
   const busy = Boolean(job && job.status === 'running');
   const [thinking, setThinking] = useState('');
+  const [casting, setCasting] = useState(false);
+
+  // The campaign's product, so a creator can be added holding it.
+  const { data: product } = useQuery({
+    queryKey: ['studio-editor-product', campaignId],
+    queryFn: async () => {
+      const campaign = await fetchCampaign(campaignId);
+      return campaign?.product_id ? base44.entities.Product.get(campaign.product_id) : null;
+    },
+    staleTime: 600000,
+  });
 
   const fail = useCallback(
     (error, fallback) => toast({ title: fallback, description: errorMessage(error, ''), variant: 'destructive' }),
@@ -185,6 +199,16 @@ function Editor({ creative, campaignId, refetch }) {
           patchLayer(result.layer_id, { src: result.src });
           setSelected(result.layer_id);
         }
+      } else if (done.op === 'element' && result.src && result.person) {
+        // A creator stands in the lower part of the frame, cut out at 3:4.
+        const ratio = current.width / current.height;
+        let h = 0.72;
+        let w = (0.75 * h) / ratio;
+        if (w > 0.95) {
+          w = 0.95;
+          h = (w * ratio) / 0.75;
+        }
+        addLayer(imageLayer({ src: result.src, name: String(result.name || 'Creator').slice(0, 24), role: 'element', x: 0.5 - w / 2, y: 1 - h, w, h }));
       } else if (done.op === 'element' && result.src) {
         const w = 0.5;
         const h = w * (current.width / current.height);
@@ -398,7 +422,7 @@ function Editor({ creative, campaignId, refetch }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [duplicateLayer, getDoc, patchLayer, redo, removeLayer, selected, setSelected, undo]);
 
-  const status = busy ? JOB_LABEL[job.op] || 'Working' : thinking;
+  const status = busy ? (job.params?.person ? JOB_LABEL.creator : JOB_LABEL[job.op]) || 'Working' : thinking;
   const isVideo = creative.kind === 'video';
 
   return (
@@ -498,6 +522,18 @@ function Editor({ creative, campaignId, refetch }) {
         </div>
       </header>
 
+      <CreatorDialog
+        open={casting}
+        busy={busy}
+        onClose={() => setCasting(false)}
+        productImage={(product?.images || []).find(Boolean) || ''}
+        productName={product?.title || ''}
+        onAdd={async ({ name, refs, prompt }) => {
+          setCasting(false);
+          await start({ op: 'element', person: true, name, refs, prompt });
+        }}
+      />
+
       <div className="flex min-h-0 flex-1">
         {/* Left rail */}
         <aside className="relative z-10 flex w-[272px] shrink-0 flex-col border-r border-white/[0.06] bg-[#0a0a10]/80 backdrop-blur-xl">
@@ -507,6 +543,7 @@ function Editor({ creative, campaignId, refetch }) {
             onShape={(shape, label) => addLayer(shape3dLayer(doc, { shape, name: label }))}
             onElement={focusElement}
             onUpload={uploadLayer}
+            onCreator={() => setCasting(true)}
           />
           <LayersPanel editor={editor} />
           {doc.flat ? (

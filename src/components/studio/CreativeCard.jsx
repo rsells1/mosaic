@@ -125,7 +125,7 @@ export default function CreativeCard({ creative, catalog, onOpen, onFavorite }) 
       {creative.image_url && !rendering ? (
         <Link
           to={`/studio/${creative.campaign_id}/edit/${creative.id}`}
-          className="studio-cta absolute left-1/2 top-[38%] inline-flex -translate-x-1/2 translate-y-2 items-center gap-1.5 rounded-full px-3.5 py-2 t-caption font-semibold text-white opacity-0 transition-all group-hover:translate-y-0 group-hover:opacity-100"
+          className="studio-cta absolute left-1/2 top-[38%] inline-flex -translate-x-1/2 translate-y-2 items-center gap-1.5 pointer-events-none rounded-full px-3.5 py-2 t-caption font-semibold text-white opacity-0 transition-all group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
         >
           <Layers3 size={13} />
           {creative.layers?.layers?.length > 1 ? 'Edit layers' : 'Open in Studio'}

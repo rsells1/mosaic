@@ -1,17 +1,45 @@
-import { ASPECT_INFO, OBJECTIVES } from '@/lib/studio';
+import { ASPECT_INFO, OBJECTIVES, PLATFORM_ASPECTS, aspectsForPlatforms } from '@/lib/studio';
 import Toggle from '@/components/studio/Toggle';
 
 const flip = (list, item) => (list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
 
 export default function FormatPicker({ catalog, aspects, onAspects, platforms, onPlatforms, objective, onObjective }) {
   const aspectKeys = catalog?.aspects || Object.keys(ASPECT_INFO);
-  const platformKeys = catalog?.platforms || [];
+  const platformKeys = catalog?.platforms || Object.keys(PLATFORM_ASPECTS);
+  const table = catalog?.platform_aspects || PLATFORM_ASPECTS;
+  const matched = aspectsForPlatforms(platforms, table).filter((key) => aspectKeys.includes(key));
+  const same = (a, b) => a.length === b.length && a.every((key) => b.includes(key));
+  const quick = [
+    ['Match my placements', matched],
+    ['Every format', aspectKeys],
+    ['Vertical only', ['9:16']],
+  ];
 
   return (
     <div className="space-y-6">
       <div>
-        <p className="t-label text-ink">Aspect ratios</p>
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="t-label text-ink">
+            Formats <span className="t-caption text-ink-muted">· {aspects.length} of {aspectKeys.length}</span>
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {quick.map(([label, keys]) =>
+              keys.length ? (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => onAspects(keys)}
+                  className={`rounded-full border px-3 py-1 t-caption transition-colors ${
+                    same(keys, aspects) ? 'border-white/40 bg-white/10 text-ink' : 'border-white/10 text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {label}
+                </button>
+              ) : null
+            )}
+          </div>
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
           {aspectKeys.map((key) => {
             const info = ASPECT_INFO[key] || { w: 1, h: 1, label: key, where: '' };
             const on = aspects.includes(key);
@@ -36,8 +64,18 @@ export default function FormatPicker({ catalog, aspects, onAspects, platforms, o
                   />
                 </span>
                 <span className="min-w-0">
-                  <span className="block font-mono t-label text-ink">{key}</span>
-                  <span className="block truncate t-caption text-ink-muted">{info.where}</span>
+                  <span className="flex items-baseline gap-2">
+                    <span className="font-mono t-label text-ink">{key}</span>
+                    <span className="t-caption text-ink-muted">{info.label}</span>
+                  </span>
+                  <span className="block truncate t-caption text-ink-muted" title={info.where}>
+                    {info.where}
+                  </span>
+                  {info.size ? (
+                    <span className="block font-mono text-[10px] text-ink-muted/70">
+                      {info.size[0]}×{info.size[1]}
+                    </span>
+                  ) : null}
                 </span>
               </button>
             );

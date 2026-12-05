@@ -86,6 +86,10 @@ export async function refundFor(db, creative) {
   return credits;
 }
 
+// What a render cycle carries over: a resized ad keeps its source frame.
+const keep = (render) =>
+  Object.fromEntries(['reframe_from', 'resize_of'].filter((key) => render?.[key]).map((key) => [key, render[key]]));
+
 // Puts ads in the render queue. Their render state is reset for a fresh cycle;
 // an animation of a finished still starts from that still.
 export async function queueCreatives({ client, db, unlimited, creatives }) {
@@ -105,6 +109,7 @@ export async function queueCreatives({ client, db, unlimited, creatives }) {
         render: {
           cycle: creative._cycle || (Number(creative.render?.cycle) || 0) + 1,
           from_still: fromStill,
+          ...keep(creative.render),
         },
       });
     })
@@ -210,7 +215,7 @@ async function finishStage(creative, ctx, polled) {
         image_url: stored,
         cost_usd: cost,
         used_models: used,
-        render: { cycle: render.cycle, done_at: Date.now() },
+        render: { cycle: render.cycle, done_at: Date.now(), ...keep(render) },
       };
     }
     const started = await startStage(next, ctx, 'motion', creative.video_model);
@@ -224,7 +229,7 @@ async function finishStage(creative, ctx, polled) {
     video_url: stored,
     cost_usd: cost,
     used_models: used,
-    render: { cycle: render.cycle, done_at: Date.now(), from_still: render.from_still },
+    render: { cycle: render.cycle, done_at: Date.now(), from_still: render.from_still, ...keep(render) },
   };
 }
 

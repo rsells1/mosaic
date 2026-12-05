@@ -35,7 +35,10 @@ const GREEN =
 export const FRAME = {
   '9:16': [1080, 1920],
   '4:5': [1080, 1350],
+  '3:4': [1080, 1440],
+  '2:3': [1000, 1500],
   '1:1': [1080, 1080],
+  '1.91:1': [1200, 628],
   '16:9': [1920, 1080],
 };
 
@@ -199,14 +202,21 @@ export function buildJob({ op, creative, params, read }) {
   }
 
   if (op === 'element') {
+    const refs = (Array.isArray(params.refs) ? params.refs : []).map(httpUrl).filter(Boolean).slice(0, 3);
+    const person = Boolean(params.person) && refs.length > 0;
+    const look = refs.length
+      ? person
+        ? 'Reference image 1 is a real creator: keep this exact person — same face, hair, skin tone and build, not beautified or restyled. Show them from the waist up, natural and camera-ready, as they would appear in a UGC ad.'
+        : 'Use the reference images exactly as given where the request mentions them.'
+      : '';
     return {
       ...base,
-      params: { prompt: clip(params.prompt, 300) },
+      params: { prompt: clip(params.prompt, 300), person, name: clip(params.name, 40) },
       steps: [
-        step('make', 'make', {
-          from: [],
-          aspect: '1:1',
-          prompt: `${clip(params.prompt, 600)}. A single isolated element for an ad, centred, the whole thing visible with margin around it, crisp studio lighting, photoreal unless the request says otherwise, ${GREEN}.`,
+        step('make', refs.length ? 'edit' : 'make', {
+          from: refs,
+          aspect: person ? '3:4' : '1:1',
+          prompt: `${clip(params.prompt, 600)}. ${look} A single isolated element for an ad, centred, the whole thing visible with margin around it, crisp studio lighting, photoreal unless the request says otherwise, ${GREEN}.`,
         }),
         step('cutout', 'cutout', { from: ['step:make'] }),
       ],
@@ -454,7 +464,9 @@ export function jobResult(job, creative) {
   if (job.op === 'edit') {
     return { layer_id: job.params.layer_id, src: out(job, 'cutout') || out(job, 'edit') };
   }
-  if (job.op === 'element') return { src: out(job, 'cutout') || out(job, 'make'), name: job.params.prompt };
+  if (job.op === 'element') {
+    return { src: out(job, 'cutout') || out(job, 'make'), name: job.params.name || job.params.prompt, person: Boolean(job.params.person) };
+  }
   if (job.op === 'extract') {
     return {
       src: out(job, 'cutout'),

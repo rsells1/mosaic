@@ -2,12 +2,13 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import {
   ADS_SCHEMA,
   BATCH,
+  PLATFORM_ASPECTS,
   batchPrompt,
   direct,
   normaliseAd,
   remixPrompt,
 } from '../../shared/studioDirector.ts';
-import { creativeCost, modelLabels } from '../../shared/studioModels.ts';
+import { ASPECTS, PLATFORMS, creativeCost, modelLabels, pickVideoModel, videoFitsAspect } from '../../shared/studioModels.ts';
 import { logLine, queueCreatives } from '../../shared/studioRender.ts';
 import { isUnlimited } from '../../shared/credits.ts';
 
@@ -66,6 +67,76 @@ export default async function (req) {
       if (!parent || parent.campaign_id !== campaign.id) {
         return Response.json({ error: 'That ad is not in this campaign.' }, { status: 404 });
       }
+      // Resize: the same ad rebuilt for other formats, its finished frame
+      // passed along as a reference so every size looks like one campaign.
+      if (data.mode === 'formats') {
+        const wanted = (Array.isArray(data.aspects) ? data.aspects : ASPECTS)
+          .map(String)
+          .filter((aspect) => ASPECTS.includes(aspect) && aspect !== parent.aspect_ratio);
+        const have = new Set(
+          listOf(await db.AdCreative.filter({ campaign_id: campaign.id, parent_id: parent.id }, { limit: 100 }))
+            .filter((row) => row.render?.resize_of === parent.id || row.title?.startsWith(`${parent.title} · `))
+            .map((row) => row.aspect_ratio)
+        );
+        const aspects = wanted.filter((aspect) => !have.has(aspect));
+        if (!aspects.length) {
+          return Response.json({ error: 'This ad already exists in every format you picked.' }, { status: 400 });
+        }
+        const places = [...(Array.isArray(campaign.platforms) ? campaign.platforms : []), ...PLATFORMS];
+        const placeFor = (aspect) =>
+          (PLATFORM_ASPECTS[parent.platform] || []).includes(aspect)
+            ? parent.platform
+            : places.find((place) => (PLATFORM_ASPECTS[place] || []).includes(aspect)) || parent.platform;
+        const ref = /^https?:/.test(String(parent.image_url || '')) ? parent.image_url : '';
+
+        const rows = aspects.map((aspect) => {
+          let video_model = parent.video_model || '';
+          if (parent.kind === 'video' && !parent.spoken_line && !videoFitsAspect(video_model, aspect)) {
+            video_model = pickVideoModel({ direction: parent.direction, speaks: false, quality: campaign.quality, aspect });
+          }
+          const row = {
+            campaign_id: campaign.id,
+            slot: -1,
+            parent_id: parent.id,
+            kind: parent.kind,
+            concept_index: parent.concept_index,
+            concept_name: parent.concept_name,
+            direction: parent.direction,
+            aspect_ratio: aspect,
+            platform: placeFor(aspect),
+            title: `${parent.title} · ${aspect}`,
+            headline: parent.headline,
+            primary_text: parent.primary_text,
+            cta: parent.cta,
+            overlay_lines: parent.overlay_lines || [],
+            image_prompt: parent.image_prompt,
+            motion_prompt: parent.motion_prompt || '',
+            spoken_line: parent.spoken_line || '',
+            duration_s: parent.duration_s || 0,
+            creator_id: parent.creator_id || '',
+            image_model: parent.image_model,
+            video_model,
+            model_reason: parent.model_reason || '',
+            status: 'planned',
+            stage_label: 'Planned',
+            favorite: false,
+            render: { resize_of: parent.id, ...(ref ? { reframe_from: ref } : {}) },
+          };
+          return { ...row, credits: creativeCost(row).credits, cost_usd: 0 };
+        });
+
+        const created = listOf(await base44.entities.AdCreative.bulkCreate(rows));
+        const queued = await queueCreatives({ client, db, unlimited: isUnlimited(user), creatives: created });
+        const fresh = await db.AdCampaign.get(campaign.id).catch(() => campaign);
+        const log = logLine(fresh, `Resizing “${parent.title}” to ${aspects.join(', ')}.`, 'remix');
+        const updated = await db.AdCampaign.update(campaign.id, {
+          status: queued.queued > 0 ? 'rendering' : fresh.status,
+          log: queued.short ? logLine({ log }, `Not enough credits for ${queued.short} of them — they wait as planned.`, 'warn') : log,
+          credits_spent: (Number(fresh.credits_spent) || 0) + queued.spent,
+        });
+        return Response.json({ campaign: updated, creatives: created, queued });
+      }
+
       const mode = data.mode === 'animate' ? 'animate' : 'variations';
       if (mode === 'animate' && !parent.image_url) {
         return Response.json({ error: 'Render the still first, then animate it.' }, { status: 400 });

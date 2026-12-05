@@ -38,11 +38,62 @@ export const VOLUME_PRESETS = [
 ];
 
 export const ASPECT_INFO = {
-  '9:16': { label: 'Vertical', w: 9, h: 16, where: 'Reels, TikTok, Stories' },
-  '4:5': { label: 'Portrait', w: 4, h: 5, where: 'Feed' },
-  '1:1': { label: 'Square', w: 1, h: 1, where: 'Feed, LinkedIn' },
-  '16:9': { label: 'Landscape', w: 16, h: 9, where: 'YouTube, CTV' },
+  '9:16': { label: 'Vertical', w: 9, h: 16, size: [1080, 1920], where: 'Reels, TikTok, Stories, Shorts, Snap' },
+  '4:5': { label: 'Portrait', w: 4, h: 5, size: [1080, 1350], where: 'Instagram & Facebook feed' },
+  '3:4': { label: 'Tall feed', w: 3, h: 4, size: [1080, 1440], where: 'Instagram grid & feed' },
+  '2:3': { label: 'Pin', w: 2, h: 3, size: [1000, 1500], where: 'Pinterest' },
+  '1:1': { label: 'Square', w: 1, h: 1, size: [1080, 1080], where: 'Feed, LinkedIn, X' },
+  '1.91:1': { label: 'Link banner', w: 1.91, h: 1, size: [1200, 628], where: 'Meta, LinkedIn & X link ads, Demand Gen' },
+  '16:9': { label: 'Landscape', w: 16, h: 9, size: [1920, 1080], where: 'YouTube, X, LinkedIn video, CTV' },
 };
+
+// The formats each placement runs; the server sends the same table with the
+// catalog, this copy covers the first paint.
+export const PLATFORM_ASPECTS = {
+  Meta: ['9:16', '4:5', '1:1', '1.91:1', '16:9'],
+  Instagram: ['9:16', '4:5', '3:4', '1:1'],
+  TikTok: ['9:16'],
+  'YouTube Shorts': ['9:16'],
+  YouTube: ['16:9'],
+  Snapchat: ['9:16'],
+  Pinterest: ['2:3', '9:16', '1:1'],
+  LinkedIn: ['1:1', '4:5', '1.91:1', '16:9'],
+  X: ['1:1', '16:9', '1.91:1'],
+  'Google Demand Gen': ['1.91:1', '1:1', '4:5', '9:16'],
+};
+
+export function aspectsForPlatforms(platforms, table = PLATFORM_ASPECTS) {
+  const out = new Set();
+  for (const place of platforms || []) for (const aspect of table[place] || []) out.add(aspect);
+  return Object.keys(ASPECT_INFO).filter((aspect) => out.has(aspect));
+}
+
+// Delivers an image at the format's exact size. Some models snap to the
+// nearest ratio they support, so the file is centre-cropped and scaled to the
+// spec; if the host refuses canvas access the original file is returned.
+export async function exactImageBlob(url, aspect) {
+  const [W, H] = ASPECT_INFO[aspect]?.size || [0, 0];
+  if (!W) return null;
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.crossOrigin = 'anonymous';
+      el.onload = () => resolve(el);
+      el.onerror = reject;
+      el.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const scale = Math.max(W / img.naturalWidth, H / img.naturalHeight);
+    const dw = img.naturalWidth * scale;
+    const dh = img.naturalHeight * scale;
+    canvas.getContext('2d').drawImage(img, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    return await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  } catch {
+    return null;
+  }
+}
 
 export const STAGE_LABELS = {
   planned: 'Planned',
@@ -164,10 +215,10 @@ export function downloadText(name, text, type = 'text/csv') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function downloadFile(url, name) {
+export async function downloadFile(url, name, aspect = '') {
   try {
-    const res = await fetch(url);
-    const blob = await res.blob();
+    const exact = aspect && !/\.mp4$/i.test(name) ? await exactImageBlob(url, aspect) : null;
+    const blob = exact || (await (await fetch(url)).blob());
     const href = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = href;

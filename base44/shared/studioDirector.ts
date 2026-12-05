@@ -192,6 +192,9 @@ function factSheet({ campaign, product, brand, creators }) {
           )
           .join('; ')}`
       : 'CAST: no fixed creators; describe the person in the frame direction when a person appears.',
+    creators?.length && campaign?.cast_mode === 'always'
+      ? 'CAST RULE: every single ad features one of these creators on screen — even product, offer and typographic ads show the creator holding, using or presenting the product. Always set creator_id.'
+      : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -336,15 +339,25 @@ export function normaliseStrategy(raw, campaign) {
 // gets its fair share, and images and videos are interleaved so the first
 // batches already show the whole range.
 
-const PLATFORM_ASPECTS = {
-  Meta: ['9:16', '4:5', '1:1', '16:9'],
-  Instagram: ['9:16', '4:5', '1:1'],
+export const PLATFORM_ASPECTS = {
+  Meta: ['9:16', '4:5', '1:1', '1.91:1', '16:9'],
+  Instagram: ['9:16', '4:5', '3:4', '1:1'],
   TikTok: ['9:16'],
   'YouTube Shorts': ['9:16'],
+  YouTube: ['16:9'],
   Snapchat: ['9:16'],
-  Pinterest: ['9:16', '4:5'],
-  LinkedIn: ['1:1', '4:5', '16:9'],
+  Pinterest: ['2:3', '9:16', '1:1'],
+  LinkedIn: ['1:1', '4:5', '1.91:1', '16:9'],
+  X: ['1:1', '16:9', '1.91:1'],
+  'Google Demand Gen': ['1.91:1', '1:1', '4:5', '9:16'],
 };
+
+// The formats a set of placements runs in, for "match my placements".
+export function aspectsFor(platforms) {
+  const out = new Set();
+  for (const place of list(platforms)) for (const aspect of PLATFORM_ASPECTS[place] || []) out.add(aspect);
+  return ASPECTS.filter((aspect) => out.has(aspect));
+}
 
 export function buildSlots({ imageCount, videoCount, aspects, platforms, concepts }) {
   const images = Math.max(0, Math.min(MAX_ADS, Math.round(Number(imageCount) || 0)));
@@ -500,6 +513,11 @@ export function normaliseAd(raw, slot, ctx) {
 
   let creatorId = clip(raw?.creator_id || concept.creator_id, 64);
   if (!castIds.has(creatorId)) creatorId = '';
+  // "In every ad": a frame the director left empty still gets one of the cast,
+  // taken in turn so the whole cast is used.
+  if (!creatorId && campaign.cast_mode === 'always' && creators?.length) {
+    creatorId = creators[Math.abs(Number(slot.slot) || 0) % creators.length].id;
+  }
 
   const hasRefs = Boolean((product?.images || []).filter(Boolean).length || creatorId);
 
@@ -521,6 +539,7 @@ export function normaliseAd(raw, slot, ctx) {
           direction,
           speaks: speaksWanted && DIRECTIONS[direction]?.speaks !== false,
           quality: campaign.quality,
+          aspect: slot.aspect,
         })
       : '';
 
@@ -565,7 +584,10 @@ export function normaliseAd(raw, slot, ctx) {
 const SAFE_ZONE = {
   '9:16': 'Keep the top 14% and bottom 22% of the frame free of key detail — platform UI sits there.',
   '4:5': 'Keep a calm margin around the edges for feed cropping.',
+  '3:4': 'Tall feed frame: subject centred, a calm margin at the edges for grid cropping.',
+  '2:3': 'Pinterest pin: subject in the upper two thirds, room at the bottom for the title overlay.',
   '1:1': 'Centre-weighted composition that survives a square crop.',
+  '1.91:1': 'Wide link-ad banner: subject on the left or right third, generous breathing room, nothing important near the top or bottom edge.',
   '16:9': 'Wide cinematic composition with the subject on a third.',
 };
 
@@ -576,6 +598,9 @@ export function frameRefs({ creative, product, creator, stillUrl }) {
   if (person && creative.creator_id) refs.push(person);
   const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
   if (photos[0]) refs.push(photos[0]);
+  // A resize of a finished ad keeps its look: the original frame rides along.
+  const reframe = creative.render?.reframe_from || '';
+  if (reframe && /^https?:/.test(reframe)) refs.push(reframe);
   return refs;
 }
 
@@ -585,7 +610,8 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
     : [];
   const font = list(brand?.fonts)[0] || '';
   const hasPerson = Boolean(creator && creative.creator_id && refs.includes(creator.avatar_image));
-  const productRef = refs.length > (hasPerson ? 1 : 0);
+  const reframe = creative.render?.reframe_from && refs.includes(creative.render.reframe_from) ? creative.render.reframe_from : '';
+  const productRef = refs.length - (hasPerson ? 1 : 0) - (reframe ? 1 : 0) > 0;
   const productIndex = hasPerson ? 2 : 1;
   const overlay = creative.kind === 'image' ? list(creative.overlay_lines) : [];
 
@@ -593,13 +619,16 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
     `A ${creative.aspect_ratio} ${creative.kind === 'video' ? 'opening frame of a video' : 'still'} ad for ${creative.platform || 'social feeds'}${product?.title ? `, advertising ${product.title}` : ''}.`,
     creative.image_prompt,
     hasPerson
-      ? `Reference image 1 is the creator: keep this exact person — same face, hair, skin tone and build. Do not beautify or restyle them.${creator?.look ? ` (${clip(creator.look, 160)})` : ''}`
+      ? `Reference image 1 is the creator who appears in this ad: keep this exact person — same face, hair, skin tone and build. Do not beautify or restyle them.${creator?.look ? ` (${clip(creator.look, 160)})` : ''}`
       : '',
     productRef
       ? `Reference image ${productIndex} is the real product: keep its exact shape, colours, packaging and printed label. Never redraw, rewrite or invent text on the product, and leave out any promo sticker or price tag from the photo.`
       : product?.title
         ? `The product is ${product.title}${product?.description ? ` — ${clip(product.description, 160)}` : ''}.`
         : '',
+    reframe
+      ? `Reference image ${refs.indexOf(reframe) + 1} is this same ad already made in another format. Recreate it for a ${creative.aspect_ratio} frame: the same scene, people, product, wardrobe, light, colour and words, recomposed to fill the new shape naturally — not stretched, letterboxed or cropped.`
+      : '',
     overlay.length
       ? `Set these exact words as crisp, professional ad typography, spelled exactly as written, with strong contrast and clear hierarchy (first line largest)${font ? `, in a typeface like ${font}` : ''}: ${overlay.map((line) => `"${line}"`).join(' / ')}. No other words anywhere in the image.`
       : 'No text, captions, watermarks or added logos anywhere in the frame.',

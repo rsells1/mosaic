@@ -1,14 +1,19 @@
-import { useQuery } from '@tanstack/react-query';
-import { Check } from 'lucide-react';
-import { fetchCreators } from '@/lib/api';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Check, Search } from 'lucide-react';
+import { matchesCreator, useCreatorLibrary } from '@/components/studio/CreatorSelect';
 
 const MAX_CAST = 8;
 
 export default function CastPicker({ value, onChange }) {
-  const { data: creators = [], isLoading } = useQuery({
-    queryKey: ['creators'],
-    queryFn: () => fetchCreators({ limit: 60 }),
-  });
+  const { data: creators = [], isLoading } = useCreatorLibrary();
+  const [query, setQuery] = useState('');
+  // Picked creators stay in front so a search never hides who is cast.
+  const shown = useMemo(() => {
+    const picked = creators.filter((creator) => value.includes(creator.id));
+    const rest = creators.filter((creator) => !value.includes(creator.id) && matchesCreator(creator, query));
+    return [...picked, ...rest];
+  }, [creators, value, query]);
 
   if (isLoading) {
     return (
@@ -21,15 +26,37 @@ export default function CastPicker({ value, onChange }) {
   }
 
   if (!creators.length) {
-    return <p className="t-body-sm text-ink-muted">No AI creators yet — the director will cast the people it needs.</p>;
+    return (
+      <p className="t-body-sm text-ink-muted">
+        No creators in your library yet — the director will cast the people it needs.{' '}
+        <Link to="/creators" className="text-ink underline underline-offset-2">
+          Open the creator library
+        </Link>
+      </p>
+    );
   }
 
   const flip = (id) =>
     onChange(value.includes(id) ? value.filter((item) => item !== id) : [...value, id].slice(-MAX_CAST));
 
   return (
+    <div>
+      <div className="mb-4 flex items-center gap-3">
+        <div className="relative max-w-sm flex-1">
+          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={`Search ${creators.length} creators by name, vibe, niche or look`}
+            className="h-10 w-full rounded-btn border border-white/10 bg-white/[0.03] pl-9 pr-3 t-body-sm text-ink placeholder:text-ink-muted outline-none focus:border-white/30"
+          />
+        </div>
+        <span className="t-caption text-ink-muted">
+          {value.length}/{MAX_CAST}
+        </span>
+      </div>
     <div className="no-scrollbar -mx-1 flex gap-4 overflow-x-auto px-1 pb-1">
-      {creators.map((creator) => {
+      {shown.map((creator) => {
         const on = value.includes(creator.id);
         return (
           <button
@@ -62,6 +89,7 @@ export default function CastPicker({ value, onChange }) {
           </button>
         );
       })}
+    </div>
     </div>
   );
 }

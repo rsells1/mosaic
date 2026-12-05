@@ -142,6 +142,7 @@ export default function StudioNew() {
     objective: 'conversions',
     directions: [],
     creatorIds: [],
+    castMode: 'director',
     quality: 'pro',
     imageModel: 'auto',
     videoModel: 'auto',
@@ -199,6 +200,7 @@ export default function StudioNew() {
         objective: state.objective,
         directions: state.directions,
         creator_ids: state.creatorIds,
+        cast_mode: state.castMode,
         quality: state.quality,
         image_model: state.imageModel,
         video_model: state.videoModel,
@@ -322,6 +324,27 @@ export default function StudioNew() {
                 <div className="mt-4">
                   <CastPicker value={state.creatorIds} onChange={(creatorIds) => set({ creatorIds })} />
                 </div>
+                {state.creatorIds.length ? (
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    {[
+                      ['director', 'Where they fit', 'Opus puts them in the people-led ads'],
+                      ['always', 'In every ad', 'Every image and video features one of them'],
+                    ].map(([key, label, hint]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        aria-pressed={state.castMode === key}
+                        onClick={() => set({ castMode: key })}
+                        className={`rounded-card border px-4 py-2.5 text-left transition-all ${
+                          state.castMode === key ? 'studio-ring border-transparent bg-white/[0.06]' : 'border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        <span className="block t-label text-ink">{label}</span>
+                        <span className="block t-caption text-ink-muted">{hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             </Section>
 
