@@ -146,8 +146,11 @@ export function estimateCredits({ images, videos, quality, imageModel, videoMode
   const perImage = imgModel?.credits || TIER_IMAGE[quality] || 5;
   let perVideo = TIER_VIDEO[quality] || 14;
   if (vidModel) {
-    const seconds = vidModel.durations?.[vidModel.durations.length - 1] || 8;
-    perVideo = Math.max(10, perImage + Math.ceil((vidModel.usd_per_sec * seconds) / 0.1));
+    // A storyboarded video: about three frames (with a redraw allowance) and
+    // about twelve seconds of clips (with a retake allowance), plus voice and cut.
+    const imageUsd = imgModel?.usd || 0.04;
+    const usd = 3 * imageUsd * 1.5 + 12 * vidModel.usd_per_sec * 1.35 + 0.07;
+    perVideo = Math.max(12, Math.ceil(usd / 0.1));
   }
   return Math.round(images * perImage + videos * perVideo);
 }

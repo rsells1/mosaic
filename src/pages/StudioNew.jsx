@@ -115,8 +115,9 @@ function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, on
               <Clapperboard size={14} /> Director's review
             </span>
             <span className="block t-caption text-ink-muted">
-              Opus checks each keyframe, writes the motion for that exact frame in the video model's own style, then
-              watches every take and calls a retake when it falls short. Re-shoots and retakes use extra credits.
+              Every video is storyboarded shot by shot. With this on, Opus checks every drawn frame before anything is
+              filmed, writes each shot's motion for that exact frame, and watches the dailies — redraws and retakes are
+              included in the price. Off is faster, with no checks.
             </span>
           </span>
         </label>

@@ -2,7 +2,8 @@
 //   queued → keyframe (image model) → motion (video model, videos only) → ready
 // and a video, when the director reviews, also passes through
 //   keyframe → frame_review (re-shoot or approve) → motion → film_review (retake or ship)
-// (see studioVideo.ts)
+// (see studioVideo.ts). New videos are storyboarded instead — boarded, drawn,
+// checked, voiced, filmed shot by shot and cut together (see studioFilm.ts).
 // — and one tick drives a whole campaign: it listens to every request in
 // flight at once, stores whatever finished, and starts new work up to a
 // concurrency cap, so a hundred-ad batch renders in parallel on fal's queue
@@ -28,6 +29,7 @@ import {
   reviewFrame,
 } from './studioVideo.ts';
 import { getBalance } from './credits.ts';
+import { DIRECTOR_STAGES, advanceFilm } from './studioFilm.ts';
 
 export const ACTIVE = ['queued', 'keyframe', 'motion'];
 const MAX_IN_FLIGHT = 24;
@@ -480,6 +482,13 @@ function mayReview(ctx) {
 async function advance(creative, ctx) {
   const render = creative.render || {};
 
+  // Every new video is storyboarded (studioFilm.ts). Animating a finished
+  // still, and ads already filming the single-shot way, keep this path.
+  const animatesStill = Boolean(render.from_still && creative.image_url);
+  if (creative.kind === 'video' && (render.film || (creative.status === 'queued' && !animatesStill))) {
+    return advanceFilm(creative, ctx);
+  }
+
   if (creative.status === 'queued') {
     if (creative.kind === 'video' && render.from_still && creative.image_url) {
       if (ctx.review) {
@@ -543,13 +552,15 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
     unlimited,
     review: campaign.video_review !== false,
     reviewSlots: REVIEWS_PER_TICK,
+    quality: campaign.quality || 'pro',
+    mayReview: () => mayReview(ctx),
   };
 
   const inFlight = all.filter((row) => row.status === 'keyframe' || row.status === 'motion');
   const waiting = all.filter((row) => row.status === 'queued');
   const room = Math.max(0, MAX_IN_FLIGHT - inFlight.length);
   // Ads waiting on the director go first, while the tick has time for them.
-  const reviewing = (row) => ['frame_review', 'film_review'].includes(row.render?.stage);
+  const reviewing = (row) => ['frame_review', 'film_review', ...DIRECTOR_STAGES].includes(row.render?.stage);
   const work = [...inFlight.filter(reviewing), ...inFlight.filter((row) => !reviewing(row)), ...waiting.slice(0, room)];
 
   const changed = new Map();

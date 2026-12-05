@@ -158,12 +158,12 @@ export const VIDEO_MODELS = {
     best_for:
       'Hero films: cinematic camera, real sound design and a creator speaking a line to camera with lip-sync, all in one take.',
     fallback: 'veo_31_fast',
-    build: ({ prompt, image, aspect, seconds }) => ({
+    build: ({ prompt, image, aspect, seconds, silent }) => ({
       prompt,
       image_url: image,
       duration: `${seconds}s`,
       aspect_ratio: wideOrTall(aspect),
-      generate_audio: true,
+      generate_audio: !silent,
       resolution: '1080p',
     }),
   },
@@ -181,12 +181,12 @@ export const VIDEO_MODELS = {
       `Same as Veo 3.1: one continuous shot in prose — shot size, subject action beat by beat, camera move, light, then 'Audio:' with ambience and SFX, dialogue as: The creator says: "..." at about 2.5 words per second with a silent first and last second. Keep it simple: one action, one camera move. Add 'no subtitles, no on-screen text'.`,
     best_for: 'Talking creator ads and testimonials with native voice at volume.',
     fallback: 'kling_25',
-    build: ({ prompt, image, aspect, seconds }) => ({
+    build: ({ prompt, image, aspect, seconds, silent }) => ({
       prompt,
       image_url: image,
       duration: `${seconds}s`,
       aspect_ratio: wideOrTall(aspect),
-      generate_audio: true,
+      generate_audio: !silent,
       resolution: '720p',
     }),
   },
@@ -411,12 +411,45 @@ export function videoCost(imageKey, videoKey, seconds) {
   };
 }
 
+// --- The bench a storyboard films on ----------------------------------------
+// Every clip is silent (the voice is recorded on its own), so only models that
+// can film without sound are boarded, and the wide/tall-only models only when
+// the ad is wide or tall.
+
+export function filmBench(aspect, quality) {
+  const keys =
+    quality === 'draft'
+      ? ['minimax_h3', 'kling_25']
+      : quality === 'cinematic'
+        ? ['kling_25', 'seedance_pro', 'veo_31', 'veo_31_fast', 'minimax_h3']
+        : ['kling_25', 'seedance_pro', 'veo_31_fast', 'minimax_h3'];
+  return keys.filter((key) => {
+    const model = videoModel(key);
+    return model && (!model.aspects || model.aspects.includes(aspect));
+  });
+}
+
+// A storyboarded video before it is boarded: its frames (with a redraw
+// allowance), its clips (with a retake allowance), voice, cut and captions.
+// The shot count follows the length the storyboard aims for (8–30 s, 2–5 shots).
+export function filmCost(creative, quality = 'pro') {
+  const bench = filmBench(creative?.aspect_ratio || '9:16', quality);
+  const key = bench.includes(creative?.video_model) ? creative.video_model : bench[0] || 'kling_25';
+  const model = videoModel(key) || VIDEO_MODELS.kling_25;
+  const seconds = Math.max(8, Math.min(30, Number(creative?.duration_s) || 12));
+  const shots = Math.max(2, Math.min(5, Math.ceil(seconds / 5)));
+  const still = imageCost(creative?.image_model);
+  const usd = round(shots * still.usd * 1.5 + seconds * model.usd_per_sec * 1.35 + seconds * 0.004 + 0.02);
+  return { usd, credits: Math.max(12, Math.ceil(usd / USD_PER_CREDIT)) };
+}
+
 export function creativeCost(creative) {
   if (creative?.kind === 'video') {
-    // An animated still starts from a frame it already has.
+    // An animated still starts from a frame it already has; every other video
+    // is storyboarded.
     const fromStill = Boolean(creative?.render?.from_still);
+    if (!fromStill) return filmCost(creative);
     const cost = videoCost(creative.image_model, creative.video_model, creative.duration_s);
-    if (!fromStill) return cost;
     const still = imageCost(creative.image_model);
     return {
       usd: round(cost.usd - still.usd),
@@ -489,14 +522,14 @@ export function imageRequest(key, { prompt, refs = [], aspect }) {
   };
 }
 
-export function videoRequest(key, { prompt, image, aspect, seconds }) {
+export function videoRequest(key, { prompt, image, aspect, seconds, silent = false }) {
   const model = videoModel(key);
   if (!model) return null;
   const fitted = fitSeconds(key, seconds);
   return {
     key,
     id: model.i2v,
-    input: model.build({ prompt, image, aspect, seconds: fitted }),
+    input: model.build({ prompt, image, aspect, seconds: fitted, silent }),
     usd: round(model.usd_per_sec * fitted),
     seconds: fitted,
   };
