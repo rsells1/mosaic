@@ -91,6 +91,30 @@ export async function falPoll(request, waitMs = 20000) {
   return { pending: request };
 }
 
+// One status check, no waiting: {done, data, url} when finished, {pending}
+// while queued or running. Used when many requests are listened to at once,
+// so no single slow render holds up the rest. A dropped check is not a failure.
+export async function falStatus(request) {
+  let status = null;
+  try {
+    status = await call(request.status_url);
+  } catch (error) {
+    const rejected =
+      error.status && error.status >= 400 && error.status < 500 && error.status !== 429;
+    if (rejected) throw error;
+    return { pending: request };
+  }
+
+  if (status?.status === 'COMPLETED') {
+    const data = await call(request.response_url || status.response_url);
+    return { done: true, data, url: fileUrl(data) };
+  }
+  if (status?.status === 'FAILED') {
+    throw new Error(status?.error || 'That render failed. Try again.');
+  }
+  return { pending: request, queue_position: status?.queue_position };
+}
+
 // Submit + poll. Either {url} when finished, or {pending} with the fal request
 // to resume on the next tick. Falls back to the secondary model when the first
 // one refuses the job.

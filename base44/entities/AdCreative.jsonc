@@ -1,0 +1,187 @@
+{
+  "name": "AdCreative",
+  "type": "object",
+  "properties": {
+    "campaign_id": {
+      "type": "string",
+      "title": "Campaign"
+    },
+    "slot": {
+      "type": "number",
+      "title": "Slot",
+      "description": "Position in the campaign's slot plan; remixes carry -1"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "image",
+        "video"
+      ],
+      "enumColors": [
+        "blue",
+        "purple"
+      ],
+      "default": "image",
+      "title": "Kind"
+    },
+    "concept_index": {
+      "type": "number",
+      "title": "Concept"
+    },
+    "concept_name": {
+      "type": "string",
+      "title": "Concept name"
+    },
+    "direction": {
+      "type": "string",
+      "title": "Creative direction"
+    },
+    "aspect_ratio": {
+      "type": "string",
+      "default": "9:16",
+      "title": "Aspect ratio"
+    },
+    "platform": {
+      "type": "string",
+      "title": "Platform"
+    },
+    "title": {
+      "type": "string",
+      "title": "Working title"
+    },
+    "headline": {
+      "type": "string",
+      "title": "Headline"
+    },
+    "primary_text": {
+      "type": "string",
+      "title": "Primary text"
+    },
+    "cta": {
+      "type": "string",
+      "title": "Call to action"
+    },
+    "overlay_lines": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Words set in the frame"
+    },
+    "image_prompt": {
+      "type": "string",
+      "title": "Frame direction"
+    },
+    "motion_prompt": {
+      "type": "string",
+      "title": "Motion direction"
+    },
+    "spoken_line": {
+      "type": "string",
+      "title": "Spoken line"
+    },
+    "duration_s": {
+      "type": "number",
+      "default": 0,
+      "title": "Length (s)"
+    },
+    "creator_id": {
+      "type": "string",
+      "title": "Creator"
+    },
+    "image_model": {
+      "type": "string",
+      "title": "Image model"
+    },
+    "video_model": {
+      "type": "string",
+      "title": "Video model"
+    },
+    "model_reason": {
+      "type": "string",
+      "title": "Why these models"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "planned",
+        "queued",
+        "keyframe",
+        "motion",
+        "ready",
+        "failed"
+      ],
+      "enumColors": [
+        "gray",
+        "blue",
+        "yellow",
+        "purple",
+        "green",
+        "red"
+      ],
+      "default": "planned",
+      "title": "Status"
+    },
+    "stage_label": {
+      "type": "string",
+      "title": "Stage"
+    },
+    "image_url": {
+      "type": "string",
+      "title": "Image"
+    },
+    "video_url": {
+      "type": "string",
+      "title": "Video"
+    },
+    "credits": {
+      "type": "number",
+      "default": 0,
+      "title": "Credits"
+    },
+    "cost_usd": {
+      "type": "number",
+      "default": 0,
+      "title": "Render cost (USD)"
+    },
+    "used_models": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Models that rendered it"
+    },
+    "favorite": {
+      "type": "boolean",
+      "default": false,
+      "title": "Favourite"
+    },
+    "parent_id": {
+      "type": "string",
+      "title": "Remixed from"
+    },
+    "error_message": {
+      "type": "string",
+      "title": "Error"
+    },
+    "render": {
+      "type": "object",
+      "title": "Render state"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "rls": {
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "create": {},
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

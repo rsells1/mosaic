@@ -22,6 +22,9 @@ import BrandKits from '@/pages/BrandKits';
 import Library from '@/pages/Library';
 import Billing from '@/pages/Billing';
 import ScriptEditor from '@/pages/ScriptEditor';
+import AdStudio from '@/pages/AdStudio';
+import StudioNew from '@/pages/StudioNew';
+import StudioCampaign from '@/pages/StudioCampaign';
 // Add page imports here
 
 const AuthenticatedApp = () => {
@@ -54,6 +57,9 @@ const AuthenticatedApp = () => {
       <Route path="/" element={<Landing />} />
       <Route path="/pricing" element={<Pricing />} />
       <Route element={<AppShell />}>
+        <Route path="/studio" element={<AdStudio />} />
+        <Route path="/studio/new" element={<StudioNew />} />
+        <Route path="/studio/:id" element={<StudioCampaign />} />
         <Route path="/projects" element={<Projects />} />
         <Route path="/projects/:id" element={<ProjectDetail />} />
         <Route path="/create" element={<Create />} />

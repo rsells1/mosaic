@@ -1,0 +1,231 @@
+{
+  "name": "AdCampaign",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Campaign name"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "planning",
+        "planned",
+        "rendering",
+        "complete",
+        "failed"
+      ],
+      "enumColors": [
+        "gray",
+        "blue",
+        "purple",
+        "yellow",
+        "green",
+        "red"
+      ],
+      "default": "draft",
+      "title": "Status"
+    },
+    "objective": {
+      "type": "string",
+      "enum": [
+        "conversions",
+        "awareness",
+        "traffic",
+        "app_installs",
+        "leads",
+        "retargeting"
+      ],
+      "default": "conversions",
+      "title": "Objective"
+    },
+    "brief_text": {
+      "type": "string",
+      "title": "Brief",
+      "description": "The brief as the user wrote or pasted it"
+    },
+    "brief_files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Brief files",
+      "description": "Uploaded brief documents and reference images"
+    },
+    "brief": {
+      "type": "object",
+      "title": "Structured brief",
+      "description": "The brief read back into fields: audience, key messages, offer, mandatories"
+    },
+    "product_id": {
+      "type": "string",
+      "title": "Product"
+    },
+    "brand_id": {
+      "type": "string",
+      "title": "Brand kit"
+    },
+    "image_count": {
+      "type": "number",
+      "default": 0,
+      "title": "Image ads wanted"
+    },
+    "video_count": {
+      "type": "number",
+      "default": 0,
+      "title": "Video ads wanted"
+    },
+    "aspect_ratios": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Aspect ratios"
+    },
+    "platforms": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Platforms"
+    },
+    "directions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Creative directions",
+      "description": "Empty means the director chooses"
+    },
+    "creator_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Creators"
+    },
+    "image_model": {
+      "type": "string",
+      "default": "auto",
+      "title": "Image model",
+      "description": "auto lets the director route each ad"
+    },
+    "video_model": {
+      "type": "string",
+      "default": "auto",
+      "title": "Video model"
+    },
+    "quality": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "pro",
+        "cinematic"
+      ],
+      "default": "pro",
+      "title": "Quality tier"
+    },
+    "autopilot": {
+      "type": "boolean",
+      "default": false,
+      "title": "Render as soon as planned"
+    },
+    "strategy": {
+      "type": "object",
+      "title": "Strategy",
+      "description": "The director's big idea, audience insight and guardrails"
+    },
+    "concepts": {
+      "type": "array",
+      "title": "Concepts",
+      "items": {
+        "type": "object"
+      }
+    },
+    "slots": {
+      "type": "array",
+      "title": "Slot plan",
+      "description": "One entry per ad: kind, aspect, platform and concept",
+      "items": {
+        "type": "object"
+      }
+    },
+    "target_count": {
+      "type": "number",
+      "default": 0,
+      "title": "Ads planned in total"
+    },
+    "planned_count": {
+      "type": "number",
+      "default": 0,
+      "title": "Ads written"
+    },
+    "ready_count": {
+      "type": "number",
+      "default": 0,
+      "title": "Ads ready"
+    },
+    "failed_count": {
+      "type": "number",
+      "default": 0,
+      "title": "Ads failed"
+    },
+    "credits_spent": {
+      "type": "number",
+      "default": 0,
+      "title": "Credits reserved"
+    },
+    "cost_usd": {
+      "type": "number",
+      "default": 0,
+      "title": "Render cost (USD)"
+    },
+    "cover_url": {
+      "type": "string",
+      "title": "Cover"
+    },
+    "log": {
+      "type": "array",
+      "title": "Director log",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "tick_lock_at": {
+      "type": "number",
+      "default": 0,
+      "title": "Render lock"
+    },
+    "error_message": {
+      "type": "string",
+      "title": "Error"
+    }
+  },
+  "required": [
+    "status"
+  ],
+  "rls": {
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "create": {},
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

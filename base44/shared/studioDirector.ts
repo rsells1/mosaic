@@ -1,0 +1,630 @@
+// The Ad Studio director. Opus reads the brief once and writes the campaign:
+// the big idea, the audience insight and a handful of distinct concepts. Then
+// it writes the ads themselves in small batches against a slot plan the server
+// lays out (kind, aspect, platform, concept), so a batch of a hundred ads is
+// spread evenly across every concept and placement instead of collapsing onto
+// one idea. For every ad it also routes the job to the fal model that suits
+// it, and says why. The server guards every pick against what the model can do.
+
+import {
+  ASPECTS,
+  CTAS,
+  DIRECTIONS,
+  PLATFORMS,
+  catalog,
+  creativeCost,
+  fitSeconds,
+  imageModel,
+  pickImageModel,
+  pickVideoModel,
+  videoModel,
+} from './studioModels.ts';
+
+export const DIRECTOR_MODEL = 'claude_opus_5_5';
+
+export const MAX_ADS = 200;
+export const BATCH = 8;
+
+const list = (value) =>
+  Array.isArray(value) ? value.map((item) => String(item || '').trim()).filter(Boolean) : [];
+
+const clip = (value, chars) =>
+  String(value || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, chars);
+
+export function parseResult(result) {
+  if (!result) return {};
+  if (typeof result === 'string') {
+    try {
+      return JSON.parse(result);
+    } catch (error) {
+      const match = result.match(/\{[\s\S]*\}/);
+      if (match) {
+        try {
+          return JSON.parse(match[0]);
+        } catch (inner) {
+          return {};
+        }
+      }
+      return {};
+    }
+  }
+  return result;
+}
+
+// Opus first; the platform default if Opus is unavailable, so a campaign never
+// stalls on one provider.
+export async function direct(client, { prompt, schema, fileUrls = [] }) {
+  const ask = (model) =>
+    client.integrations.Core.InvokeLLM({
+      prompt,
+      ...(model ? { model } : {}),
+      ...(fileUrls.length ? { file_urls: fileUrls } : {}),
+      response_json_schema: schema,
+    });
+
+  try {
+    return { out: parseResult(await ask(DIRECTOR_MODEL)), model: DIRECTOR_MODEL };
+  } catch (error) {
+    return { out: parseResult(await ask('')), model: 'default' };
+  }
+}
+
+// --- Brief ----------------------------------------------------------------
+
+export const BRIEF_SCHEMA = {
+  type: 'object',
+  properties: {
+    campaign_name: { type: 'string' },
+    product: { type: 'string' },
+    product_url: { type: 'string' },
+    objective: { type: 'string' },
+    audience: { type: 'string' },
+    key_messages: { type: 'array', items: { type: 'string' } },
+    proof_points: { type: 'array', items: { type: 'string' } },
+    offer: { type: 'string' },
+    cta: { type: 'string' },
+    tone: { type: 'string' },
+    mandatories: { type: 'array', items: { type: 'string' } },
+    avoid: { type: 'array', items: { type: 'string' } },
+    platforms: { type: 'array', items: { type: 'string' } },
+    image_count: { type: 'number' },
+    video_count: { type: 'number' },
+    notes: { type: 'string' },
+  },
+  required: ['campaign_name', 'audience', 'key_messages'],
+};
+
+export function briefPrompt(text) {
+  return [
+    'You are a senior strategist reading a creative brief for a paid social ad campaign. Read the attached document(s) and any pasted text, and return the brief as fields.',
+    'Only use what the brief says. Never invent a claim, price, statistic, award or result. Leave a field empty when the brief is silent on it.',
+    '- campaign_name: a short working name for the campaign (max 40 characters)',
+    '- product: what is being advertised, in one line',
+    '- product_url: the product or landing page URL if the brief gives one',
+    '- objective: one of conversions, awareness, traffic, app_installs, leads, retargeting',
+    '- audience: who the ads are for, in one or two sentences',
+    '- key_messages: the messages the ads must land, each under 14 words',
+    '- proof_points: facts that make the claims believable (reviews, numbers, ingredients) exactly as written',
+    '- offer: the offer or price exactly as written',
+    '- cta: the call to action the brief asks for',
+    '- tone: the voice in a few words',
+    '- mandatories: anything every ad must include (legal lines, logo, disclaimers)',
+    '- avoid: words, claims or imagery the brief forbids',
+    `- platforms: any of ${PLATFORMS.join(', ')} the brief names`,
+    '- image_count / video_count: how many static and video ads the brief asks for, 0 if it does not say',
+    '- notes: anything else a director should know (references, seasonality, competitors)',
+    text ? `\nPASTED BRIEF:\n${String(text).slice(0, 12000)}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export function normaliseBrief(raw) {
+  const brief = raw || {};
+  return {
+    campaign_name: clip(brief.campaign_name, 60),
+    product: clip(brief.product, 200),
+    product_url: clip(brief.product_url, 400),
+    objective: clip(brief.objective, 30),
+    audience: clip(brief.audience, 400),
+    key_messages: list(brief.key_messages).slice(0, 8).map((item) => clip(item, 160)),
+    proof_points: list(brief.proof_points).slice(0, 8).map((item) => clip(item, 160)),
+    offer: clip(brief.offer, 200),
+    cta: clip(brief.cta, 60),
+    tone: clip(brief.tone, 120),
+    mandatories: list(brief.mandatories).slice(0, 8).map((item) => clip(item, 200)),
+    avoid: list(brief.avoid).slice(0, 12).map((item) => clip(item, 120)),
+    platforms: list(brief.platforms).filter((item) => PLATFORMS.includes(item)),
+    image_count: Math.max(0, Math.min(MAX_ADS, Math.round(Number(brief.image_count) || 0))),
+    video_count: Math.max(0, Math.min(MAX_ADS, Math.round(Number(brief.video_count) || 0))),
+    notes: clip(brief.notes, 1200),
+  };
+}
+
+// --- Facts every prompt shares --------------------------------------------
+
+function factSheet({ campaign, product, brand, creators }) {
+  const brief = campaign?.brief || {};
+  const pb = product?.brief || {};
+  const palette = Array.isArray(brand?.palette)
+    ? brand.palette.map((item) => item?.hex).filter(Boolean).slice(0, 5)
+    : [];
+  const fonts = list(brand?.fonts).slice(0, 2);
+
+  return [
+    `OBJECTIVE: ${campaign?.objective || 'conversions'}`,
+    product?.title ? `PRODUCT: ${product.title}` : brief.product ? `PRODUCT: ${brief.product}` : '',
+    product?.description ? `WHAT IT IS: ${product.description}` : '',
+    pb.price ? `PRICE: ${pb.price}` : '',
+    list(pb.benefits).length ? `BENEFITS: ${list(pb.benefits).join(' | ')}` : '',
+    list(pb.objections).length ? `BUYER DOUBTS: ${list(pb.objections).join(' | ')}` : '',
+    brief.audience || pb.audience || brand?.audience
+      ? `AUDIENCE: ${brief.audience || pb.audience || brand?.audience}`
+      : '',
+    list(brief.key_messages).length ? `KEY MESSAGES: ${list(brief.key_messages).join(' | ')}` : '',
+    list(brief.proof_points).length ? `PROOF: ${list(brief.proof_points).join(' | ')}` : '',
+    brief.offer ? `OFFER: ${brief.offer}` : '',
+    brief.cta ? `REQUESTED CTA: ${brief.cta}` : '',
+    brief.tone || pb.tone || brand?.tone ? `VOICE: ${brief.tone || pb.tone || brand?.tone}` : '',
+    list(brief.mandatories).length ? `MANDATORIES: ${list(brief.mandatories).join(' | ')}` : '',
+    [...list(brief.avoid), ...list(brand?.words_to_avoid)].length
+      ? `NEVER SAY OR SHOW: ${[...list(brief.avoid), ...list(brand?.words_to_avoid)].join(' | ')}`
+      : '',
+    brand?.name ? `BRAND: ${brand.name}${brand.tagline ? ` — "${brand.tagline}"` : ''}` : '',
+    list(brand?.key_claims).length ? `APPROVED CLAIMS: ${list(brand.key_claims).join(' | ')}` : '',
+    palette.length ? `BRAND PALETTE: ${palette.join(', ')}` : '',
+    fonts.length ? `BRAND TYPE: ${fonts.join(', ')}` : '',
+    brief.notes ? `DIRECTOR NOTES: ${brief.notes}` : '',
+    campaign?.brief_text ? `BRIEF (as written):\n${String(campaign.brief_text).slice(0, 6000)}` : '',
+    product?.images?.length
+      ? 'A real product photo is available and will be passed to the image model as a reference.'
+      : 'There is no product photo: the image model draws the product from the description.',
+    creators?.length
+      ? `CAST (AI creators, use their id): ${creators
+          .map(
+            (creator) =>
+              `${creator.id} = ${creator.name}${creator.age_range ? `, ${creator.age_range}` : ''}${
+                creator.gender ? `, ${creator.gender}` : ''
+              }${creator.vibe ? `, ${creator.vibe}` : ''}${creator.look ? ` — ${clip(creator.look, 140)}` : ''}`
+          )
+          .join('; ')}`
+      : 'CAST: no fixed creators; describe the person in the frame direction when a person appears.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function benchSheet(campaign) {
+  const bench = catalog();
+  const lockedImage = imageModel(campaign?.image_model) ? campaign.image_model : '';
+  const lockedVideo = videoModel(campaign?.video_model) ? campaign.video_model : '';
+  return [
+    'FAL MODEL BENCH (route each ad to the best one by key):',
+    'Image models:',
+    ...bench.image_models.map(
+      (model) =>
+        `- ${model.key} (${model.label}, ${model.tier}, ${model.edits ? 'edits references' : 'text-only'}, ~$${model.usd}/image): ${model.best_for}`
+    ),
+    'Video models (all animate the ad frame):',
+    ...bench.video_models.map(
+      (model) =>
+        `- ${model.key} (${model.label}, ${model.tier}, ${model.audio ? 'native audio + speech' : 'silent'}, lengths ${model.durations.join('/')}s, ~$${model.usd_per_sec}/s): ${model.best_for}`
+    ),
+    `QUALITY TIER: ${campaign?.quality || 'pro'} — draft favours speed and cost, pro is the default, cinematic spends on the strongest model for every shot.`,
+    lockedImage ? `The user locked the image model to ${lockedImage}.` : '',
+    lockedVideo ? `The user locked the video model to ${lockedVideo}.` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+// --- Strategy ---------------------------------------------------------------
+
+export function strategySchema(directions) {
+  return {
+    type: 'object',
+    properties: {
+      campaign_name: { type: 'string' },
+      strategy: {
+        type: 'object',
+        properties: {
+          big_idea: { type: 'string' },
+          audience_insight: { type: 'string' },
+          tension: { type: 'string' },
+          positioning: { type: 'string' },
+          proof_points: { type: 'array', items: { type: 'string' } },
+          tone: { type: 'string' },
+          guardrails: { type: 'array', items: { type: 'string' } },
+          routing: { type: 'string' },
+        },
+        required: ['big_idea', 'audience_insight', 'positioning'],
+      },
+      concepts: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            name: { type: 'string' },
+            direction: { type: 'string', enum: directions },
+            angle: { type: 'string' },
+            insight: { type: 'string' },
+            hook: { type: 'string' },
+            visual_world: { type: 'string' },
+            creator_id: { type: 'string' },
+            why: { type: 'string' },
+          },
+          required: ['name', 'direction', 'angle', 'hook', 'visual_world'],
+        },
+      },
+    },
+    required: ['strategy', 'concepts'],
+  };
+}
+
+export function conceptTarget(total) {
+  if (total <= 2) return Math.max(1, total);
+  return Math.max(3, Math.min(10, Math.ceil(total / 5)));
+}
+
+export function allowedDirections(campaign) {
+  const chosen = list(campaign?.directions).filter((item) => DIRECTIONS[item]);
+  return chosen.length ? chosen : Object.keys(DIRECTIONS);
+}
+
+export function strategyPrompt(ctx) {
+  const { campaign } = ctx;
+  const total = (Number(campaign.image_count) || 0) + (Number(campaign.video_count) || 0);
+  const directions = allowedDirections(campaign);
+  const concepts = conceptTarget(total);
+
+  return [
+    'You are the creative director and media strategist of a performance creative studio. Your ads are judged on one thing: do they stop the scroll and convert. You are planning a batch of paid social ads that will be produced by generative image and video models.',
+    '',
+    factSheet(ctx),
+    '',
+    `THE BATCH: ${campaign.image_count || 0} static image ads and ${campaign.video_count || 0} video ads, for ${list(campaign.platforms).join(', ') || 'Meta and TikTok'}, in ${list(campaign.aspect_ratios).join(', ') || '9:16'}.`,
+    `CREATIVE DIRECTIONS AVAILABLE: ${directions.map((key) => `${key} (${DIRECTIONS[key].hint})`).join('; ')}`,
+    '',
+    benchSheet(campaign),
+    '',
+    'Write:',
+    '1. strategy — big_idea (one sentence the whole batch hangs on), audience_insight (the true, specific thing about the buyer this campaign exploits), tension (what stops them buying today), positioning (why this product, in one line), proof_points (only real ones from the facts), tone, guardrails (what no ad may do, including brief mandatories and banned words), routing (two sentences on how you will spend the model bench across this batch and why).',
+    `2. concepts — exactly ${concepts} distinct concepts. Each is a different reason to buy or a different emotional door, not the same idea reworded. Give each a short name, one direction key from the list, the angle, the insight it rides on, a scroll-stopping hook line, the visual_world (setting, light, palette, camera, wardrobe, props — concrete enough to shoot), creator_id from the cast when a person is on screen (or empty), and why it will convert.`,
+    'Cover the funnel: at least one concept that names the problem, one that proves the product, and one that sells the offer or the outcome. Mix people-led and product-led concepts unless the directions say otherwise.',
+    'Never invent claims, prices, numbers, reviews, awards or results. Respect every guardrail.',
+  ].join('\n');
+}
+
+export function normaliseStrategy(raw, campaign) {
+  const directions = allowedDirections(campaign);
+  const strategy = raw?.strategy || {};
+  const concepts = (Array.isArray(raw?.concepts) ? raw.concepts : [])
+    .map((concept, index) => ({
+      index,
+      name: clip(concept?.name, 48) || `Concept ${index + 1}`,
+      direction: directions.includes(concept?.direction) ? concept.direction : directions[index % directions.length],
+      angle: clip(concept?.angle, 240),
+      insight: clip(concept?.insight, 240),
+      hook: clip(concept?.hook, 120),
+      visual_world: clip(concept?.visual_world, 500),
+      creator_id: clip(concept?.creator_id, 64),
+      why: clip(concept?.why, 240),
+    }))
+    .slice(0, 12);
+
+  return {
+    campaign_name: clip(raw?.campaign_name, 60),
+    strategy: {
+      big_idea: clip(strategy.big_idea, 300),
+      audience_insight: clip(strategy.audience_insight, 400),
+      tension: clip(strategy.tension, 300),
+      positioning: clip(strategy.positioning, 300),
+      proof_points: list(strategy.proof_points).slice(0, 6).map((item) => clip(item, 160)),
+      tone: clip(strategy.tone, 120),
+      guardrails: list(strategy.guardrails).slice(0, 8).map((item) => clip(item, 200)),
+      routing: clip(strategy.routing, 500),
+    },
+    concepts,
+  };
+}
+
+// --- Slot plan ----------------------------------------------------------------
+// Laid out by the server, not the model: every concept, aspect and placement
+// gets its fair share, and images and videos are interleaved so the first
+// batches already show the whole range.
+
+const PLATFORM_ASPECTS = {
+  Meta: ['9:16', '4:5', '1:1', '16:9'],
+  Instagram: ['9:16', '4:5', '1:1'],
+  TikTok: ['9:16'],
+  'YouTube Shorts': ['9:16'],
+  Snapchat: ['9:16'],
+  Pinterest: ['9:16', '4:5'],
+  LinkedIn: ['1:1', '4:5', '16:9'],
+};
+
+export function buildSlots({ imageCount, videoCount, aspects, platforms, concepts }) {
+  const images = Math.max(0, Math.min(MAX_ADS, Math.round(Number(imageCount) || 0)));
+  const videos = Math.max(0, Math.min(MAX_ADS - images, Math.round(Number(videoCount) || 0)));
+  const total = images + videos;
+  const ratios = list(aspects).filter((item) => ASPECTS.includes(item));
+  const useAspects = ratios.length ? ratios : ['9:16'];
+  const usePlatforms = list(platforms).filter((item) => PLATFORMS.includes(item));
+  const places = usePlatforms.length ? usePlatforms : ['Meta', 'TikTok'];
+  const conceptCount = Math.max(1, concepts.length);
+
+  // Spread the videos evenly through the run.
+  const kinds = [];
+  let placedVideos = 0;
+  for (let i = 0; i < total; i += 1) {
+    const due = Math.round(((i + 1) * videos) / Math.max(1, total));
+    if (placedVideos < due) {
+      kinds.push('video');
+      placedVideos += 1;
+    } else {
+      kinds.push('image');
+    }
+  }
+
+  const counters = { image: 0, video: 0 };
+  const placeTurn = {};
+  return kinds.map((kind, slot) => {
+    const n = counters[kind];
+    counters[kind] += 1;
+    const aspect = useAspects[n % useAspects.length];
+    const fits = places.filter((place) => (PLATFORM_ASPECTS[place] || ASPECTS).includes(aspect));
+    const pool = fits.length ? fits : places;
+    placeTurn[aspect] = (placeTurn[aspect] || 0) + 1;
+    const platform = pool[(placeTurn[aspect] - 1) % pool.length];
+    const concept_index = slot % conceptCount;
+    return { slot, kind, aspect, platform, concept_index };
+  });
+}
+
+// --- Ads in batches --------------------------------------------------------
+
+export const ADS_SCHEMA = {
+  type: 'object',
+  properties: {
+    ads: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          slot: { type: 'number' },
+          title: { type: 'string' },
+          headline: { type: 'string' },
+          primary_text: { type: 'string' },
+          cta: { type: 'string' },
+          overlay_lines: { type: 'array', items: { type: 'string' } },
+          image_prompt: { type: 'string' },
+          motion_prompt: { type: 'string' },
+          spoken_line: { type: 'string' },
+          duration_s: { type: 'number' },
+          image_model: { type: 'string' },
+          video_model: { type: 'string' },
+          model_reason: { type: 'string' },
+          creator_id: { type: 'string' },
+        },
+        required: ['slot', 'headline', 'primary_text', 'image_prompt', 'image_model'],
+      },
+    },
+  },
+  required: ['ads'],
+};
+
+const AD_RULES = [
+  'For every slot write one finished ad:',
+  '- title: a 2–5 word working name for the ad',
+  '- headline: the platform headline under the ad, max 40 characters, no full stop',
+  '- primary_text: the post copy above the ad, native to the platform, 1–3 short sentences, max 220 characters, hook first. No hashtags unless TikTok. No emoji spam (one at most).',
+  `- cta: one of ${CTAS.join(', ')}`,
+  '- overlay_lines: IMAGE ads only — 0 to 3 short lines of type set inside the picture (each max 32 characters), e.g. a hook, a proof line, the offer. Empty for clean photographic ads. Always empty for video ads.',
+  '- image_prompt: the frame, written like a shot list for a world-class photographer: subject and action, product placement, setting, light quality and direction, lens and camera height, composition with room for the overlay type and platform UI, colour palette, texture. 50–110 words. Never put words in quotes here — type belongs in overlay_lines.',
+  '- motion_prompt: VIDEO ads only — what happens over the clip, second by second: the action, the camera move, the pacing, the final beat, and (for models with sound) the sound design. 40–90 words. Empty for image ads.',
+  '- spoken_line: VIDEO ads only, and only when a person talks to camera and the chosen video model has native audio — the exact words, natural and conversational, max 22 words for 8 seconds. Empty otherwise.',
+  '- duration_s: VIDEO ads only — the length the idea needs, within what the chosen model offers.',
+  '- image_model and video_model: the bench key that will make this ad best. Text in frame → a model strong at typography. A real person → identity-locked models. Talking to camera → a video model with native audio. Product physics or camera moves → a silent motion specialist. Spend cinematic models on hero concepts. video_model empty for image ads.',
+  '- model_reason: why those models, max 18 words.',
+  '- creator_id: the cast id for the person on screen, or empty.',
+  'Every ad in the batch must be visibly different from the others: new hook, new frame, new setting or moment. Stay inside the slot\'s concept and the strategy. Respect every guardrail. Never invent a price, number, review or claim.',
+];
+
+export function batchPrompt(ctx, slots) {
+  const { campaign } = ctx;
+  const concepts = Array.isArray(campaign.concepts) ? campaign.concepts : [];
+  const strategy = campaign.strategy || {};
+
+  return [
+    'You are the creative director of a performance creative studio, writing ready-to-produce paid social ads for generative image and video models.',
+    '',
+    factSheet(ctx),
+    '',
+    `BIG IDEA: ${strategy.big_idea || ''}`,
+    strategy.audience_insight ? `AUDIENCE INSIGHT: ${strategy.audience_insight}` : '',
+    strategy.positioning ? `POSITIONING: ${strategy.positioning}` : '',
+    list(strategy.guardrails).length ? `GUARDRAILS: ${list(strategy.guardrails).join(' | ')}` : '',
+    '',
+    'CONCEPTS:',
+    ...concepts.map(
+      (concept) =>
+        `[${concept.index}] ${concept.name} — direction ${concept.direction}. Angle: ${concept.angle}. Hook: ${concept.hook}. World: ${concept.visual_world}${concept.creator_id ? ` Creator: ${concept.creator_id}.` : ''}`
+    ),
+    '',
+    benchSheet(campaign),
+    '',
+    'SLOTS TO WRITE:',
+    ...slots.map(
+      (slot) =>
+        `- slot ${slot.slot}: ${slot.kind.toUpperCase()} ad, ${slot.aspect}, for ${slot.platform}, concept [${slot.concept_index}]`
+    ),
+    '',
+    ...AD_RULES,
+    `Return exactly ${slots.length} ads in "ads", one per slot, with its slot number.`,
+  ]
+    .filter((line) => line !== null)
+    .join('\n');
+}
+
+export function remixPrompt(ctx, parent, slots, mode) {
+  const base = batchPrompt(ctx, slots);
+  const brief = [
+    '',
+    mode === 'animate'
+      ? 'THIS IS AN ANIMATION OF A FINISHED STILL. The frame below already exists and will be the first frame of the video: keep image_prompt as given, write a motion_prompt that brings that exact frame to life, choose the video model, and set headline and primary_text for the video placement.'
+      : 'THESE ARE VARIATIONS OF A WINNING AD. Keep what makes it work (the concept, the product treatment, the energy) and change the hook, the moment and the setting so each variation tests something new: a different first line, a different emotional door, a different scene.',
+    `THE AD: kind ${parent.kind}, ${parent.aspect_ratio}, for ${parent.platform}. Headline: ${parent.headline}. Primary text: ${parent.primary_text}. Overlay: ${list(parent.overlay_lines).join(' / ') || '(none)'}. Frame: ${parent.image_prompt}. ${parent.motion_prompt ? `Motion: ${parent.motion_prompt}.` : ''} ${parent.spoken_line ? `Spoken: "${parent.spoken_line}".` : ''} Models: ${parent.image_model}${parent.video_model ? ` + ${parent.video_model}` : ''}.`,
+  ];
+  return `${base}\n${brief.join('\n')}`;
+}
+
+// --- Normalising one written ad ----------------------------------------------
+
+export function normaliseAd(raw, slot, ctx) {
+  const { campaign, product, creators } = ctx;
+  const concepts = Array.isArray(campaign.concepts) ? campaign.concepts : [];
+  const concept = concepts[slot.concept_index] || concepts[0] || {};
+  const direction = DIRECTIONS[concept.direction] ? concept.direction : 'lifestyle';
+  const castIds = new Set((creators || []).map((creator) => creator.id));
+  const kind = slot.kind === 'video' ? 'video' : 'image';
+
+  const overlay =
+    kind === 'image'
+      ? list(raw?.overlay_lines)
+          .map((line) => clip(line, 40))
+          .slice(0, 3)
+      : [];
+
+  let creatorId = clip(raw?.creator_id || concept.creator_id, 64);
+  if (!castIds.has(creatorId)) creatorId = '';
+
+  const hasRefs = Boolean((product?.images || []).filter(Boolean).length || creatorId);
+
+  const image_model = pickImageModel({
+    wanted: raw?.image_model,
+    locked: campaign.image_model,
+    direction,
+    hasText: overlay.length > 0,
+    hasRefs,
+    quality: campaign.quality,
+  });
+
+  const speaksWanted = kind === 'video' && Boolean(clip(raw?.spoken_line, 10));
+  const video_model =
+    kind === 'video'
+      ? pickVideoModel({
+          wanted: raw?.video_model,
+          locked: campaign.video_model,
+          direction,
+          speaks: speaksWanted && DIRECTIONS[direction]?.speaks !== false,
+          quality: campaign.quality,
+        })
+      : '';
+
+  const speaks = kind === 'video' && Boolean(videoModel(video_model)?.audio);
+  const duration_s = kind === 'video' ? fitSeconds(video_model, raw?.duration_s || 8) : 0;
+  const cta = CTAS.find((item) => item.toLowerCase() === String(raw?.cta || '').toLowerCase()) || 'Shop now';
+
+  const creative = {
+    campaign_id: campaign.id,
+    slot: slot.slot,
+    kind,
+    concept_index: Number(slot.concept_index) || 0,
+    concept_name: concept.name || '',
+    direction,
+    aspect_ratio: slot.aspect,
+    platform: slot.platform,
+    title: clip(raw?.title, 60) || clip(raw?.headline, 40) || `Ad ${slot.slot + 1}`,
+    headline: clip(raw?.headline, 60).replace(/\.$/, ''),
+    primary_text: clip(raw?.primary_text, 400),
+    cta,
+    overlay_lines: overlay,
+    image_prompt: clip(raw?.image_prompt, 1400) || concept.visual_world || '',
+    motion_prompt: kind === 'video' ? clip(raw?.motion_prompt, 1000) : '',
+    spoken_line: speaks ? clip(raw?.spoken_line, 220) : '',
+    duration_s,
+    creator_id: creatorId,
+    image_model,
+    video_model,
+    model_reason: clip(raw?.model_reason, 160),
+    status: 'planned',
+    stage_label: 'Planned',
+    favorite: false,
+    render: {},
+  };
+
+  const cost = creativeCost(creative);
+  return { ...creative, credits: cost.credits, cost_usd: 0 };
+}
+
+// --- The prompts the models actually receive -------------------------------------
+
+const SAFE_ZONE = {
+  '9:16': 'Keep the top 14% and bottom 22% of the frame free of key detail — platform UI sits there.',
+  '4:5': 'Keep a calm margin around the edges for feed cropping.',
+  '1:1': 'Centre-weighted composition that survives a square crop.',
+  '16:9': 'Wide cinematic composition with the subject on a third.',
+};
+
+export function frameRefs({ creative, product, creator, stillUrl }) {
+  if (stillUrl) return [];
+  const refs = [];
+  const person = creator?.avatar_image || '';
+  if (person && creative.creator_id) refs.push(person);
+  const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
+  if (photos[0]) refs.push(photos[0]);
+  return refs;
+}
+
+export function framePrompt({ creative, product, brand, creator, refs }) {
+  const palette = Array.isArray(brand?.palette)
+    ? brand.palette.map((item) => item?.hex).filter(Boolean).slice(0, 4)
+    : [];
+  const font = list(brand?.fonts)[0] || '';
+  const hasPerson = Boolean(creator && creative.creator_id && refs.includes(creator.avatar_image));
+  const productRef = refs.length > (hasPerson ? 1 : 0);
+  const productIndex = hasPerson ? 2 : 1;
+  const overlay = creative.kind === 'image' ? list(creative.overlay_lines) : [];
+
+  return [
+    `A ${creative.aspect_ratio} ${creative.kind === 'video' ? 'opening frame of a video' : 'still'} ad for ${creative.platform || 'social feeds'}${product?.title ? `, advertising ${product.title}` : ''}.`,
+    creative.image_prompt,
+    hasPerson
+      ? `Reference image 1 is the creator: keep this exact person — same face, hair, skin tone and build. Do not beautify or restyle them.${creator?.look ? ` (${clip(creator.look, 160)})` : ''}`
+      : '',
+    productRef
+      ? `Reference image ${productIndex} is the real product: keep its exact shape, colours, packaging and printed label. Never redraw, rewrite or invent text on the product, and leave out any promo sticker or price tag from the photo.`
+      : product?.title
+        ? `The product is ${product.title}${product?.description ? ` — ${clip(product.description, 160)}` : ''}.`
+        : '',
+    overlay.length
+      ? `Set these exact words as crisp, professional ad typography, spelled exactly as written, with strong contrast and clear hierarchy (first line largest)${font ? `, in a typeface like ${font}` : ''}: ${overlay.map((line) => `"${line}"`).join(' / ')}. No other words anywhere in the image.`
+      : 'No text, captions, watermarks or added logos anywhere in the frame.',
+    palette.length ? `Let the brand palette lead the colour: ${palette.join(', ')}.` : '',
+    SAFE_ZONE[creative.aspect_ratio] || SAFE_ZONE['9:16'],
+    'Award-winning advertising photography: intentional light, real textures, true-to-life colour, sharp focus on the product, no AI artefacts, no extra fingers, no duplicated product.',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function motionPrompt({ creative, product }) {
+  const model = videoModel(creative.video_model);
+  const speech =
+    model?.audio && creative.spoken_line
+      ? `The person speaks to camera, warm and natural, like a real post: "${creative.spoken_line}" Clear voice, accurate lip-sync, quiet room tone, no music.`
+      : model?.audio
+        ? 'Natural ambient sound design that matches the scene. No speech, no voiceover, no lyrics.'
+        : '';
+
+  return [
+    creative.motion_prompt || 'A slow cinematic push-in on the product as the light moves across it, ending on a clean hero beat.',
+    speech,
+    `Keep ${product?.title || 'the product'} exactly as it appears in the first frame: same shape, label and colours, no morphing. No added captions, subtitles or on-screen text. Smooth, realistic motion, ${creative.aspect_ratio} framing held throughout.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

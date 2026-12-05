@@ -1,0 +1,31 @@
+import {
+  Aperture,
+  BadgePercent,
+  Clapperboard,
+  Columns2,
+  Gem,
+  Laugh,
+  Lightbulb,
+  PackageOpen,
+  Quote,
+  Smartphone,
+  Sun,
+  Type,
+  UserRound,
+} from 'lucide-react';
+
+export const DIRECTION_ICONS = {
+  ugc_creator: Smartphone,
+  testimonial: Quote,
+  unboxing: PackageOpen,
+  problem_solution: Lightbulb,
+  founder_story: UserRound,
+  cinematic_product: Clapperboard,
+  studio_packshot: Aperture,
+  lifestyle: Sun,
+  luxury_editorial: Gem,
+  bold_typographic: Type,
+  offer_promo: BadgePercent,
+  before_after: Columns2,
+  meme_lofi: Laugh,
+};

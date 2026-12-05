@@ -24,6 +24,14 @@ export default function AppShell() {
             <Logo />
           </Link>
           <nav className="no-scrollbar ml-1 flex flex-1 items-center gap-0.5 overflow-x-auto md:ml-4">
+            <NavLink to="/studio" className={navClass}>
+              <span className="inline-flex items-center gap-1.5">
+                Ad Studio
+                <span className="rounded-full bg-gradient-to-r from-brand to-coral px-1.5 text-[10px] font-semibold leading-4 text-white">
+                  New
+                </span>
+              </span>
+            </NavLink>
             <NavLink to="/projects" className={navClass}>
               Projects
             </NavLink>

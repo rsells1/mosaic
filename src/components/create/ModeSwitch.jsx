@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 const MODES = [
   { id: 'video', label: 'Video ads', to: '/create' },
   { id: 'image', label: 'Image ads', to: '/create/image' },
+  { id: 'studio', label: 'Ad Studio · batch', to: '/studio/new' },
 ];
 
 export default function ModeSwitch({ mode }) {
