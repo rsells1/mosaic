@@ -1,40 +1,43 @@
-import { useEffect } from 'react';
-import { Canvas, useThree } from '@react-three/fiber';
-import { snapshots } from '@/lib/layers';
-import { Element } from '@/components/editor/Shape3D';
-import Lighting from '@/components/editor/Lighting';
+import { useEffect, useRef } from 'react';
+import { ensureFont, snapshots } from '@/lib/layers';
+import { paintElement } from '@/lib/shapes';
 
-// Sizes the element to fill its box: shapes by height, type by its length.
-function Fitted({ layer }) {
-  const { viewport } = useThree();
-  let scale;
-  if (layer.type === 'text3d') {
-    const chars = Math.max(1, String(layer.text || ' ').length);
-    scale = Math.min((viewport.width * 0.88) / (chars * 0.4), (viewport.height * 0.8) / 0.72);
-  } else {
-    scale = (Math.min(viewport.width, viewport.height) / 2.4) * 0.92;
-  }
-  return <Element layer={layer} scale={scale} />;
-}
-
-// A 3D layer on the stage: its own transparent WebGL canvas inside the layer's
-// box. The canvas is registered so export can paint it into the PNG.
+// A 3D layer on the stage: its element painted into its own canvas inside the
+// layer's box. The canvas is registered so export can paint it into the PNG.
 export default function Layer3D({ layer }) {
+  const ref = useRef(null);
+
   useEffect(() => {
-    const id = layer.id;
-    return () => snapshots.delete(id);
-  }, [layer.id]);
+    const canvas = ref.current;
+    if (!canvas) return undefined;
+    let live = true;
+
+    const paint = () => {
+      if (!live) return;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(32, Math.round(rect.width || 1));
+      const h = Math.max(32, Math.round(rect.height || 1));
+      const scale = Math.min(2, 1024 / Math.max(w, h));
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      paintElement(canvas, layer);
+      snapshots.set(layer.id, canvas);
+    };
+
+    paint();
+    if (layer.type === 'text3d') ensureFont(layer).then(paint).catch(() => {});
+
+    return () => {
+      live = false;
+      snapshots.delete(layer.id);
+    };
+  }, [layer]);
 
   return (
-    <Canvas
-      dpr={[1, 2]}
-      gl={{ alpha: true, antialias: true, preserveDrawingBuffer: true }}
-      camera={{ position: [0, 0, 4], fov: 35 }}
-      onCreated={({ gl }) => snapshots.set(layer.id, gl.domElement)}
-      style={{ pointerEvents: 'none', width: '100%', height: '100%' }}
-    >
-      <Lighting />
-      <Fitted layer={layer} />
-    </Canvas>
+    <canvas
+      ref={ref}
+      aria-hidden
+      className={`block h-full w-full ${layer.spin && layer.type !== 'text3d' ? 'layer3d-turn' : ''}`}
+    />
   );
 }
