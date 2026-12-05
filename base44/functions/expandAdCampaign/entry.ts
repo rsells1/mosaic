@@ -11,6 +11,7 @@ import {
 import { ASPECTS, PLATFORMS, creativeCost, modelLabels, pickVideoModel, videoFitsAspect } from '../../shared/studioModels.ts';
 import { logLine, queueCreatives } from '../../shared/studioRender.ts';
 import { isUnlimited } from '../../shared/credits.ts';
+import { agentReady } from '../../shared/studioAgent.ts';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.items || []);
 const REMIX_SLOT = 1000;
@@ -122,7 +123,7 @@ export default async function (req) {
             favorite: false,
             render: { resize_of: parent.id, ...(ref ? { reframe_from: ref } : {}) },
           };
-          return { ...row, credits: creativeCost(row).credits, cost_usd: 0 };
+          return { ...row, credits: creativeCost(row, agentReady()).credits, cost_usd: 0 };
         });
 
         const created = listOf(await base44.entities.AdCreative.bulkCreate(rows));
@@ -174,7 +175,7 @@ export default async function (req) {
           row.title = `${parent.title} · in motion`;
           row.render = { from_still: true };
         }
-        return { ...row, credits: creativeCost(row).credits };
+        return { ...row, credits: creativeCost(row, agentReady()).credits };
       });
 
       const created = listOf(await base44.entities.AdCreative.bulkCreate(rows));

@@ -174,10 +174,19 @@ export async function storeFile(client, url, name, hint = '') {
                   ? wanted
                   : 'jpg';
 
-    const file = new File([blob], `${name}-${Date.now()}.${ext}`, { type });
-    const stored = await client.integrations.Core.UploadPublicFile({ file });
-    return stored?.file_url || url;
+    return (await storeBlob(client, blob, name, ext)) || url;
   } catch (error) {
     return url;
   }
+}
+
+// Keeps a file the app already holds (a finished ad brought back from the
+// director's sandbox). Returns '' when the upload did not take.
+export async function storeBlob(client, blob, name, ext) {
+  const type = blob.type && blob.type !== 'application/octet-stream'
+    ? blob.type
+    : ext === 'mp4' ? 'video/mp4' : ext === 'png' ? 'image/png' : ext === 'mp3' ? 'audio/mpeg' : 'image/jpeg';
+  const file = new File([blob], `${name}-${Date.now()}.${ext}`, { type });
+  const stored = await client.integrations.Core.UploadPublicFile({ file });
+  return stored?.file_url || '';
 }

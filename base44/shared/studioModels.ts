@@ -443,12 +443,32 @@ export function filmCost(creative, quality = 'pro') {
   return { usd, credits: Math.max(12, Math.ceil(usd / USD_PER_CREDIT)) };
 }
 
-export function creativeCost(creative) {
+// What the director itself costs to run on an ad: Opus working in its own
+// sandbox — reading the brief, looking at every frame and take, retaking, cutting
+// and grading — on top of the fal renders it makes. Charged per ad.
+export const DIRECTOR_USD = { image: 0.8, video: 3 };
+
+// An ad the agent builds: the renders it is expected to make (with room for
+// redraws and retakes) plus the director's own time.
+export function agentCost(creative, quality = 'pro') {
+  const base = creative?.kind === 'video' ? baseVideoCost(creative, quality) : imageCost(creative?.image_model);
+  const renders = creative?.kind === 'video' ? base.usd : base.usd * 2.5;
+  const usd = round(renders + DIRECTOR_USD[creative?.kind === 'video' ? 'video' : 'image']);
+  return { usd, credits: Math.max(creative?.kind === 'video' ? 40 : 12, Math.ceil(usd / USD_PER_CREDIT)) };
+}
+
+// `agent` is true when the Opus director builds the ad (see studioAgent.ts);
+// without it the scripted pipeline renders it.
+export function creativeCost(creative, agent = false) {
+  return agent ? agentCost(creative) : baseVideoCost(creative, 'pro');
+}
+
+function baseVideoCost(creative, quality) {
   if (creative?.kind === 'video') {
     // An animated still starts from a frame it already has; every other video
     // is storyboarded.
     const fromStill = Boolean(creative?.render?.from_still);
-    if (!fromStill) return filmCost(creative);
+    if (!fromStill) return filmCost(creative, quality);
     const cost = videoCost(creative.image_model, creative.video_model, creative.duration_s);
     const still = imageCost(creative.image_model);
     return {

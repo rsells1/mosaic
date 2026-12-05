@@ -7,6 +7,7 @@ import { errorMessage, invoke } from '@/lib/api';
 import { ACTIVE, ASPECT_INFO, STAGE_LABELS, downloadFile, fileSafe, modelLabel } from '@/lib/studio';
 import ErrorLine from '@/components/create/ErrorLine';
 import CreatorSelect from '@/components/studio/CreatorSelect';
+import DirectorDesk from '@/components/studio/DirectorDesk';
 import DirectorReview from '@/components/studio/DirectorReview';
 import Storyboard from '@/components/studio/Storyboard';
 
@@ -264,6 +265,7 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
 
             <ErrorLine text={error} />
 
+            <DirectorDesk creative={creative} />
             {creative.kind === 'video' ? <Storyboard creative={creative} catalog={catalog} /> : null}
             {creative.kind === 'video' ? <DirectorReview creative={creative} catalog={catalog} /> : null}
 

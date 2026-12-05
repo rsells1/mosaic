@@ -1,0 +1,831 @@
+// The ad director as an agent. Every ad is built the way Opus builds one when
+// it has fal in hand: in its own sandbox, with fal's whole catalog, Python and
+// ffmpeg. It boards the ad, draws each frame from the real product photo and the
+// real creator, looks at everything it makes, redraws what is off, films each
+// shot, pulls frames out of every take and looks at those too, retakes, records
+// the voice, cuts, captions and checks the export. Then a separate grader holds
+// the finished ad against the brief, and sends it back until it passes.
+//
+// This runs on Claude Managed Agents: one agent (set up once and kept in step
+// with this file), one cloud environment with ffmpeg and the fal client, one
+// vault holding the fal key (the sandbox only ever sees a placeholder, swapped
+// for the real key on the way out to fal), and one session per ad. The studio's
+// render tick only starts sessions, reads how they are going and collects the
+// finished files, so the long work never blocks a tick.
+
+import Anthropic, { toFile } from 'npm:@anthropic-ai/sdk@1.17.0';
+import { secrets } from 'base44:runtime';
+import { storeBlob } from './fal.ts';
+import { VOICES, voiceFor } from './render.ts';
+import { ASPECT_SPECS, DIRECTIONS, IMAGE_MODELS, VIDEO_MODELS } from './studioModels.ts';
+
+const MODEL = 'claude-opus-5-5';
+const AGENT_NAME = 'Mosaic Ad Director';
+const ENV_NAME = 'mosaic-ad-studio';
+const VAULT_NAME = 'Mosaic Ad Studio';
+const OUTPUTS_BETA = 'managed-agents-2026-04-01';
+
+// A ceiling on what one ad's session may spend on Opus (list price, in cents).
+const BUDGET_CENTS = { image: '400', video: '1200' };
+// The fal spend the director is asked to stay inside, per ad.
+const FAL_BUDGET_USD = { image: 1.5, video: 9 };
+// Grader passes before the best version so far ships anyway.
+const MAX_ITERATIONS = 3;
+// A session still working after this long is stopped and what it has is used.
+const MAX_MINUTES = { image: 25, video: 70 };
+// How many ads of one campaign the director works on at once.
+export const MAX_AGENT_SESSIONS = 6;
+const MAX_LOG = 40;
+const MAX_TAKES = 36;
+
+const FAL_HOSTS = ['fal.run', '*.fal.run', 'fal.ai', '*.fal.ai', 'fal.media', '*.fal.media', 'storage.googleapis.com'];
+const FAL_KEY_HOSTS = ['fal.run', '*.fal.run', '*.fal.ai'];
+
+function secret(name) {
+  try {
+    return secrets.get(name) || '';
+  } catch {
+    return '';
+  }
+}
+
+// The agent builds ads once both keys are in place; until then the scripted
+// pipeline does (studioRender.ts / studioFilm.ts).
+export function agentReady() {
+  return Boolean(secret('ANTHROPIC_API_KEY') && secret('FAL_KEY'));
+}
+
+let api = null;
+function anthropic() {
+  if (!api) api = new Anthropic({ apiKey: secret('ANTHROPIC_API_KEY'), maxRetries: 2, timeout: 20000 });
+  return api;
+}
+
+// Where the session's live trace is in the Anthropic Console.
+export function traceUrl(sessionId) {
+  const workspace = secret('ANTHROPIC_WORKSPACE') || 'default';
+  return `https://platform.claude.com/workspaces/${workspace}/sessions/${sessionId}`;
+}
+
+// --- The director's craft -------------------------------------------------------
+
+function benchSheet() {
+  const images = Object.entries(IMAGE_MODELS).map(
+    ([, m]) =>
+      `- ${m.label} — text-to-image \`${m.t2i}\`${m.edit ? `, with reference images \`${m.edit}\`` : ''} · ~$${m.usd}/image. ${m.best_for}`
+  );
+  const videos = Object.entries(VIDEO_MODELS).map(
+    ([, m]) =>
+      `- ${m.label} — image-to-video \`${m.i2v}\` · ~$${m.usd_per_sec}/s · lengths ${m.durations.join('/')}s${
+        m.aspects ? ` · frames only ${m.aspects.join(' or ')}` : ''
+      }${m.audio ? ' · can make sound (ask for none)' : ''}. ${m.best_for}${m.prompt_guide ? `\n  How it reads a prompt: ${m.prompt_guide}` : ''}`
+  );
+  return `Image models:\n${images.join('\n')}\n\nVideo models:\n${videos.join('\n')}`;
+}
+
+function systemPrompt() {
+  return `You are the creative director and editor of a performance ad studio. You build one finished social ad per session, the way a top creative with a full generative toolkit would: you plan it, make it, look hard at every piece, fix what is off, and only hand over work you would run.
+
+# Your toolkit
+You work in a Linux sandbox with Python 3, ffmpeg/ffprobe, Pillow and the \`fal_client\` package. fal.ai hosts every image, video, voice and audio model you need.
+- Call fal with \`fal_client\`: \`fal_client.subscribe(endpoint, arguments={...}, with_logs=False)\` waits for the result; \`fal_client.upload_file(path)\` puts a local file on fal's CDN and returns a URL you can pass as an image/audio input. The key is already in the FAL_KEY environment variable — never print it, write it to a file or put it in a prompt.
+- When you are unsure of a model's inputs, read its page: https://fal.ai/models/<endpoint>/api (web_fetch). Do not guess parameter names for a model you have not used in this session — one wrong field wastes a render.
+- Results come back as URLs. Download every result you keep into /tmp/work and LOOK at it with the read tool before you use it. For a video, pull frames with ffmpeg (start, every second, and the last frame) into a contact sheet and read that.
+- Run independent renders in parallel (Python threads or several subscribe calls) — frames for different shots, the voice and the first clips do not need to wait on each other.
+
+# The studio's bench
+These are the models the studio trusts, with what each is good at. You may use any other fal model when it is clearly the better tool (a voice, captions, upscaling, background removal, lip-sync).
+${benchSheet()}
+Voices: ElevenLabs on fal (\`fal-ai/elevenlabs/tts/eleven-v4-turbo\`, input {text, voice}); the voice names it takes: ${VOICES.join(', ')}.
+Word timings for captions: run a speech-to-text model with word timestamps on your voice track (for example \`fal-ai/whisper\` with chunk_level "word"), or caption by hand from the script and the measured line lengths.
+
+# How you build a video ad
+1. Read the brief and every reference in /mnt/session/uploads. Look at each reference image. Know exactly what the product looks like — shape, colours, label, logo, every word printed on it — and, if there is a creator, their face, hair, skin, build and wardrobe.
+2. Write the script and board it in /tmp/work/board.md: a hook in the first 1.5 seconds, one idea, the CTA at the end. 2–5 shots that each do one job. For every shot: what we see, framing and lens, the action beat by beat, the line spoken over it, its length. Write a continuity block (person, wardrobe, location, light, product placement) and repeat it in every frame prompt.
+3. Record the voice first when there is a spoken line — its measured length decides the shot lengths. Natural pace, the line as written. Listen-check by measuring duration; re-record if it rushes or runs long.
+4. Draw the key frame of every shot with an image model that takes references, passing the product photo (and the creator's photo when there is one) as reference images. Draw the hero shot first, then pass it as an extra reference to the others so the person, wardrobe and set stay the same. Frame for the ad's exact shape.
+5. Look at every frame. Redraw it if: the product's shape, colour, label or text differ from the photo at all; any text is misspelt or garbled; the person is not the same person as the reference or the other shots; hands, fingers, eyes or teeth are wrong; the product floats, merges, is held wrong or the scale is off; the frame does not read as that shot of the story. Redraw with a sharper prompt, not the same one. Usually 1–2 redraws are enough; do not ship a frame you would flag.
+6. Film every shot from its approved frame with an image-to-video model, silent (no generated sound, no speech, no subtitles — the voice and music are laid on in the cut). Write the motion prompt for that model's style: one shot, simple physical action, a named camera move, and what must not change (label, face). Short shots (4–6 s) hold up far better than long ones.
+7. Watch every take: extract frames across it and read them. Retake a shot (sharper prompt, or another model on the bench) if the product morphs, text melts, the face drifts into someone else, limbs warp, the action is not what the board says, or it ends on a broken frame. Trim a take instead of retaking when only its tail is bad.
+8. Cut with ffmpeg: scale/crop every clip to the exact delivery size, trim to the board, lay the voice (and a quiet music bed only if it helps — never over speech), add short crossfades only where they help. Burn in captions synced to the spoken words: large, bold, high-contrast, 2–4 words at a time, inside the platform's safe zone. Put the CTA on screen in the last 1.5 seconds.
+9. Check the export before you hand it over: ffprobe for size, length, fps and audio; a contact sheet of the final cut that you read end to end; captions spelt right and in sync; no black frames or frozen tails. Fix and re-export until it is right.
+
+# How you build a still ad
+Steps 1, 4 and 5 above, then compose at the exact delivery size. Prefer the image model setting the words in the frame when it spells them perfectly (Nano Banana Pro is strong at this); otherwise generate a clean visual and set the type yourself with Pillow in the brand's colours, so every word is exactly right. Check: product identical to the photo, every word spelt exactly as briefed, the offer and CTA legible on a phone, nothing important in the platform's unsafe areas.
+
+# Delivering
+Write to /mnt/session/outputs/:
+- final.mp4 (video ads: H.264, AAC audio, yuv420p, 30 fps, exactly the delivery size) or final.png (still ads, exactly the delivery size)
+- cover.png — for a video, its strongest frame at the delivery size; for a still, the same as final.png
+- frames/ — your approved key frames (shot-1.png, shot-2.png ...)
+- ad.json — {"headline", "primary_text", "cta", "spoken_line" (the exact words spoken, or ""), "story" (one sentence), "shots": [{"n", "role", "line", "frame_prompt", "motion_prompt", "image_model", "video_model", "seconds"}], "models": [every fal endpoint you used], "fal_usd" (your best estimate of what you spent on fal), "notes" (anything the client should know)}
+Stay inside the fal budget in the brief: redraws and retakes are worth it, but don't spend twice the budget chasing perfection. If you truly cannot make something work, deliver the best honest version and say what is wrong in notes — never pretend.
+
+Keep your messages to the user short: one line when you finish each step (for example "Frames approved: 3 shots, redrew shot 2 — label was misspelt"). Include the fal URL of every frame and take you approve in that line so the client can follow along.`;
+}
+
+const AGENT_TOOLS = [
+  {
+    type: 'agent_toolset_20260401',
+    // The sandbox only reaches fal and the package mirrors, and holds no secret
+    // (the fal key is swapped in on the way out), so its tools run unattended.
+    default_config: { enabled: true, permission_policy: { type: 'always_allow' } },
+    configs: [
+      { name: 'web_search', enabled: false },
+      { name: 'web_fetch', enabled: true, allowed_domains: ['fal.ai'] },
+    ],
+  },
+];
+
+function agentParams() {
+  return {
+    name: AGENT_NAME,
+    description: 'Builds one finished social ad per session with fal: boards, draws, checks, films, retakes, cuts and captions.',
+    model: { id: MODEL, effort: 'high' },
+    system: systemPrompt(),
+    tools: AGENT_TOOLS,
+  };
+}
+
+function environmentConfig() {
+  return {
+    type: 'cloud',
+    networking: { type: 'limited', allowed_hosts: FAL_HOSTS, allow_package_managers: true, allow_mcp_servers: false },
+    packages: {
+      type: 'packages',
+      apt: ['ffmpeg', 'fonts-dejavu-core', 'fonts-liberation', 'fonts-noto-color-emoji'],
+      pip: ['fal-client', 'pillow', 'requests', 'numpy'],
+    },
+  };
+}
+
+async function hash(value) {
+  const bytes = new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(digest)].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function first(page, match) {
+  const found = [];
+  for await (const item of page) {
+    if (!item.archived_at && match(item)) found.push(item);
+  }
+  // Two ticks racing on a first run can each create one; the oldest wins.
+  found.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  return found[0] || null;
+}
+
+// The agent, environment and vault are made once and kept in step with this
+// file: a change to the craft above becomes a new agent version on the next ad.
+let setup = null;
+let setupAt = 0;
+export function ensureDirector() {
+  if (!setup || Date.now() - setupAt > 10 * 60 * 1000) {
+    setupAt = Date.now();
+    setup = syncDirector().catch((error) => {
+      setup = null;
+      throw error;
+    });
+  }
+  return setup;
+}
+
+async function syncDirector() {
+  const client = anthropic();
+
+  const envConfig = environmentConfig();
+  const envHash = await hash(envConfig);
+  let environment = await first(client.beta.environments.list(), (item) => item.name === ENV_NAME);
+  if (!environment) {
+    environment = await client.beta.environments.create({
+      name: ENV_NAME,
+      description: 'Ad Studio sandbox: ffmpeg, Python and the fal client, reaching only fal.',
+      config: envConfig,
+      metadata: { config_hash: envHash },
+    });
+  } else if (environment.metadata?.config_hash !== envHash) {
+    environment = await client.beta.environments.update(environment.id, {
+      config: envConfig,
+      metadata: { config_hash: envHash },
+    });
+  }
+
+  const params = agentParams();
+  const agentHash = await hash(params);
+  let agent = await first(client.beta.agents.list(), (item) => item.name === AGENT_NAME);
+  if (!agent) {
+    agent = await client.beta.agents.create({ ...params, metadata: { config_hash: agentHash } });
+  } else if (agent.metadata?.config_hash !== agentHash) {
+    agent = await client.beta.agents.update(agent.id, {
+      ...params,
+      version: agent.version,
+      metadata: { config_hash: agentHash },
+    });
+  }
+
+  let vault = await first(client.beta.vaults.list(), (item) => item.display_name === VAULT_NAME);
+  if (!vault) vault = await client.beta.vaults.create({ display_name: VAULT_NAME });
+
+  const falKey = secret('FAL_KEY');
+  const keyHash = await hash(falKey);
+  const credential = await first(
+    client.beta.vaults.credentials.list(vault.id),
+    (item) => item.auth?.type === 'environment_variable' && item.auth?.secret_name === 'FAL_KEY'
+  );
+  const networking = { type: 'limited', allowed_hosts: FAL_KEY_HOSTS };
+  if (!credential) {
+    await client.beta.vaults.credentials.create(vault.id, {
+      display_name: 'fal',
+      auth: {
+        type: 'environment_variable',
+        secret_name: 'FAL_KEY',
+        secret_value: falKey,
+        networking,
+        injection_location: { header: true, body: false },
+      },
+      metadata: { key_hash: keyHash },
+    });
+  } else if (credential.metadata?.key_hash !== keyHash) {
+    // The fal key was rotated in the app's secrets.
+    await client.beta.vaults.credentials.update(credential.id, {
+      vault_id: vault.id,
+      auth: { type: 'environment_variable', secret_value: falKey, networking },
+      metadata: { key_hash: keyHash },
+    });
+  }
+
+  return { agentId: agent.id, agentVersion: agent.version, environmentId: environment.id, vaultId: vault.id };
+}
+
+// --- One ad's brief --------------------------------------------------------------
+
+const line = (label, value) => {
+  const text = Array.isArray(value) ? value.filter(Boolean).join('; ') : String(value ?? '').trim();
+  return text ? `- ${label}: ${text}\n` : '';
+};
+
+const PLATFORM_ZONES = {
+  '9:16': 'Keep the top 14% and bottom 22% clear of key detail and captions sit above the bottom 22% — platform UI covers those areas.',
+  '4:5': 'Keep a calm margin at every edge for feed cropping.',
+  '1:1': 'Centre-weighted; survive a square crop.',
+  '16:9': 'Keep titles inside the centre 90%.',
+};
+
+function briefFor(creative, ctx, refs) {
+  const product = ctx.product || {};
+  const brand = ctx.brand || {};
+  const creator = ctx.creators.get(creative.creator_id) || null;
+  const spec = ASPECT_SPECS[creative.aspect_ratio] || ASPECT_SPECS['9:16'];
+  const [w, h] = spec.size;
+  const direction = DIRECTIONS[creative.direction];
+  const video = creative.kind === 'video';
+  const seconds = Number(creative.duration_s) || 0;
+  const image = IMAGE_MODELS[creative.image_model];
+  const clip = VIDEO_MODELS[creative.video_model];
+  const pb = product.brief || {};
+  const colours = Array.isArray(brand.palette) ? brand.palette.map((c) => `${c.hex}${c.role ? ` (${c.role})` : ''}`) : [];
+  const fonts = Array.isArray(brand.fonts) ? brand.fonts.map((f) => f.family || f).filter(Boolean) : [];
+
+  let text = `# The ad\n`;
+  text += line('Type', video ? `video ad, about ${seconds || 15} seconds (8–30 s is fine if the story needs it)` : 'still image ad');
+  text += line('Delivery size', `${w}×${h} px (${creative.aspect_ratio})`);
+  text += line('Platform', creative.platform);
+  text += line('Safe zone', PLATFORM_ZONES[creative.aspect_ratio] || PLATFORM_ZONES['4:5']);
+  text += line('Concept', [creative.concept_name, creative.title].filter(Boolean).join(' — '));
+  text += line('Creative direction', direction ? `${direction.label} — ${direction.hint}` : creative.direction);
+  text += line('Headline', creative.headline);
+  text += line('Primary text (the post copy, not in the frame)', creative.primary_text);
+  text += line('Call to action', creative.cta);
+  text += line('Words to set in the frame, exactly as written', creative.overlay_lines);
+  if (video) text += line('Spoken line (the script to voice; tighten it if it will not fit, keep its meaning)', creative.spoken_line);
+  text += line('The planner\'s visual idea', creative.image_prompt);
+  if (video) text += line('The planner\'s motion idea', creative.motion_prompt);
+  text += line('The planner\'s pick of image model (use another if it will do better)', image ? `${image.label} (${image.edit || image.t2i})` : '');
+  if (video) text += line('The planner\'s pick of video model (use another if it will film better)', clip ? `${clip.label} (${clip.i2v})` : '');
+  text += line('fal budget for this ad', `about $${FAL_BUDGET_USD[video ? 'video' : 'image']}`);
+
+  text += `\n# The product\n`;
+  text += line('Name', product.title);
+  text += line('Price', pb.price);
+  text += line('Description', String(product.description || '').slice(0, 900));
+  text += line('Benefits', pb.benefits);
+  text += line('Audience', pb.audience);
+  text += line('Objections to answer', pb.objections);
+  text += line('Tone', pb.tone);
+
+  text += `\n# The brand\n`;
+  text += line('Name', brand.name);
+  text += line('Tagline', brand.tagline);
+  text += line('Tone', brand.tone);
+  text += line('Colours', colours);
+  text += line('Fonts', fonts);
+  text += line('Claims they make', brand.key_claims);
+  text += line('Words to avoid', brand.words_to_avoid);
+
+  if (creator) {
+    text += `\n# The creator (the same person in every shot)\n`;
+    text += line('Name', creator.name);
+    text += line('Look', creator.look);
+    text += line('Vibe', creator.vibe);
+    text += line('Age range', creator.age_range);
+    text += line('Voice', `${voiceFor(creator)}${creator.voice_style ? ` — ${creator.voice_style}` : ''}`);
+  } else if (direction?.people) {
+    text += `\n# People\nNo creator was picked: cast one person who fits the audience and keep them identical in every shot.\n`;
+  }
+
+  if (creative.render?.from_still) {
+    text += `\n# Start from the approved still\nThis ad animates a still the client already approved (in the references). Keep it as the look and the opening frame.\n`;
+  }
+  if (creative.render?.resize_of) {
+    text += `\n# A new size of a finished ad\nThe original is in the references. Rebuild it for ${w}×${h}: same story, words, person and product, recomposed for this shape — not a crop that cuts anything off.\n`;
+  }
+
+  text += `\n# References (mounted read-only)\n`;
+  text += refs.length ? refs.map((ref) => `- ${ref.mount} — ${ref.label}\n`).join('') : '- None: build the product from the description.\n';
+  return text;
+}
+
+function rubricFor(creative) {
+  const spec = ASPECT_SPECS[creative.aspect_ratio] || ASPECT_SPECS['9:16'];
+  const [w, h] = spec.size;
+  const video = creative.kind === 'video';
+  const words = [creative.headline, creative.cta, ...(creative.overlay_lines || [])].filter(Boolean);
+
+  const common = [
+    `The product shown matches the reference product photo: same shape, colour, label design and printed text. No invented variant, no melted or misspelt label.`,
+    `Every word visible in the ad is spelt correctly and reads cleanly; there is no garbled or nonsense text anywhere (signs, packaging, captions).${
+      words.length ? ` The briefed words appear as written: ${words.map((t) => `"${t}"`).join(', ')} (the CTA may be shortened to fit).` : ''
+    }`,
+    `People look real and whole: natural hands with the right number of fingers, eyes, teeth and limbs; the product is held or placed believably, at a believable scale.`,
+    `The ad follows the brief's concept and creative direction and would make sense to a viewer seeing it once with the sound off.`,
+    `/mnt/session/outputs/ad.json exists, is valid JSON, and its fields describe the delivered ad honestly.`,
+  ];
+
+  const kind = video
+    ? [
+        `/mnt/session/outputs/final.mp4 exists, plays, is exactly ${w}×${h}, H.264 with an AAC audio track, between 6 and 32 seconds, with no black, frozen or corrupted frames.`,
+        `The first 1.5 seconds hook the viewer with something visual and specific, and the last seconds show the call to action on screen.`,
+        `Across all shots the same person (if any) is recognisably the same — face, hair, skin tone, wardrobe — and the product is the same object.`,
+        `Within each shot nothing morphs: the face does not drift, the label does not change, objects do not appear, vanish or merge.`,
+        `Shots are in an order that tells one clear story; each shot's action matches what is said over it.`,
+        creative.spoken_line
+          ? `The voice-over is clear, natural, at an easy pace, says the scripted message, and is not cut off at the end.`
+          : `Any audio is clean and not distracting.`,
+        `Burned-in captions follow the spoken words in time, are spelt right, readable on a phone, and sit inside the safe zone.`,
+        `/mnt/session/outputs/cover.png exists at ${w}×${h}.`,
+      ]
+    : [
+        `/mnt/session/outputs/final.png exists and is exactly ${w}×${h}.`,
+        `The composition reads in under two seconds on a phone: one focal point, the offer/headline legible, nothing key in the unsafe edges.`,
+        `The look fits the brand: its colours and tone, no clashing styles.`,
+      ];
+
+  return `# Ad acceptance rubric\nGrade each criterion independently. Open the output files and look at them — for the video, extract and view frames across the whole cut.\n\n${[
+    ...kind,
+    ...common,
+  ]
+    .map((item, i) => `${i + 1}. ${item}`)
+    .join('\n')}\n`;
+}
+
+function outcomeDescription(creative, brief) {
+  const what = creative.kind === 'video' ? 'a finished video ad' : 'a finished still image ad';
+  return `Build ${what} from this brief and deliver it to /mnt/session/outputs/ as your instructions describe.\n\n${brief}`;
+}
+
+// --- References -------------------------------------------------------------------
+
+const uploaded = new Map();
+
+const extFor = (type, url) => {
+  const fromUrl = String(url.split('?')[0].match(/\.([a-z0-9]{3,4})$/i)?.[1] || '').toLowerCase();
+  if (['png', 'jpg', 'jpeg', 'webp', 'mp4', 'gif'].includes(fromUrl)) return fromUrl;
+  if (type.includes('png')) return 'png';
+  if (type.includes('webp')) return 'webp';
+  if (type.includes('mp4')) return 'mp4';
+  return 'jpg';
+};
+
+function uploadRef(url) {
+  // Ads of one campaign share their product and creator photos: each is sent once.
+  if (!uploaded.has(url)) {
+    const pending = sendRef(url);
+    uploaded.set(url, pending);
+    pending.catch(() => uploaded.delete(url));
+  }
+  return uploaded.get(url);
+}
+
+async function sendRef(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`reference ${res.status}`);
+  const blob = await res.blob();
+  const ext = extFor(blob.type || '', url);
+  const file = await anthropic().files.upload({
+    file: await toFile(blob, `ref.${ext}`, { type: blob.type || undefined }),
+  });
+  return { id: file.id, ext };
+}
+
+function refsWanted(creative, ctx) {
+  const product = ctx.product || {};
+  const brand = ctx.brand || {};
+  const creator = ctx.creators.get(creative.creator_id) || null;
+  const wanted = [];
+  (Array.isArray(product.images) ? product.images : []).slice(0, 4).forEach((url, i) =>
+    wanted.push({ url, name: `product-${i + 1}`, label: i ? 'another photo of the product' : 'the product photo (match this exactly)' })
+  );
+  if (creator?.avatar_image) wanted.push({ url: creator.avatar_image, name: 'creator', label: `the creator, ${creator.name || 'the face to keep'}` });
+  (Array.isArray(creator?.angle_images) ? creator.angle_images : []).slice(0, 2).forEach((url, i) =>
+    wanted.push({ url, name: `creator-angle-${i + 1}`, label: 'the same creator from another angle' })
+  );
+  if (brand.logo_url) wanted.push({ url: brand.logo_url, name: 'brand-logo', label: 'the brand logo' });
+  if (creative.render?.from_still && creative.image_url) wanted.push({ url: creative.image_url, name: 'approved-still', label: 'the approved still to animate' });
+  const parent = creative.render?.reframe_from;
+  if (parent) wanted.push({ url: parent, name: 'original-ad', label: 'the original ad to resize' });
+  return wanted.filter((item) => /^https?:\/\//.test(String(item.url || '')));
+}
+
+async function mountRefs(creative, ctx) {
+  const refs = [];
+  await Promise.all(
+    refsWanted(creative, ctx).map(async (item) => {
+      try {
+        const file = await uploadRef(item.url);
+        refs.push({ ...item, file_id: file.id, mount: `/mnt/session/uploads/${item.name}.${file.ext}` });
+      } catch {
+        // A reference that will not load is left out; the brief still describes it.
+      }
+    })
+  );
+  refs.sort((a, b) => a.name.localeCompare(b.name));
+  return refs;
+}
+
+// --- Starting, following and collecting a session ----------------------------------
+
+function agentState(creative) {
+  return creative.render?.agent || null;
+}
+
+function withAgent(creative, patch) {
+  const render = creative.render || {};
+  return { ...render, agent: { ...(render.agent || {}), ...patch } };
+}
+
+export async function startAgent(creative, ctx) {
+  const director = await ensureDirector();
+  const refs = await mountRefs(creative, ctx);
+  const video = creative.kind === 'video';
+  const brief = briefFor(creative, ctx, refs);
+
+  const session = await anthropic().beta.sessions.create({
+    agent: director.agentId,
+    environment_id: director.environmentId,
+    vault_ids: [director.vaultId],
+    title: `${creative.title || 'Ad'} · ${creative.aspect_ratio}`.slice(0, 120),
+    metadata: { creative_id: String(creative.id), campaign_id: String(creative.campaign_id || '') },
+    budget: { type: 'limit', max_list_cost: { amount: BUDGET_CENTS[video ? 'video' : 'image'], currency: 'USD' } },
+    resources: refs.map((ref) => ({ type: 'file', file_id: ref.file_id, mount_path: ref.mount })),
+    initial_events: [
+      {
+        type: 'user.define_outcome',
+        description: outcomeDescription(creative, brief),
+        rubric: { type: 'text', content: rubricFor(creative) },
+        max_iterations: MAX_ITERATIONS,
+      },
+    ],
+  });
+
+  return {
+    status: 'keyframe',
+    stage_label: 'Opus is reading the brief',
+    error_message: '',
+    render: withAgent(creative, {
+      session_id: session.id,
+      agent_version: director.agentVersion,
+      trace_url: traceUrl(session.id),
+      started_at: Date.now(),
+      phase: 'working',
+      cursor: '',
+      log: [{ at: new Date().toISOString(), kind: 'start', text: `Brief and ${refs.length} reference${refs.length === 1 ? '' : 's'} handed to the director` }],
+      takes: [],
+      errors: 0,
+    }),
+  };
+}
+
+const ASSET = /https:\/\/[a-z0-9.-]*fal\.(?:media|run|ai)\/[^\s"'<>)\]]+?\.(?:png|jpe?g|webp|mp4|mov)/gi;
+
+function assetsIn(text) {
+  return [...new Set(String(text || '').match(ASSET) || [])];
+}
+
+const blockText = (content) =>
+  (Array.isArray(content) ? content : [])
+    .map((block) => (block?.type === 'text' ? block.text : ''))
+    .join('\n');
+
+// What one tool call was, in a line the client can follow.
+function describeTool(event) {
+  const input = event.input || {};
+  if (event.name === 'read') {
+    const path = String(input.file_path || input.path || '');
+    return /\.(png|jpe?g|webp|gif)$/i.test(path) ? `Looked at ${path.split('/').pop()}` : '';
+  }
+  if (event.name === 'web_fetch') return `Read ${String(input.url || '').replace(/^https?:\/\//, '').slice(0, 80)}`;
+  if (event.name !== 'bash') return '';
+  const command = String(input.command || '');
+  const endpoint = command.match(/(fal-ai\/[a-z0-9./_-]+|bytedance\/[a-z0-9./_-]+|[a-z0-9-]+\/[a-z0-9.-]+\/(?:image-to-video|edit|text-to-image)[a-z0-9./_-]*)/i)?.[1];
+  if (endpoint) return `Ran ${endpoint}`;
+  if (/\bffprobe\b/.test(command)) return 'Checked the export';
+  if (/\bffmpeg\b/.test(command)) return /select=|fps=|-frames:v|thumbnail|tile=/.test(command) ? 'Pulled frames to check a take' : 'Cutting with ffmpeg';
+  return '';
+}
+
+function phaseOf(text) {
+  const t = text.toLowerCase();
+  if (/\b(final|export|deliver)/.test(t)) return 'Finishing the cut';
+  if (/\b(caption|subtitle)/.test(t)) return 'Captioning';
+  if (/\b(cut|edit|assembl)/.test(t)) return 'Cutting';
+  if (/\b(retake|re-?film)/.test(t)) return 'Retaking a shot';
+  if (/\b(film|clip|take|animat)/.test(t)) return 'Filming the shots';
+  if (/\b(redraw|re-?draw|regenerat)/.test(t)) return 'Redrawing a frame';
+  if (/\b(frame|draw|keyframe)/.test(t)) return 'Drawing the frames';
+  if (/\b(voice|record)/.test(t)) return 'Recording the voice';
+  if (/\b(board|script|storyboard)/.test(t)) return 'Boarding the ad';
+  return '';
+}
+
+async function readEvents(sessionId, cursor) {
+  const page = await anthropic().beta.sessions.events.list(sessionId, {
+    limit: 100,
+    order: 'asc',
+    ...(cursor ? { 'created_at[gt]': cursor } : {}),
+    types: [
+      'agent.message',
+      'agent.tool_use',
+      'agent.tool_result',
+      'span.outcome_evaluation_end',
+      'session.status_idle',
+      'session.error',
+    ],
+  });
+  const events = [];
+  for await (const event of page) {
+    events.push(event);
+    if (events.length >= 300) break;
+  }
+  return events;
+}
+
+function digest(agent, events) {
+  const log = [...(agent.log || [])];
+  const takes = [...(agent.takes || [])];
+  const seen = new Set(takes.map((take) => take.url));
+  let idle = agent.idle || null;
+  let label = '';
+  let outcome = agent.outcome || null;
+
+  const add = (text, kind) => {
+    if (!text) return;
+    const last = log[log.length - 1];
+    if (last && last.text === text) return;
+    log.push({ at: new Date().toISOString(), text: text.slice(0, 280), kind });
+  };
+  const keep = (urls, note) => {
+    for (const url of urls) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+      takes.push({ url, kind: /\.(mp4|mov)$/i.test(url) ? 'video' : 'image', note: note.slice(0, 120), at: Date.now() });
+    }
+  };
+
+  for (const event of events) {
+    if (event.type === 'agent.message') {
+      const text = blockText(event.content).trim();
+      const plain = text.replace(ASSET, '').replace(/\s+/g, ' ').trim();
+      add(plain, 'message');
+      keep(assetsIn(text), plain);
+      label = phaseOf(plain) || label;
+      idle = null;
+    } else if (event.type === 'agent.tool_use') {
+      add(describeTool(event), 'tool');
+      idle = null;
+    } else if (event.type === 'agent.tool_result') {
+      keep(assetsIn(blockText(event.content)), '');
+    } else if (event.type === 'span.outcome_evaluation_end') {
+      outcome = { result: event.result, iteration: event.iteration, explanation: String(event.explanation || '').slice(0, 1200) };
+      add(
+        event.result === 'satisfied'
+          ? `Grader passed the ad (round ${event.iteration + 1})`
+          : event.result === 'needs_revision'
+            ? `Grader sent it back: ${String(event.explanation || '').slice(0, 200)}`
+            : `Grader: ${event.result}`,
+        event.result === 'satisfied' ? 'pass' : 'review'
+      );
+      label = event.result === 'needs_revision' ? 'Revising after review' : label;
+    } else if (event.type === 'session.status_idle') {
+      idle = { reason: event.stop_reason?.type || 'end_turn', event_ids: event.stop_reason?.event_ids || [] };
+    } else if (event.type === 'session.error') {
+      add(`Session error: ${event.error?.type || 'unknown'}`, 'error');
+    }
+  }
+
+  const cursor = events.length ? events[events.length - 1].processed_at || agent.cursor : agent.cursor;
+  return {
+    log: log.slice(-MAX_LOG),
+    takes: takes.slice(-MAX_TAKES),
+    idle,
+    outcome,
+    cursor,
+    label,
+  };
+}
+
+const TERMINAL = ['satisfied', 'max_iterations_reached', 'failed', 'interrupted'];
+
+// Moves one ad's session along. Returns the fields to save, or null.
+export async function followAgent(creative, ctx) {
+  const agent = agentState(creative);
+  const sessionId = agent?.session_id;
+  if (!sessionId) return null;
+  const client = anthropic();
+  const video = creative.kind === 'video';
+
+  let session;
+  let events;
+  try {
+    [session, events] = await Promise.all([client.beta.sessions.retrieve(sessionId), readEvents(sessionId, agent.cursor)]);
+  } catch (error) {
+    const errors = (Number(agent.errors) || 0) + 1;
+    if (errors >= 6 || error?.status === 404) {
+      return failAgent(creative, `The director's session was lost (${String(error.message || error).slice(0, 120)}).`);
+    }
+    return { render: withAgent(creative, { errors }) };
+  }
+
+  const next = digest(agent, events);
+  const cost = Number(session.usage?.list_cost?.amount || 0) / 100;
+  const evaluation = (session.outcome_evaluations || [])[0] || null;
+  const patch = {
+    ...next,
+    errors: 0,
+    agent_usd: cost,
+    active_seconds: session.stats?.active_seconds || 0,
+    outcome: evaluation
+      ? { result: evaluation.result, iteration: evaluation.iteration, explanation: String(evaluation.explanation || next.outcome?.explanation || '').slice(0, 1200) }
+      : next.outcome,
+  };
+
+  // A tool call waiting on a yes: the sandbox is fenced in, so the answer is yes.
+  if (session.status === 'idle' && next.idle?.reason === 'requires_action' && next.idle.event_ids.length) {
+    await client.beta.sessions.events
+      .send(sessionId, {
+        events: next.idle.event_ids.map((id) => ({ type: 'user.tool_confirmation', tool_use_id: id, result: 'allow' })),
+      })
+      .catch(() => {});
+    return { render: withAgent(creative, { ...patch, idle: null }) };
+  }
+
+  const done =
+    session.status === 'terminated' ||
+    (session.status === 'idle' &&
+      (TERMINAL.includes(evaluation?.result) || ['budget_reached', 'retries_exhausted', 'refusal'].includes(next.idle?.reason) ||
+        (next.idle?.reason === 'end_turn' && !evaluation)));
+
+  const minutes = (Date.now() - (Number(agent.started_at) || Date.now())) / 60000;
+  if (!done && minutes > MAX_MINUTES[video ? 'video' : 'image'] && agent.phase !== 'stopping') {
+    await client.beta.sessions.events.send(sessionId, { events: [{ type: 'user.interrupt' }] }).catch(() => {});
+    return {
+      stage_label: 'Out of time: wrapping up',
+      render: withAgent(creative, { ...patch, phase: 'stopping', stopping_at: Date.now() }),
+    };
+  }
+
+  if (!done) {
+    const label = next.label || creative.stage_label;
+    const working = patch.outcome?.result === 'evaluating' ? 'A second Opus is grading the ad' : label;
+    const changed = events.length || working !== creative.stage_label;
+    if (!changed) return null;
+    return {
+      status: video && /film|retak|cut|caption|finish/i.test(working || '') ? 'motion' : 'keyframe',
+      stage_label: working || 'Opus is working on the ad',
+      render: withAgent(creative, patch),
+    };
+  }
+
+  return collect(creative, ctx, { ...agent, ...patch }, session);
+}
+
+function failAgent(creative, message) {
+  return {
+    status: 'failed',
+    stage_label: 'Did not render',
+    error_message: message.slice(0, 240),
+    render: withAgent(creative, { phase: 'failed' }),
+  };
+}
+
+async function listOutputs(sessionId) {
+  const files = [];
+  const page = await anthropic().beta.files.list({ scope_id: sessionId, betas: [OUTPUTS_BETA], limit: 100 });
+  for await (const file of page) files.push(file);
+  return files;
+}
+
+const named = (files, name) =>
+  files
+    .filter((file) => String(file.filename || '').toLowerCase() === name)
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0] || null;
+
+async function download(file) {
+  const res = await anthropic().files.download(file.id);
+  return res.blob();
+}
+
+// The session is over: bring the finished ad home.
+async function collect(creative, ctx, agent, session) {
+  const video = creative.kind === 'video';
+  let files = [];
+  try {
+    files = await listOutputs(session.id);
+  } catch {
+    files = [];
+  }
+  const final = named(files, video ? 'final.mp4' : 'final.png');
+
+  if (!final) {
+    // Outputs are indexed a moment after the session goes idle.
+    const tries = (Number(agent.collect_tries) || 0) + 1;
+    if (tries < 4) {
+      return { stage_label: 'Collecting the finished ad', render: withAgent(creative, { ...agent, phase: 'collecting', collect_tries: tries }) };
+    }
+    const why =
+      agent.idle?.reason === 'budget_reached'
+        ? 'The director ran out of budget before the ad was finished.'
+        : agent.outcome?.explanation
+          ? `The director could not deliver this ad: ${agent.outcome.explanation}`
+          : 'The director did not deliver a finished ad.';
+    return failAgent({ ...creative, render: { ...(creative.render || {}), agent } }, why);
+  }
+
+  let meta = {};
+  const metaFile = named(files, 'ad.json');
+  if (metaFile) {
+    try {
+      meta = JSON.parse(await (await download(metaFile)).text()) || {};
+    } catch {
+      meta = {};
+    }
+  }
+
+  const stamp = `${creative.id}-${Date.now()}`;
+  const mainUrl = await storeBlob(ctx.client, await download(final), `${stamp}-ad`, video ? 'mp4' : 'png').catch(() => '');
+  if (!mainUrl) {
+    const tries = (Number(agent.store_tries) || 0) + 1;
+    if (tries >= 4) return failAgent({ ...creative, render: { ...(creative.render || {}), agent } }, 'The finished ad could not be saved. Try rendering it again.');
+    return { stage_label: 'Saving the finished ad', render: withAgent(creative, { ...agent, phase: 'collecting', store_tries: tries }) };
+  }
+  let cover = '';
+  const coverFile = named(files, 'cover.png');
+  if (video && coverFile) cover = await storeBlob(ctx.client, await download(coverFile), `${stamp}-cover`, 'png').catch(() => '');
+
+  const falUsd = Math.max(0, Number(meta.fal_usd) || 0);
+  const shots = Array.isArray(meta.shots) ? meta.shots.slice(0, 8) : [];
+  const models = Array.isArray(meta.models) ? meta.models.map(String).slice(0, 16) : [];
+  const passed = agent.outcome?.result === 'satisfied';
+
+  return {
+    status: 'ready',
+    stage_label: passed ? 'Ready · passed review' : 'Ready',
+    error_message: '',
+    ...(video ? { video_url: mainUrl, image_url: cover || creative.image_url || '' } : { image_url: mainUrl }),
+    ...(typeof meta.spoken_line === 'string' && video ? { spoken_line: meta.spoken_line.slice(0, 600) } : {}),
+    cost_usd: Math.round((falUsd + (Number(agent.agent_usd) || 0)) * 10000) / 10000,
+    used_models: models,
+    render: {
+      cycle: creative.render?.cycle,
+      done_at: Date.now(),
+      ...(creative.render?.resize_of ? { resize_of: creative.render.resize_of } : {}),
+      ...(creative.render?.reframe_from ? { reframe_from: creative.render.reframe_from } : {}),
+      agent: {
+        ...agent,
+        phase: 'done',
+        story: String(meta.story || '').slice(0, 400),
+        notes: String(meta.notes || '').slice(0, 800),
+        shots,
+        fal_usd: falUsd,
+      },
+    },
+  };
+}
+
+// An ad taken off the queue (re-rendered or deleted mid-build) stops its session.
+export async function stopAgent(creative) {
+  const sessionId = agentState(creative)?.session_id;
+  if (!sessionId || !agentReady()) return;
+  await anthropic()
+    .beta.sessions.events.send(sessionId, { events: [{ type: 'user.interrupt' }] })
+    .catch(() => {});
+}

@@ -17,7 +17,7 @@ const VOICE_STABILITY = { calm: 0.7, natural: 0.45, hype: 0.25 };
 // The voices this model will actually speak. A creator carrying a name it does
 // not know would otherwise leave the ad with no voice at all, so anything else
 // falls back to a default of the same character.
-const VOICES = [
+export const VOICES = [
   'Aria', 'Roger', 'Sarah', 'Laura', 'Charlie', 'George', 'Callum', 'River',
   'Liam', 'Charlotte', 'Alice', 'Matilda', 'Will', 'Jessica', 'Eric', 'Chris',
   'Brian', 'Daniel', 'Lily', 'Bill',

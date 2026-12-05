@@ -1,4 +1,7 @@
-// The Ad Studio renderer. Each ad is a small state machine —
+// The Ad Studio renderer. When the Opus director is connected every ad is built
+// by it, as an agent with fal in its own sandbox (studioAgent.ts), and this file
+// only starts and follows those sessions. Without it, each ad is a small state
+// machine —
 //   queued → keyframe (image model) → motion (video model, videos only) → ready
 // and a video, when the director reviews, also passes through
 //   keyframe → frame_review (re-shoot or approve) → motion → film_review (retake or ship)
@@ -30,6 +33,7 @@ import {
 } from './studioVideo.ts';
 import { getBalance } from './credits.ts';
 import { DIRECTOR_STAGES, advanceFilm } from './studioFilm.ts';
+import { MAX_AGENT_SESSIONS, agentReady, followAgent, startAgent, stopAgent } from './studioAgent.ts';
 
 export const ACTIVE = ['queued', 'keyframe', 'motion'];
 const MAX_IN_FLIGHT = 24;
@@ -133,6 +137,10 @@ const keep = (render) =>
 // an animation of a finished still starts from that still.
 export async function queueCreatives({ client, db, unlimited, creatives }) {
   const { accepted, rejected, spent, balance } = await reserveFor({ client, db, unlimited, creatives });
+  // An ad re-rendered while the director is still building it stops that build.
+  await Promise.all(
+    accepted.filter((row) => row.render?.agent?.session_id && ACTIVE.includes(row.status)).map((row) => stopAgent(row))
+  );
 
   await Promise.all(
     accepted.map((creative) => {
@@ -482,6 +490,20 @@ function mayReview(ctx) {
 async function advance(creative, ctx) {
   const render = creative.render || {};
 
+  // The Opus director builds the ad in its own sandbox (studioAgent.ts); the
+  // scripted pipeline below only runs when it is not connected.
+  if (render.agent?.session_id) return followAgent(creative, ctx);
+  if (creative.status === 'queued' && ctx.agent) {
+    if (ctx.agentSlots <= 0) return null;
+    ctx.agentSlots -= 1;
+    try {
+      return await startAgent(creative, ctx);
+    } catch (error) {
+      ctx.agent = false;
+      ctx.notes.push(`The Opus director could not start (${String(error.message || error).slice(0, 100)}) — rendering on the pipeline`);
+    }
+  }
+
   // Every new video is storyboarded (studioFilm.ts). Animating a finished
   // still, and ads already filming the single-shot way, keep this path.
   const animatesStill = Boolean(render.from_still && creative.image_url);
@@ -554,6 +576,8 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
     reviewSlots: REVIEWS_PER_TICK,
     quality: campaign.quality || 'pro',
     mayReview: () => mayReview(ctx),
+    agent: agentReady(),
+    agentSlots: MAX_AGENT_SESSIONS - all.filter((row) => ACTIVE.includes(row.status) && row.render?.agent?.session_id).length,
   };
 
   const inFlight = all.filter((row) => row.status === 'keyframe' || row.status === 'motion');
@@ -605,7 +629,14 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
   let log = campaign.log;
   for (const row of changed.values()) {
     if (row.status === 'ready') {
-      log = logLine({ log }, `${row.title} is ready — ${row.kind === 'video' ? 'filmed' : 'framed'} on ${(row.used_models || []).map(ctx.label).join(' → ')}`, 'ready');
+      const agent = row.render?.agent;
+      log = logLine(
+        { log },
+        agent
+          ? `${row.title} is ready — built by the Opus director${agent.outcome?.result === 'satisfied' ? ', passed review' : ''}`
+          : `${row.title} is ready — ${row.kind === 'video' ? 'filmed' : 'framed'} on ${(row.used_models || []).map(ctx.label).join(' → ')}`,
+        'ready'
+      );
     }
     if (row.status === 'failed') {
       log = logLine({ log }, `${row.title} could not be rendered${refunded ? '; its credits were refunded' : ''}`, 'error');

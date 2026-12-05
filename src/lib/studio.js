@@ -143,7 +143,7 @@ const TIER_VIDEO = { draft: 10, pro: 14, cinematic: 28 };
 export function estimateCredits({ images, videos, quality, imageModel, videoModel, catalog }) {
   const imgModel = catalog?.image_models?.find((item) => item.key === imageModel);
   const vidModel = catalog?.video_models?.find((item) => item.key === videoModel);
-  const perImage = imgModel?.credits || TIER_IMAGE[quality] || 5;
+  let perImage = imgModel?.credits || TIER_IMAGE[quality] || 5;
   let perVideo = TIER_VIDEO[quality] || 14;
   if (vidModel) {
     // A storyboarded video: about three frames (with a redraw allowance) and
@@ -151,6 +151,13 @@ export function estimateCredits({ images, videos, quality, imageModel, videoMode
     const imageUsd = imgModel?.usd || 0.04;
     const usd = 3 * imageUsd * 1.5 + 12 * vidModel.usd_per_sec * 1.35 + 0.07;
     perVideo = Math.max(12, Math.ceil(usd / 0.1));
+  }
+  if (catalog?.agent?.on) {
+    // The Opus director builds every ad: room for its redraws and retakes, plus
+    // its own time (see agentCost in studioModels.ts).
+    const imageUsd = imgModel?.usd || 0.04;
+    perImage = Math.max(12, Math.ceil((imageUsd * 2.5 + (catalog.agent.usd?.image || 0.8)) / 0.1));
+    perVideo = Math.max(40, perVideo + Math.ceil((catalog.agent.usd?.video || 3) / 0.1));
   }
   return Math.round(images * perImage + videos * perVideo);
 }

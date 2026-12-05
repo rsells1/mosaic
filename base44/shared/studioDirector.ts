@@ -19,6 +19,7 @@ import {
   pickVideoModel,
   videoModel,
 } from './studioModels.ts';
+import { agentReady } from './studioAgent.ts';
 
 export const DIRECTOR_MODEL = 'claude_opus_5_5';
 
@@ -576,7 +577,7 @@ export function normaliseAd(raw, slot, ctx) {
     render: {},
   };
 
-  const cost = creativeCost(creative);
+  const cost = creativeCost(creative, agentReady());
   return { ...creative, credits: cost.credits, cost_usd: 0 };
 }
 

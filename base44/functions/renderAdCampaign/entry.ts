@@ -2,6 +2,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import { creativeCost } from '../../shared/studioModels.ts';
 import { ACTIVE, logLine, queueCreatives } from '../../shared/studioRender.ts';
 import { isUnlimited } from '../../shared/credits.ts';
+import { agentReady } from '../../shared/studioAgent.ts';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.items || []);
 
@@ -34,7 +35,7 @@ export default async function (req) {
     }
 
     // An edit may have changed the models, so the price is worked out again.
-    const priced = picked.map((row) => ({ ...row, credits: creativeCost(row).credits }));
+    const priced = picked.map((row) => ({ ...row, credits: creativeCost(row, agentReady()).credits }));
     await Promise.all(
       priced
         .filter((row, i) => row.credits !== picked[i].credits)
