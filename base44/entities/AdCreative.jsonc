@@ -167,6 +167,24 @@
     "render": {
       "type": "object",
       "title": "Render state"
+    },
+    "layers": {
+      "type": "object",
+      "title": "Layer document",
+      "description": "The ad split into editable layers: background, subject, text, AI elements and 3D elements"
+    },
+    "layer_job": {
+      "type": "object",
+      "title": "Layer job",
+      "description": "The layer operation in flight: decompose, edit, element or extract"
+    },
+    "versions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "title": "Earlier versions",
+      "description": "Images this ad had before it was edited in the studio"
     }
   },
   "required": [

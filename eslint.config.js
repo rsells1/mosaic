@@ -57,4 +57,12 @@ export default [
       "react-hooks/rules-of-hooks": "error",
     },
   },
+  {
+    // three.js scenes: react-three-fiber props are scene-graph settings, not DOM
+    // attributes.
+    files: ["src/components/editor/**/*.jsx", "src/components/studio/Hero3D.jsx"],
+    rules: {
+      "react/no-unknown-property": "off",
+    },
+  },
 ];

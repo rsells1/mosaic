@@ -25,6 +25,10 @@ import ScriptEditor from '@/pages/ScriptEditor';
 import AdStudio from '@/pages/AdStudio';
 import StudioNew from '@/pages/StudioNew';
 import StudioCampaign from '@/pages/StudioCampaign';
+import { lazy, Suspense } from 'react';
+
+// The layer studio carries three.js, so it loads only when opened.
+const StudioEditor = lazy(() => import('@/pages/StudioEditor'));
 // Add page imports here
 
 const AuthenticatedApp = () => {
@@ -56,6 +60,14 @@ const AuthenticatedApp = () => {
       {/* Add your page Route elements here */}
       <Route path="/" element={<Landing />} />
       <Route path="/pricing" element={<Pricing />} />
+      <Route
+        path="/studio/:id/edit/:creativeId"
+        element={
+          <Suspense fallback={<div className="fixed inset-0 bg-[#07070b]" />}>
+            <StudioEditor />
+          </Suspense>
+        }
+      />
       <Route element={<AppShell />}>
         <Route path="/studio" element={<AdStudio />} />
         <Route path="/studio/new" element={<StudioNew />} />

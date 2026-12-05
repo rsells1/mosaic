@@ -1,9 +1,12 @@
+import { Suspense, lazy, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Brain, Cpu, FileText, Film, Image as ImageIcon, Layers, Plus, Rocket } from 'lucide-react';
 import { CAMPAIGN_STATUS, fetchCampaigns, fetchCatalog } from '@/lib/studio';
 import { formatDate } from '@/lib/format';
 import StudioStage from '@/components/studio/StudioStage';
+
+const Hero3D = lazy(() => import('@/components/studio/Hero3D'));
 
 const STEPS = [
   {
@@ -87,10 +90,18 @@ export default function AdStudio() {
   });
   const { data: catalog } = useQuery({ queryKey: ['studio-catalog'], queryFn: fetchCatalog, staleTime: 600000 });
   const bench = [...(catalog?.image_models || []), ...(catalog?.video_models || [])];
+  const covers = useMemo(() => campaigns.map((row) => row.cover_url).filter(Boolean), [campaigns]);
 
   return (
     <StudioStage>
       <section className="relative px-5 pb-12 pt-12 md:px-10 md:pb-16 md:pt-20">
+        <div className="absolute inset-y-0 right-0 hidden w-[58%] [mask-image:linear-gradient(to_right,transparent,black_30%)] lg:block" aria-hidden>
+          <div className="absolute inset-0 bg-[radial-gradient(closest-side,rgba(47,91,255,0.22),transparent)]" />
+          <Suspense fallback={null}>
+            <Hero3D covers={covers} />
+          </Suspense>
+        </div>
+        <div className="relative z-10 lg:max-w-[52%]">
         <span className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 t-caption text-ink-muted">
           <span className="studio-pulse h-1.5 w-1.5 rounded-full bg-coral" /> Ad Studio
         </span>
@@ -100,6 +111,11 @@ export default function AdStudio() {
         <p className="mt-5 max-w-[56ch] t-body text-ink-muted">
           Claude Opus directs. The best image and video models on fal shoot. You get image and video ads by the
           hundred — UGC creators, cinematic product films, typographic offers — every one built to convert.
+        </p>
+        <p className="mt-3 max-w-[56ch] t-body-sm text-ink-muted">
+          Then open any ad in the <span className="text-ink">Studio</span>: split it into live layers,{' '}
+          <span className="font-mono text-link">@mention</span> a layer to re-imagine it, and drop in chrome, glass
+          and gold 3D elements.
         </p>
         <div className="mt-8 flex flex-wrap items-center gap-3">
           <Link
@@ -135,6 +151,7 @@ export default function AdStudio() {
             </div>
           </div>
         ) : null}
+        </div>
       </section>
 
       <section className="grid gap-px border-y border-white/[0.06] bg-white/[0.06] sm:grid-cols-2 lg:grid-cols-4">

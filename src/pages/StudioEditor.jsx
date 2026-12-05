@@ -1,0 +1,563 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
+import {
+  ArrowLeft,
+  Box,
+  Check,
+  Clapperboard,
+  Download,
+  Layers3,
+  Loader2,
+  Redo2,
+  Save,
+  Square,
+  Undo2,
+  Wand2,
+} from 'lucide-react';
+import { base44 } from '@/api/base44Client';
+import { errorMessage, invoke } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { useToast } from '@/components/ui/use-toast';
+import {
+  canvasBlob,
+  composeDoc,
+  docFromCreative,
+  imageLayer,
+  loadFonts,
+  mentionKey,
+  shape3dLayer,
+  text3dLayer,
+  textLayer,
+} from '@/lib/layers';
+import { fileSafe } from '@/lib/studio';
+import { useDoc } from '@/components/editor/useDoc';
+import Stage from '@/components/editor/Stage';
+import Exploded from '@/components/editor/Exploded';
+import LayersPanel from '@/components/editor/LayersPanel';
+import Inspector, { DIRECTOR } from '@/components/editor/Inspector';
+import PromptBar from '@/components/editor/PromptBar';
+import AddMenu from '@/components/editor/AddMenu';
+
+const POLL_MS = 2500;
+const JOB_LABEL = {
+  decompose: 'Splitting into layers',
+  edit: 'Re-imagining the layer',
+  element: 'Making the element',
+  extract: 'Lifting the object out',
+};
+
+const LAYER_PATCH_SCHEMA = {
+  type: 'object',
+  properties: {
+    text: { type: 'string' },
+    color: { type: 'string', description: 'hex colour' },
+    font: { type: 'string' },
+    size: { type: 'number', description: 'text size as a fraction of the frame width, 0.02-0.25' },
+    uppercase: { type: 'boolean' },
+    italic: { type: 'boolean' },
+    align: { type: 'string', enum: ['left', 'center', 'right'] },
+    bg: { type: 'string', description: 'hex colour of a pill behind the text, or empty' },
+    material: { type: 'string', enum: ['chrome', 'gold', 'glass', 'clay', 'matte', 'pearl', 'neon'] },
+    shape: { type: 'string', enum: ['sphere', 'torus', 'knot', 'blob', 'coin', 'badge', 'cube', 'capsule', 'ring', 'cone'] },
+    spin: { type: 'boolean' },
+    rotation: { type: 'number', description: 'degrees' },
+    opacity: { type: 'number' },
+  },
+};
+
+// Text and 3D layers are live, so the director changes them directly instead
+// of re-rendering pixels: the answer is a patch of the layer's settings.
+async function directLayer(layer, prompt) {
+  const settings = Object.fromEntries(
+    Object.entries(layer).filter(([key]) => !['id', 'src', 'x', 'y', 'w', 'h', 'visible', 'locked'].includes(key))
+  );
+  const ask = (model) =>
+    base44.integrations.Core.InvokeLLM({
+      prompt: `You are the art director of a paid social ad. Change this ${layer.type === 'text' ? 'text' : '3D'} layer as asked.
+Current settings: ${JSON.stringify(settings)}
+Request: ${prompt}
+Return only the settings that should change. Keep copy short and conversion-focused.`,
+      response_json_schema: LAYER_PATCH_SCHEMA,
+      ...(model ? { model } : {}),
+    });
+  const result = await ask(DIRECTOR).catch(() => ask());
+  const patch = typeof result === 'string' ? JSON.parse(result) : result || {};
+  return Object.fromEntries(Object.entries(patch).filter(([key, value]) => key in LAYER_PATCH_SCHEMA.properties && value !== null && value !== undefined));
+}
+
+const plain = (prompt, layers) =>
+  layers.reduce((text, layer) => text.split(mentionKey(layer)).join(`the ${layer.name}`), prompt).trim();
+
+async function upload(file) {
+  const { file_url } = await base44.integrations.Core.UploadPublicFile({ file });
+  return file_url;
+}
+
+export default function StudioEditor() {
+  const { id: campaignId, creativeId } = useParams();
+  const { data: creative, isLoading, refetch } = useQuery({
+    queryKey: ['studio-creative', creativeId],
+    queryFn: () => base44.entities.AdCreative.get(creativeId),
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    loadFonts();
+  }, []);
+
+  if (isLoading) {
+    return (
+      <div data-theme="dark" className="editor-shell fixed inset-0 flex items-center justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-white/50" />
+      </div>
+    );
+  }
+  if (!creative) {
+    return (
+      <div data-theme="dark" className="editor-shell fixed inset-0 flex flex-col items-center justify-center gap-3 text-white">
+        <p>That ad could not be found.</p>
+        <Link to={`/studio/${campaignId}`} className="text-[#9fb4ff] underline">
+          Back to the campaign
+        </Link>
+      </div>
+    );
+  }
+  return <Editor key={creative.id} creative={creative} campaignId={campaignId} refetch={refetch} />;
+}
+
+function Editor({ creative, campaignId, refetch }) {
+  const { toast } = useToast();
+  const navigate = useNavigate();
+  const initial = useMemo(
+    () => (creative.layers?.layers?.length ? creative.layers : docFromCreative(creative)),
+    []
+  );
+  const editor = useDoc(initial);
+  const { doc, selected, setSelected, addLayer, patchLayer, removeLayer, duplicateLayer, undo, redo, replace, commit, getDoc } = editor;
+
+  const [view, setView] = useState('2d');
+  const [gap, setGap] = useState(0.55);
+  const [job, setJob] = useState(creative.layer_job?.status === 'running' ? creative.layer_job : null);
+  const [saving, setSaving] = useState('');
+  const [autosaved, setAutosaved] = useState(true);
+  const busy = Boolean(job && job.status === 'running');
+  const [thinking, setThinking] = useState('');
+
+  const fail = useCallback(
+    (error, fallback) => toast({ title: fallback, description: errorMessage(error, ''), variant: 'destructive' }),
+    [toast]
+  );
+
+  // --- Autosave of the layer document ----------------------------------------
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return undefined;
+    }
+    setAutosaved(false);
+    const timer = setTimeout(async () => {
+      try {
+        await base44.entities.AdCreative.update(creative.id, { layers: doc });
+        setAutosaved(true);
+      } catch {
+        // The next change tries again.
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [doc, creative.id]);
+
+  // --- Layer jobs ------------------------------------------------------------
+  const apply = useCallback(
+    async (done, layersDoc) => {
+      const result = done.result || {};
+      const current = getDoc();
+      if (done.op === 'decompose') {
+        const next = layersDoc?.layers?.length ? layersDoc : result.doc;
+        if (next) {
+          replace(next);
+          setSelected(next.layers[next.layers.length - 1]?.id || '');
+          toast({ title: 'Split into layers', description: `${next.layers.length} layers, ready to edit.` });
+        }
+      } else if (done.op === 'edit' && result.src) {
+        if (current.layers.some((layer) => layer.id === result.layer_id)) {
+          patchLayer(result.layer_id, { src: result.src });
+          setSelected(result.layer_id);
+        }
+      } else if (done.op === 'element' && result.src) {
+        const w = 0.5;
+        const h = w * (current.width / current.height);
+        const name = String(result.name || 'Element').split(/\s+/).slice(0, 3).join(' ');
+        addLayer(imageLayer({ src: result.src, name: name.replace(/^\w/, (c) => c.toUpperCase()), role: 'element', x: 0.25, y: 0.5 - h / 2, w, h }));
+      } else if (done.op === 'extract' && result.src) {
+        const source = current.layers.find((layer) => layer.id === result.layer_id);
+        const box = source ? { x: source.x, y: source.y, w: source.w, h: source.h } : { x: 0, y: 0, w: 1, h: 1 };
+        const lifted = imageLayer({ src: result.src, name: String(result.name || 'Object').slice(0, 24), role: 'extract', ...box });
+        const layers = current.layers.map((layer) => (source && result.heal && layer.id === source.id ? { ...layer, src: result.heal } : layer));
+        const at = source ? layers.findIndex((layer) => layer.id === source.id) + 1 : layers.length;
+        layers.splice(at, 0, lifted);
+        commit({ ...current, flat: false, layers });
+        setSelected(lifted.id);
+      }
+      await base44.entities.AdCreative.update(creative.id, { layer_job: { ...done, applied: true } }).catch(() => {});
+    },
+    [addLayer, commit, creative.id, getDoc, patchLayer, replace, setSelected, toast]
+  );
+
+  useEffect(() => {
+    if (!busy) return undefined;
+    let live = true;
+    const tick = async () => {
+      try {
+        const res = await invoke('studioLayers', { action: 'poll', creative_id: creative.id });
+        if (!live) return;
+        const next = res?.job;
+        if (!next || next.status === 'running') {
+          setJob(next || null);
+          if (next) timer = setTimeout(tick, POLL_MS);
+          return;
+        }
+        setJob(null);
+        if (next.status === 'done') await apply(next, res.layers);
+        else toast({ title: `${JOB_LABEL[next.op] || 'Layer edit'} failed`, description: next.error || 'Credits were returned.', variant: 'destructive' });
+      } catch {
+        if (live) timer = setTimeout(tick, POLL_MS * 2);
+      }
+    };
+    let timer = setTimeout(tick, 600);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+    // The loop restarts only when a new job begins.
+  }, [busy, job?.id]);
+
+  const start = async (payload) => {
+    try {
+      const res = await invoke('studioLayers', { action: 'start', creative_id: creative.id, ...payload });
+      if (res?.error) throw new Error(res.error);
+      if (res.job?.status === 'done') {
+        await apply(res.job, res.layers);
+      } else if (res.job?.status === 'failed') {
+        throw new Error(res.job.error || 'The models could not do that.');
+      } else {
+        setJob(res.job);
+      }
+    } catch (error) {
+      fail(error, 'That did not start');
+    }
+  };
+
+  const decompose = () => {
+    const background = doc.layers.find((layer) => layer.role === 'background') || doc.layers[0];
+    start({ op: 'decompose', src: background?.src || creative.image_url });
+  };
+
+  // --- The prompt bar ----------------------------------------------------------
+  const run = async ({ mode, prompt, target, refs, mentioned }) => {
+    const words = plain(prompt, mentioned);
+    if (mode === 'element') {
+      start({ op: 'element', prompt: words, refs: refs.map((layer) => layer.src) });
+      return;
+    }
+    if (!target) {
+      toast({ title: 'Pick a layer', description: 'Select a layer or @mention one in the prompt.' });
+      return;
+    }
+    if (mode === 'extract') {
+      if (target.type !== 'image') {
+        toast({ title: 'Extract works on pictures', description: 'Mention an image layer to lift an object out of.' });
+        return;
+      }
+      const object = plain(prompt.split(mentionKey(target)).join(''), mentioned).replace(/\b(from|out of|in|on)\s*$/i, '').trim();
+      start({ op: 'extract', src: target.src, layer_id: target.id, role: target.role, object: object || words });
+      return;
+    }
+    if (target.type === 'image') {
+      start({ op: 'edit', src: target.src, layer_id: target.id, role: target.role, prompt: words, refs: refs.map((layer) => layer.src) });
+      return;
+    }
+    setThinking(`Directing ${target.name}`);
+    try {
+      const patch = await directLayer(target, words);
+      if (Object.keys(patch).length) patchLayer(target.id, patch);
+      setSelected(target.id);
+    } catch (error) {
+      fail(error, 'The director could not change that layer');
+    } finally {
+      setThinking('');
+    }
+  };
+
+  // --- Adding layers -----------------------------------------------------------
+  const uploadLayer = async (file) => {
+    try {
+      const src = await upload(file);
+      const w = 0.6;
+      addLayer(imageLayer({ src, name: file.name.replace(/\.\w+$/, '').slice(0, 24) || 'Image', x: 0.2, y: 0.25, w, h: w * (doc.width / doc.height) }));
+    } catch (error) {
+      fail(error, 'Upload failed');
+    }
+  };
+
+  const promptRef = useRef(null);
+  const focusElement = () => {
+    const box = document.querySelector('.studio-prompt textarea');
+    promptRef.current?.('element');
+    box?.focus();
+  };
+
+  // --- Export and save ---------------------------------------------------------
+  const render = async () => {
+    setSelected('');
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return canvasBlob(await composeDoc(getDoc()));
+  };
+
+  const download = async () => {
+    setSaving('download');
+    try {
+      const blob = await render();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${fileSafe(creative.title || creative.headline || 'ad')}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    } catch (error) {
+      fail(error, 'Export failed');
+    } finally {
+      setSaving('');
+    }
+  };
+
+  const save = async ({ refilm = false } = {}) => {
+    setSaving(refilm ? 'refilm' : 'save');
+    try {
+      const blob = await render();
+      const url = await upload(new File([blob], `${creative.id}-${Date.now()}.png`, { type: 'image/png' }));
+      const versions = [...(creative.versions || [])];
+      if (creative.image_url && !versions.includes(creative.image_url)) versions.push(creative.image_url);
+      await base44.entities.AdCreative.update(creative.id, {
+        image_url: url,
+        versions: versions.slice(-20),
+        layers: getDoc(),
+        ...(refilm ? { render: { ...(creative.render || {}), from_still: true } } : {}),
+      });
+      if (refilm) {
+        const res = await invoke('renderAdCampaign', { campaign_id: campaignId, creative_ids: [creative.id] });
+        if (res?.error) throw new Error(res.error);
+        toast({ title: 'Re-filming from your edit', description: 'The video renders from the frame you just designed.' });
+        navigate(`/studio/${campaignId}`);
+        return;
+      }
+      toast({ title: 'Saved to the ad', description: 'The campaign now uses this version. The old one is kept.' });
+      refetch();
+    } catch (error) {
+      fail(error, refilm ? 'Could not re-film' : 'Could not save');
+    } finally {
+      setSaving('');
+    }
+  };
+
+  // --- Keyboard ----------------------------------------------------------------
+  useEffect(() => {
+    const onKey = (event) => {
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || event.target?.isContentEditable) return;
+      const mod = event.metaKey || event.ctrlKey;
+      const current = getDoc();
+      const layer = current.layers.find((item) => item.id === selected);
+      if (mod && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      } else if (mod && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+      } else if (mod && event.key.toLowerCase() === 'd' && layer) {
+        event.preventDefault();
+        duplicateLayer(layer.id);
+      } else if ((event.key === 'Delete' || event.key === 'Backspace') && layer && !layer.locked) {
+        event.preventDefault();
+        removeLayer(layer.id);
+      } else if (event.key === 'Escape') {
+        setSelected('');
+      } else if (layer && !layer.locked && event.key.startsWith('Arrow')) {
+        event.preventDefault();
+        const step = (event.shiftKey ? 10 : 1) / current.width;
+        const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+        const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+        patchLayer(layer.id, { x: layer.x + dx, y: layer.y + dy * (current.width / current.height) });
+      } else if (event.key === '3' && !mod) {
+        setView((v) => (v === '3d' ? '2d' : '3d'));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [duplicateLayer, getDoc, patchLayer, redo, removeLayer, selected, setSelected, undo]);
+
+  const status = busy ? JOB_LABEL[job.op] || 'Working' : thinking;
+  const isVideo = creative.kind === 'video';
+
+  return (
+    <div data-theme="dark" className="editor-shell fixed inset-0 z-40 flex flex-col text-white">
+      {/* Top bar */}
+      <header className="relative z-20 flex h-14 shrink-0 items-center gap-3 border-b border-white/[0.06] bg-[#08080d]/80 px-3 backdrop-blur-xl">
+        <Link to={`/studio/${campaignId}`} className="rounded-lg p-2 text-white/60 hover:bg-white/5 hover:text-white" aria-label="Back">
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="studio-glow-text hidden text-[13px] font-black tracking-tight sm:inline">STUDIO</span>
+          <span className="h-4 w-px bg-white/10" />
+          <span className="truncate text-[13px] font-medium text-white/85">{creative.title || creative.headline || 'Untitled ad'}</span>
+          <span className="hidden rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-white/45 md:inline">
+            {doc.aspect} · {doc.width}×{doc.height}
+          </span>
+          <span className="hidden items-center gap-1 text-[11px] text-white/35 md:flex">
+            {autosaved ? <Check className="h-3 w-3" /> : <Loader2 className="h-3 w-3 animate-spin" />}
+            {autosaved ? 'Layers saved' : 'Saving'}
+          </span>
+        </div>
+
+        <div className="mx-auto flex items-center gap-1 rounded-xl border border-white/[0.07] bg-white/[0.03] p-1">
+          <button type="button" onClick={undo} disabled={!editor.canUndo} title="Undo (⌘Z)" className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 disabled:opacity-30">
+            <Undo2 className="h-4 w-4" />
+          </button>
+          <button type="button" onClick={redo} disabled={!editor.canRedo} title="Redo (⇧⌘Z)" className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 disabled:opacity-30">
+            <Redo2 className="h-4 w-4" />
+          </button>
+          <span className="mx-1 h-5 w-px bg-white/10" />
+          {[
+            ['2d', Square, 'Canvas'],
+            ['3d', Box, 'Exploded 3D'],
+          ].map(([key, Icon, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setView(key)}
+              title={`${label} (3)`}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors',
+                view === key ? 'bg-white text-black' : 'text-white/60 hover:text-white'
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" /> {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {doc.flat || doc.layers.length <= 1 ? (
+            <button
+              type="button"
+              onClick={decompose}
+              disabled={busy}
+              className="studio-cta flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+            >
+              <Layers3 className="h-3.5 w-3.5" /> Split into layers
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={decompose}
+              disabled={busy}
+              title="Split the original frame again"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-white/60 hover:bg-white/5 hover:text-white disabled:opacity-40"
+            >
+              <Wand2 className="h-3.5 w-3.5" /> Re-split
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={download}
+            disabled={Boolean(saving)}
+            className="flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[12px] text-white/80 hover:bg-white/5 disabled:opacity-50"
+          >
+            {saving === 'download' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} PNG
+          </button>
+          {isVideo ? (
+            <button
+              type="button"
+              onClick={() => save({ refilm: true })}
+              disabled={Boolean(saving) || busy}
+              className="flex items-center gap-1.5 rounded-lg border border-[#7c3aed]/50 bg-[#7c3aed]/15 px-2.5 py-1.5 text-[12px] text-white hover:bg-[#7c3aed]/25 disabled:opacity-50"
+            >
+              {saving === 'refilm' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Clapperboard className="h-3.5 w-3.5" />} Save & re-film
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => save()}
+            disabled={Boolean(saving) || busy}
+            className="flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-[12px] font-semibold text-black hover:bg-white/90 disabled:opacity-50"
+          >
+            {saving === 'save' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save to ad
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* Left rail */}
+        <aside className="relative z-10 flex w-[272px] shrink-0 flex-col border-r border-white/[0.06] bg-[#0a0a10]/80 backdrop-blur-xl">
+          <AddMenu
+            onText={() => addLayer(textLayer(doc, { y: 0.4, text: creative.headline || 'Your headline here', name: 'Headline' }))}
+            onText3d={() => addLayer(text3dLayer(doc, { text: (creative.cta || 'NEW').toUpperCase().slice(0, 12) }))}
+            onShape={(shape, label) => addLayer(shape3dLayer(doc, { shape, name: label }))}
+            onElement={focusElement}
+            onUpload={uploadLayer}
+          />
+          <LayersPanel editor={editor} />
+          {doc.flat ? (
+            <div className="m-3 rounded-xl border border-[#7d97ff]/25 bg-[#2f5bff]/10 p-3 text-[12px] leading-relaxed text-white/70">
+              This ad is one flat picture. <strong className="text-white">Split into layers</strong> to pull out the background, the subject and every line of copy as live, editable layers.
+            </div>
+          ) : null}
+        </aside>
+
+        {/* Stage */}
+        <main className="editor-canvas relative min-w-0 flex-1">
+          <div className={cn('absolute inset-x-0 bottom-[104px] top-0', view === '3d' && 'invisible')}>
+            <Stage
+              doc={doc}
+              selected={selected}
+              onSelect={setSelected}
+              patchLayer={patchLayer}
+              endGesture={editor.endGesture}
+              busy={busy}
+            />
+          </div>
+          {view === '3d' ? (
+            <div className="absolute inset-0">
+              <Exploded doc={doc} selected={selected} onSelect={setSelected} gap={gap} />
+              <div className="studio-panel absolute left-4 top-4 flex items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-[12px] text-white/70">
+                <span>Layer gap</span>
+                <input
+                  type="range"
+                  className="studio-range w-32"
+                  min={0.1}
+                  max={1.5}
+                  step={0.01}
+                  value={gap}
+                  style={{ '--fill': `${((gap - 0.1) / 1.4) * 100}%` }}
+                  onChange={(event) => setGap(Number(event.target.value))}
+                />
+                <span className="text-white/35">Drag to orbit · click a layer</span>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-6 pb-5">
+            <PromptBar doc={doc} selected={selected} busy={busy || Boolean(thinking)} status={status} onRun={run} modeRef={promptRef} />
+          </div>
+        </main>
+
+        {/* Inspector */}
+        <aside className="relative z-10 w-[300px] shrink-0 overflow-y-auto border-l border-white/[0.06] bg-[#0a0a10]/80 backdrop-blur-xl">
+          <Inspector editor={editor} creative={creative} onUpload={upload} />
+        </aside>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import { useRef } from 'react';
-import { AlertTriangle, AudioLines, Film, Heart, Image as ImageIcon, Play } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AlertTriangle, AudioLines, Film, Heart, Image as ImageIcon, Layers3, Play } from 'lucide-react';
 import { ASPECT_INFO, STAGE_LABELS, modelLabel } from '@/lib/studio';
 import { DIRECTION_ICONS } from '@/components/studio/icons';
 
@@ -120,6 +121,16 @@ export default function CreativeCard({ creative, catalog, onOpen, onFavorite }) 
       >
         <Heart size={14} fill={creative.favorite ? 'currentColor' : 'none'} />
       </button>
+
+      {creative.image_url && !rendering ? (
+        <Link
+          to={`/studio/${creative.campaign_id}/edit/${creative.id}`}
+          className="studio-cta absolute left-1/2 top-[38%] inline-flex -translate-x-1/2 translate-y-2 items-center gap-1.5 rounded-full px-3.5 py-2 t-caption font-semibold text-white opacity-0 transition-all group-hover:translate-y-0 group-hover:opacity-100"
+        >
+          <Layers3 size={13} />
+          {creative.layers?.layers?.length > 1 ? 'Edit layers' : 'Open in Studio'}
+        </Link>
+      ) : null}
 
       <div className="p-3">
         <p className="line-clamp-1 t-label text-ink">{creative.headline || creative.title}</p>

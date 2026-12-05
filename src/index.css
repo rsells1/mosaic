@@ -524,3 +524,27 @@ input[type='range'].studio-range::-moz-range-thumb {
     animation: none;
   }
 }
+
+/* --- Layer studio ------------------------------------------------------- */
+.editor-shell {
+  background:
+    radial-gradient(1200px 600px at 50% -10%, rgba(47, 91, 255, 0.14), transparent 60%),
+    radial-gradient(900px 500px at 100% 110%, rgba(255, 107, 74, 0.08), transparent 60%),
+    #07070b;
+}
+
+.editor-canvas {
+  background-color: #0b0b11;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 22px 22px;
+  box-shadow: inset 0 0 120px rgba(0, 0, 0, 0.6);
+}
+
+.studio-prompt {
+  background: linear-gradient(100deg, rgba(47, 91, 255, 0.8), rgba(124, 58, 237, 0.7) 50%, rgba(255, 107, 74, 0.7));
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 40px rgba(47, 91, 255, 0.18);
+}
+
+.studio-prompt:focus-within {
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 60px rgba(124, 58, 237, 0.35);
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, Film, Loader2, RotateCw, Shuffle, Trash2, Wand2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Check, Copy, Download, Film, Layers3, Loader2, RotateCw, Shuffle, Trash2, Wand2 } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, invoke } from '@/lib/api';
@@ -188,6 +189,24 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
                 {creative.model_reason ? ` — ${creative.model_reason}` : ''}
               </SheetDescription>
             </SheetHeader>
+
+            {creative.image_url && !ACTIVE.includes(creative.status) ? (
+              <Link
+                to={`/studio/${creative.campaign_id}/edit/${creative.id}`}
+                className="studio-cta flex items-center justify-between gap-3 rounded-[14px] px-4 py-3 text-white"
+              >
+                <span className="flex items-center gap-3">
+                  <Layers3 size={18} />
+                  <span>
+                    <span className="block t-label">Open in Studio</span>
+                    <span className="block t-caption text-white/75">
+                      Split into layers, direct any layer with @mentions, add 3D elements
+                    </span>
+                  </span>
+                </span>
+                <span aria-hidden>→</span>
+              </Link>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-2">
               {creative.status === 'ready' && media ? (

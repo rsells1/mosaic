@@ -49,6 +49,7 @@ function fileUrl(data) {
     data?.video_url ||
     data?.audio?.url ||
     data?.images?.[0]?.url ||
+    data?.image?.url ||
     data?.output?.url ||
     data?.url ||
     ''

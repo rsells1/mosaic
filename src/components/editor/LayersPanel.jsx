@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { Box, ChevronDown, ChevronUp, Copy, Eye, EyeOff, Image as ImageIcon, Lock, Trash2, Type, Unlock } from 'lucide-react';
+import { cn } from '@/lib/utils';
+import { mentionKey } from '@/lib/layers';
+
+const TYPE_ICON = { image: ImageIcon, text: Type, shape3d: Box, text3d: Box };
+
+function Thumb({ layer }) {
+  if (layer.type === 'image') {
+    return (
+      <div className="h-9 w-9 shrink-0 overflow-hidden rounded-md border border-white/10 bg-[conic-gradient(#222_25%,#2c2c2c_0_50%,#222_0_75%,#2c2c2c_0)] bg-[length:8px_8px]">
+        <img src={layer.src} alt="" className="h-full w-full object-cover" />
+      </div>
+    );
+  }
+  const Icon = TYPE_ICON[layer.type] || Box;
+  return (
+    <div
+      className={cn(
+        'flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-white/10',
+        layer.type === 'text' ? 'bg-white/5' : 'bg-gradient-to-br from-[#2f5bff]/40 to-[#ff6b4a]/30'
+      )}
+    >
+      <Icon className="h-4 w-4 text-white/80" />
+    </div>
+  );
+}
+
+export default function LayersPanel({ editor }) {
+  const { doc, selected, setSelected, patchLayer, removeLayer, duplicateLayer, moveLayer } = editor;
+  const [renaming, setRenaming] = useState('');
+  const top = [...doc.layers].reverse();
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between px-4 pb-2 pt-4">
+        <span className="t-label text-white/50">Layers</span>
+        <span className="font-mono text-[11px] text-white/40">{doc.layers.length}</span>
+      </div>
+      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
+        {top.map((layer) => {
+          const index = doc.layers.indexOf(layer);
+          const active = layer.id === selected;
+          return (
+            <div
+              key={layer.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => setSelected(layer.id)}
+              onKeyDown={(event) => event.key === 'Enter' && setSelected(layer.id)}
+              className={cn(
+                'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors',
+                active ? 'bg-[#2f5bff]/20 ring-1 ring-[#7d97ff]/60' : 'hover:bg-white/5',
+                !layer.visible && 'opacity-50'
+              )}
+            >
+              <Thumb layer={layer} />
+              <div className="min-w-0 flex-1">
+                {renaming === layer.id ? (
+                  <input
+                    autoFocus
+                    defaultValue={layer.name}
+                    onClick={(event) => event.stopPropagation()}
+                    onBlur={(event) => {
+                      patchLayer(layer.id, { name: event.target.value.trim() || layer.name });
+                      setRenaming('');
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') event.currentTarget.blur();
+                      if (event.key === 'Escape') setRenaming('');
+                      event.stopPropagation();
+                    }}
+                    className="w-full rounded bg-black/40 px-1 text-[13px] text-white outline-none ring-1 ring-[#7d97ff]"
+                  />
+                ) : (
+                  <div
+                    className="truncate text-[13px] font-medium text-white/90"
+                    onDoubleClick={() => setRenaming(layer.id)}
+                    title="Double-click to rename"
+                  >
+                    {layer.name}
+                  </div>
+                )}
+                {active ? (
+                <div className="-ml-1 flex items-center">
+                  <IconBtn label="Move up" disabled={index === doc.layers.length - 1} onClick={() => moveLayer(index, index + 1)}>
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  </IconBtn>
+                  <IconBtn label="Move down" disabled={index === 0} onClick={() => moveLayer(index, index - 1)}>
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </IconBtn>
+                  <IconBtn label="Duplicate" onClick={() => duplicateLayer(layer.id)}>
+                    <Copy className="h-3.5 w-3.5" />
+                  </IconBtn>
+                  <IconBtn label="Delete" onClick={() => removeLayer(layer.id)}>
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </IconBtn>
+                </div>
+                ) : (
+                  <div className="truncate font-mono text-[10px] text-white/40">{mentionKey(layer)}</div>
+                )}
+              </div>
+              <div className="flex items-center">
+                <IconBtn label={layer.locked ? 'Unlock' : 'Lock'} onClick={() => patchLayer(layer.id, { locked: !layer.locked })}>
+                  {layer.locked ? <Lock className="h-3.5 w-3.5 text-[#ffb199]" /> : <Unlock className="h-3.5 w-3.5" />}
+                </IconBtn>
+                <IconBtn label={layer.visible ? 'Hide' : 'Show'} onClick={() => patchLayer(layer.id, { visible: !layer.visible })}>
+                  {layer.visible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                </IconBtn>
+              </div>
+            </div>
+          );
+        })}
+        {!doc.layers.length ? <p className="px-3 py-6 text-center text-sm text-white/40">No layers yet.</p> : null}
+      </div>
+    </div>
+  );
+}
+
+function IconBtn({ label, onClick, disabled = false, children }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onClick();
+      }}
+      className="rounded p-1 text-white/60 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-30"
+    >
+      {children}
+    </button>
+  );
+}

@@ -1,0 +1,93 @@
+import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
+import {
+  LAYER_CREDITS,
+  advanceJob,
+  buildJob,
+  jobResult,
+  readFrame,
+  refundLayerCredits,
+  reserveLayerCredits,
+} from '../../shared/studioLayers.ts';
+import { getBalance, isUnlimited } from '../../shared/credits.ts';
+
+const BUDGET_MS = 40000;
+const STALE_MS = 6 * 60 * 1000;
+const OPS = ['decompose', 'edit', 'element', 'extract'];
+
+// The studio's layer engine. action "start" begins one operation on an ad —
+//   decompose: split the frame into background, subject and live text
+//   edit:      change one layer from a prompt (other layers can be referenced)
+//   element:   generate a new cut-out element
+//   extract:   lift a named object out of a layer into its own layer
+// — and action "poll" moves the running job forward and returns it.
+export default async function (req) {
+  try {
+    const data = await req.json().catch(() => ({}));
+    const base44 = createClientFromRequest(req);
+    const user = await base44.auth.me().catch(() => null);
+    if (!user) return Response.json({ error: 'Sign in to edit layers.' }, { status: 401 });
+
+    const client = base44.asServiceRole;
+    const db = client.entities;
+    const deadline = Date.now() + BUDGET_MS;
+
+    const creative = await db.AdCreative.get(String(data.creative_id || '')).catch(() => null);
+    if (!creative || creative.created_by_id !== user.id) {
+      return Response.json({ error: 'Ad not found.' }, { status: 404 });
+    }
+
+    let job = creative.layer_job && creative.layer_job.id ? creative.layer_job : null;
+
+    if (data.action === 'start') {
+      const op = String(data.op || '');
+      if (!OPS.includes(op)) return Response.json({ error: 'Unknown layer operation.' }, { status: 400 });
+      if (!creative.image_url && !data.src) {
+        return Response.json({ error: 'Render the ad first, then open its layers.' }, { status: 400 });
+      }
+      if (job && job.status === 'running' && Date.now() - Number(job.started_at || 0) < STALE_MS) {
+        return Response.json({ error: 'A layer edit is already running on this ad.', job }, { status: 409 });
+      }
+      if (op === 'element' && !String(data.prompt || '').trim()) {
+        return Response.json({ error: 'Describe the element to make.' }, { status: 400 });
+      }
+      if (op === 'edit' && (!String(data.prompt || '').trim() || !data.src)) {
+        return Response.json({ error: 'Pick a layer and say what to change.' }, { status: 400 });
+      }
+
+      const unlimited = isUnlimited(user);
+      const credits = LAYER_CREDITS[op] || 2;
+      if (!unlimited) {
+        const balance = await getBalance(client);
+        if (balance < credits) {
+          return Response.json({ error: `You need ${credits} credits for that.`, balance }, { status: 402 });
+        }
+      }
+
+      const read = op === 'decompose' ? await readFrame(client, String(data.src || creative.image_url)) : null;
+      job = buildJob({ op, creative, params: data, read });
+      if (!unlimited) await reserveLayerCredits(db, creative, job);
+      else job.credits = 0;
+    } else if (!job) {
+      return Response.json({ job: null });
+    }
+
+    if (job.status === 'running') {
+      job = await advanceJob({ client, job, deadline, name: `${creative.id}-layer` });
+      if (job.status === 'done') job.result = jobResult(job, creative);
+      if (job.status === 'failed' && job.credits) await refundLayerCredits(db, creative, job).catch(() => {});
+    }
+
+    const patch = { layer_job: job };
+    // A finished split becomes the ad's layer document straight away, so the
+    // studio opens on it even if the tab was closed while it ran.
+    if (job.status === 'done' && job.op === 'decompose' && job.result?.doc && !job.applied) {
+      patch.layers = job.result.doc;
+      job.applied = true;
+    }
+    const saved = await db.AdCreative.update(creative.id, patch);
+
+    return Response.json({ job, layers: saved?.layers || creative.layers || null });
+  } catch (error) {
+    return Response.json({ error: error.message }, { status: 500 });
+  }
+}
