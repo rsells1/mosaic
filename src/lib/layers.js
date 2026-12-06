@@ -1,5 +1,5 @@
 // The studio's layer document and its renderer. The same drawing code paints
-// text on the stage, into the 3D exploded view and into the exported PNG, so
+// text on the stage and into the exported PNG, so
 // what you see is exactly what ships.
 
 export const FRAME = {

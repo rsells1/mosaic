@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
-  Box,
   Check,
   Clapperboard,
   Download,
@@ -11,13 +10,11 @@ import {
   Loader2,
   Redo2,
   Save,
-  Square,
   Undo2,
   Wand2,
 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, invoke } from '@/lib/api';
-import { cn } from '@/lib/utils';
 import { useToast } from '@/components/ui/use-toast';
 import {
   canvasBlob,
@@ -33,7 +30,6 @@ import {
 import { fileSafe } from '@/lib/studio';
 import { useDoc } from '@/components/editor/useDoc';
 import Stage from '@/components/editor/Stage';
-import Exploded from '@/components/editor/Exploded';
 import LayersPanel from '@/components/editor/LayersPanel';
 import Inspector, { DIRECTOR } from '@/components/editor/Inspector';
 import PromptBar from '@/components/editor/PromptBar';
@@ -140,8 +136,6 @@ function Editor({ creative, campaignId, refetch }) {
   const editor = useDoc(initial);
   const { doc, selected, setSelected, addLayer, patchLayer, removeLayer, duplicateLayer, undo, redo, replace, commit, getDoc } = editor;
 
-  const [view, setView] = useState('2d');
-  const [gap, setGap] = useState(0.55);
   const [job, setJob] = useState(creative.layer_job?.status === 'running' ? creative.layer_job : null);
   const [saving, setSaving] = useState('');
   const [autosaved, setAutosaved] = useState(true);
@@ -445,8 +439,6 @@ function Editor({ creative, campaignId, refetch }) {
         const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
         const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
         patchLayer(layer.id, { x: layer.x + dx, y: layer.y + dy * (current.width / current.height) });
-      } else if (event.key === '3' && !mod) {
-        setView((v) => (v === '3d' ? '2d' : '3d'));
       }
     };
     window.addEventListener('keydown', onKey);
@@ -503,24 +495,6 @@ function Editor({ creative, campaignId, refetch }) {
           <button type="button" onClick={redo} disabled={!editor.canRedo} title="Redo (⇧⌘Z)" className="rounded-lg p-1.5 text-white/70 hover:bg-white/10 disabled:opacity-30">
             <Redo2 className="h-4 w-4" />
           </button>
-          <span className="mx-1 h-5 w-px bg-white/10" />
-          {[
-            ['2d', Square, 'Canvas'],
-            ['3d', Box, 'Exploded 3D'],
-          ].map(([key, Icon, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setView(key)}
-              title={`${label} (3)`}
-              className={cn(
-                'flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors',
-                view === key ? 'bg-white text-black' : 'text-white/60 hover:text-white'
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" /> {label}
-            </button>
-          ))}
         </div>
 
         <div className="flex items-center gap-2">
@@ -606,7 +580,7 @@ function Editor({ creative, campaignId, refetch }) {
 
         {/* Stage */}
         <main className="editor-canvas relative min-w-0 flex-1">
-          <div className={cn('absolute inset-x-0 bottom-[104px] top-0', view === '3d' && 'invisible')}>
+          <div className="absolute inset-x-0 bottom-[104px] top-0">
             <Stage
               doc={doc}
               selected={selected}
@@ -623,25 +597,6 @@ function Editor({ creative, campaignId, refetch }) {
               </div>
             ) : null}
           </div>
-          {view === '3d' ? (
-            <div className="absolute inset-0">
-              <Exploded doc={doc} selected={selected} onSelect={setSelected} gap={gap} />
-              <div className="studio-panel absolute left-4 top-4 flex items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2 text-[12px] text-white/70">
-                <span>Layer gap</span>
-                <input
-                  type="range"
-                  className="studio-range w-32"
-                  min={0.1}
-                  max={1.5}
-                  step={0.01}
-                  value={gap}
-                  style={{ '--fill': `${((gap - 0.1) / 1.4) * 100}%` }}
-                  onChange={(event) => setGap(Number(event.target.value))}
-                />
-                <span className="text-white/35">Drag to orbit · click a layer</span>
-              </div>
-            </div>
-          ) : null}
 
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-6 pb-5">
             <PromptBar doc={doc} selected={selected} busy={busy || Boolean(thinking) || Boolean(pending)} status={status} onRun={run} modeRef={promptRef} />

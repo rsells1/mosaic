@@ -1,5 +1,5 @@
 // A 3D layer painted in 2D: shapes and extruded type drawn into a canvas with
-// lit gradients, so the stage, the exploded view and the export all show the
+// lit gradients, so the stage and the export both show the
 // same element without a WebGL renderer.
 
 import { MATERIALS } from '@/lib/layers';
