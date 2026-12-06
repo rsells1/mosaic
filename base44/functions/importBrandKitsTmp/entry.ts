@@ -195,7 +195,11 @@ export default async function (req) {
       scan = await scanSite(site, { productPages });
     } catch (error) {
       if (!error.blocked || error.blocked === 'robots.txt') throw error;
-      scan = await scanArchived(site, { productPages }).catch(() => null);
+      const realFetch = globalThis.fetch; const trace = []; const t0 = Date.now();
+      globalThis.fetch = async (u, init) => { const t = Date.now(); try { const r = await realFetch(u, init); trace.push((Date.now() - t) + " " + r.status + " " + String(u).slice(0, 100)); return r; } catch (e) { trace.push((Date.now() - t) + " ERR " + String(e && e.message || e).slice(0, 60) + " " + String(u).slice(0, 100)); throw e; } };
+      scan = await scanArchived(site, { productPages }).catch((e) => { console.log("ARCHIVE THREW", String(e && e.stack || e)); return null; });
+      globalThis.fetch = realFetch;
+      console.log("ARCHIVE", Date.now() - t0, "ms ok=", !!scan, "productPages=", JSON.stringify(productPages), "\n" + trace.join("\n"));
       if (!scan) {
         error.message = `${error.message} No public web archive has a readable copy of it either. ${ownSiteHelp(error.blocked)}`;
         throw error;
