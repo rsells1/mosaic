@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import moment from 'moment';
 import {
+  AlertTriangle,
   ArrowRight,
   Check,
   Copy,
@@ -578,6 +579,11 @@ function KitStatus({ brand, scanning, total, sourceCount, error }) {
     <div role="status" className="flex items-center gap-2 t-body-sm text-ink-muted">
       {brand.scanned_at ? <Check size={16} strokeWidth={2.2} className="text-success" /> : null}
       {brand.scanned_at ? `Synced ${moment(brand.scanned_at).fromNow()} · ${assetsText}` : assetsText}
+      {brand.scan_note ? (
+        <span className="ml-1 inline-flex min-w-0 items-center gap-1 text-coral" title={brand.scan_note}>
+          <AlertTriangle size={14} /> <span className="max-w-[420px] truncate">{brand.scan_note}</span>
+        </span>
+      ) : null}
     </div>
   );
 }

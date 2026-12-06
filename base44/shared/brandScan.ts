@@ -2,8 +2,13 @@
 // fonts from the HTML and stylesheets, products from the store catalog. The LLM
 // only writes about the brand; it never picks a file or a colour.
 
-const USER_AGENT = 'MosaicBot/1.0 (+brand kit scan)';
-const PAGE_TIMEOUT = 10000;
+// The scan says plainly that it is a bot, in the form crawlers use, so a site
+// can allow or refuse it by name (robots.txt "MosaicBrandKit", or a firewall
+// rule). It never poses as a person's browser.
+export const BOT_NAME = 'MosaicBrandKit';
+const USER_AGENT = `Mozilla/5.0 (compatible; ${BOT_NAME}/1.1; brand kit scan for the site's owner)`;
+const HEADERS = { 'User-Agent': USER_AGENT, 'Accept-Language': 'en-US,en;q=0.8' };
+const PAGE_TIMEOUT = 12000;
 const MAX_HTML = 1500000;
 const MAX_CSS = 800000;
 const MAX_STYLESHEETS = 5;
@@ -11,6 +16,7 @@ const MAX_PRODUCT_PAGES = 4;
 const MAX_CHOSEN_PAGES = 4;
 const MAX_LISTING_PAGES = 3;
 const MAX_FILE_BYTES = 3 * 1024 * 1024;
+const MAX_RETRY_WAIT = 5000;
 
 const PRIVATE_HOST =
   /^(localhost|.*\.local|.*\.internal|.*\.localhost|0\.0\.0\.0|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/i;
@@ -26,18 +32,93 @@ export function safeUrl(value, base = undefined) {
   }
 }
 
-async function fetchText(url, limit = MAX_HTML, accept = 'text/html,*/*') {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': USER_AGENT, Accept: accept },
-    signal: AbortSignal.timeout(PAGE_TIMEOUT),
-  });
-  const text = res.ok ? (await res.text()).slice(0, limit) : '';
-  return { ok: res.ok, status: res.status, text, url: res.url || url };
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// --- What a bot wall looks like ------------------------------------------------
+// Sites behind a bot firewall answer a scan with a challenge or a stand-in page,
+// sometimes with a 200. Reading one as the brand's homepage would fill the kit
+// with the firewall's favicon and colours, so each is recognised and named.
+
+const WALLS = [
+  { name: 'Cloudflare', test: (h, body, status) => h.get('cf-mitigated') || (/cloudflare/i.test(h.get('server') || '') && status >= 403 && /challenge-platform|cf-chl|Just a moment|Attention Required|you have been blocked/i.test(body)) },
+  { name: 'Vercel', test: (h) => /challenge/i.test(h.get('x-vercel-mitigated') || '') },
+  { name: 'DataDome', test: (h, body, status) => h.get('x-datadome') || (status >= 403 && /captcha-delivery\.com|geo\.captcha-delivery/i.test(body)) },
+  { name: 'PerimeterX', test: (h, body, status) => status >= 403 && /px-captcha|perimeterx|_pxCaptcha/i.test(body) },
+  { name: 'Imperva', test: (h, body) => /_Incapsula_Resource|Incapsula incident ID/i.test(body) || /incap_ses|visid_incap/i.test(h.get('set-cookie') || '') && body.length < 6000 },
+  { name: 'Akamai', test: (h, body, status) => (status === 403 && /Access Denied[\s\S]{0,400}Reference #|errors\.edgesuite\.net/i.test(body)) },
+  { name: 'Sucuri', test: (h, body) => h.get('x-sucuri-block') || /Sucuri WebSite Firewall - Access Denied/i.test(body) },
+  { name: 'AWS WAF', test: (h, body, status) => status === 405 && /awswaf|aws-waf-token/i.test(body) || /challenge\.js[\s\S]{0,200}awswaf/i.test(body) },
+];
+
+// A page that stands in for the site: tiny, no navigation, and saying the site
+// is down or checking the visitor.
+const STAND_IN =
+  /(system maintenance|we['’]re working on it|temporarily unavailable|checking your browser|verify you are (a )?human|are you a robot|enable javascript and cookies to continue|access to this page has been denied|request unsuccessful|pardon our interruption)/i;
+
+export function wallOf(status, headers, body) {
+  const text = String(body || '').slice(0, 20000);
+  for (const wall of WALLS) {
+    try {
+      if (wall.test(headers, text, status)) return wall.name;
+    } catch (error) {
+      // A test that cannot read a header is not a match.
+    }
+  }
+  const links = (text.match(/<a\s[^>]*href=/gi) || []).length;
+  if (text.length < 12000 && links < 5 && STAND_IN.test(text)) return 'a stand-in page';
+  return '';
+}
+
+// --- Fetching -----------------------------------------------------------------------
+
+// One polite request: a busy site (429/503) is asked again after the wait it
+// names (a few seconds at most), and a dropped connection is tried once more.
+export async function fetchPage(url, { limit = MAX_HTML, accept = 'text/html,application/xhtml+xml,*/*;q=0.8', timeout = PAGE_TIMEOUT } = {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const began = Date.now();
+    try {
+      const res = await fetch(url, {
+        headers: { ...HEADERS, Accept: accept },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(timeout),
+      });
+      if ((res.status === 429 || res.status === 503) && attempt < 2) {
+        const said = Number(res.headers.get('retry-after'));
+        const wait = Number.isFinite(said) && said > 0 ? said * 1000 : 1200 * (attempt + 1);
+        if (wait <= MAX_RETRY_WAIT) {
+          await res.body?.cancel().catch(() => {});
+          await sleep(wait);
+          continue;
+        }
+      }
+      const text = (await res.text().catch(() => '')).slice(0, limit);
+      const wall = /html|^$/i.test(res.headers.get('content-type') || '') ? wallOf(res.status, res.headers, text) : '';
+      return { ok: res.ok && !wall, status: res.status, text: wall ? '' : text, url: res.url || url, wall };
+    } catch (error) {
+      lastError = error;
+      // A connection that was held open and then dropped is a stall too, whatever
+      // the runtime calls the error.
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError' || Date.now() - began > timeout / 2;
+      // A site that holds a bot's connection open is not asked twice.
+      if (timedOut) return { ok: false, status: 0, text: '', url, wall: '', timedOut: true };
+      if (attempt < 1) {
+        await sleep(600);
+        continue;
+      }
+      break;
+    }
+  }
+  return { ok: false, status: 0, text: '', url, wall: '', error: String(lastError?.message || 'fetch failed') };
+}
+
+async function fetchText(url, limit = MAX_HTML, accept = undefined) {
+  return fetchPage(url, { limit, accept });
 }
 
 async function fetchJson(url) {
   try {
-    const page = await fetchText(url, MAX_HTML, 'application/json');
+    const page = await fetchPage(url, { accept: 'application/json' });
     return page.ok ? JSON.parse(page.text) : null;
   } catch (error) {
     return null;
@@ -490,7 +571,7 @@ export function pickPalette(css, meta) {
 /* ---------- fonts ---------- */
 
 const NOT_A_BRAND_FONT =
-  /(glyph|icon|videojs|arabic|hebrew|thai|cjk|clamp\(|calc\()|^[^a-z]|^(normal|bold|italic|inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf mono|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
+  /(glyph|icon|videojs|arabic|hebrew|thai|cjk|clamp\(|calc\()|^[^a-z]|^(normal|bold|italic|inherit|initial|unset|var|none|sans-serif|serif|monospace|cursive|fantasy|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont|segoe ui.*|roboto|helvetica.*|arial.*|times.*|georgia|courier.*|verdana|tahoma|menlo|consolas|sf ?mono.*|sfmono.*|liberation .*|dejavu .*|font ?awesome.*|fa |icomoon|swiper-icons|slick|material.?icons.*|apple color emoji|noto color emoji|segoe ui emoji)/i;
 
 const firstFamily = (stack) =>
   String(stack).split(',')[0].trim().replace(/^["']|["']$/g, '').replace(/!important/, '').trim();
@@ -499,7 +580,8 @@ export function pickFonts(sheets, html) {
   const fonts = new Map();
   const note = (family, patch, score = 1) => {
     const name = firstFamily(family);
-    if (!name || name.length > 60 || NOT_A_BRAND_FONT.test(name)) return;
+    // Polyfills smuggle settings through font-family ("object-fit: cover"): not a font.
+    if (!name || name.length > 60 || /[:;{}()=]/.test(name) || NOT_A_BRAND_FONT.test(name)) return;
     const key = name.toLowerCase();
     const current = fonts.get(key) || {
       family: name,
@@ -665,16 +747,19 @@ async function wooProducts(origin) {
   });
 }
 
-function productFromPage(html, pageUrl) {
+// listed: the page came from a product sitemap, so it is a product page
+// whatever its address looks like.
+function productFromPage(html, pageUrl, listed = false) {
   const meta = metaOf(html);
-  const ld = jsonLdOf(html).find((node) => ldType(node, 'Product'));
-  const offer = [].concat(ld?.offers || [])[0];
+  // A product with sizes or colours is often a ProductGroup with its variants inside.
+  const ld = jsonLdOf(html).find((node) => ldType(node, 'Product') || ldType(node, 'ProductGroup'));
+  const offer = [].concat(ld?.offers || [], ...[].concat(ld?.hasVariant || []).map((variant) => variant?.offers || []))[0];
   const name = ld?.name || meta['og:title'] || '';
   if (!name) return null;
   const productPath = /\/(products?|item|p|ip|dp)\/[^/]+|product\.do/i.test(
     new URL(pageUrl).pathname
   );
-  if (!ld && !productPath && meta['og:type'] !== 'product' && !meta['product:price:amount']) return null;
+  if (!ld && !productPath && !listed && meta['og:type'] !== 'product' && !meta['product:price:amount']) return null;
 
   const images = []
     .concat(ld?.image || [])
@@ -1005,14 +1090,116 @@ function findSocials(html, ld) {
   return links;
 }
 
+/* ---------- sitemaps ---------- */
+// The list of pages a site publishes for crawlers. Stores that paint their
+// grids with JavaScript still list every product page here, often with its
+// photo, so this is where products come from when the pages show none.
+
+const MAX_SITEMAP_BYTES = 4 * 1024 * 1024;
+const PRODUCT_SITEMAP = /(product|pdp|item|catalog|shop)/i;
+const NOT_PRODUCT_SITEMAP = /(blog|article|news|help|faq|store-?locator|stores|landing|page-|pages|collection|category|categories|video|image-sitemap)/i;
+
+async function readSitemap(url, enough = 60) {
+  try {
+    const res = await fetch(url, {
+      headers: { ...HEADERS, Accept: 'application/xml,text/xml,*/*;q=0.8' },
+      signal: AbortSignal.timeout(PAGE_TIMEOUT),
+    });
+    if (!res.ok || !res.body) return '';
+    const zipped = /\.gz($|\?)/i.test(url) || /gzip/i.test(res.headers.get('content-type') || '');
+    const stream = zipped ? res.body.pipeThrough(new DecompressionStream('gzip')) : res.body;
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+    // Big stores list tens of thousands of pages; the first few dozen will do.
+    let text = '';
+    let listed = 0;
+    while (text.length < MAX_SITEMAP_BYTES && listed < enough) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += value;
+      listed += (value.match(/<\/url>/gi) || []).length;
+    }
+    reader.cancel().catch(() => {});
+    return text;
+  } catch (error) {
+    return '';
+  }
+}
+
+const xmlValue = (block, tag) =>
+  decode((block.match(new RegExp(`<${tag}[^>]*>\\s*(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?\\s*</${tag}>`, 'i'))?.[1] || '').trim());
+
+export async function sitemapProducts(origin, sitemaps, rules, wanted = 8) {
+  const allowed = (href) => {
+    const url = safeUrl(href);
+    return url && url.origin === origin && allowedBy(rules, url.pathname) ? url : null;
+  };
+  let queue = (sitemaps.length ? sitemaps : [`${origin}/sitemap.xml`]).filter(allowed).slice(0, 12);
+  // Product sitemaps first; a locale index picks the US/English one when there is a choice.
+  const rank = (href) =>
+    (PRODUCT_SITEMAP.test(href) ? 0 : 2) + (NOT_PRODUCT_SITEMAP.test(href) ? 3 : 0) + (/(en-us|en_us)/i.test(href) ? -1 : /(\/us\/|-us[-./])/i.test(href) ? -0.5 : 0);
+  const entries = [];
+  const seen = new Set();
+  let reads = 0;
+
+  while (queue.length && reads < 5 && entries.length < wanted * 3) {
+    queue.sort((a, b) => rank(a) - rank(b));
+    const next = queue.shift();
+    if (seen.has(next) || rank(next) >= 3) continue;
+    seen.add(next);
+    reads += 1;
+    const xml = await readSitemap(next, wanted * 4);
+    if (!xml) continue;
+    if (/<sitemapindex/i.test(xml)) {
+      const children = [...xml.matchAll(/<sitemap>([\s\S]*?)<\/sitemap>/gi)].map((m) => xmlValue(m[1], 'loc')).filter(allowed);
+      queue = [...queue, ...children.sort((a, b) => rank(a) - rank(b)).slice(0, 20)];
+      continue;
+    }
+    const fromProductMap = PRODUCT_SITEMAP.test(next) && !NOT_PRODUCT_SITEMAP.test(next);
+    for (const match of xml.matchAll(/<url>([\s\S]*?)<\/url>/gi)) {
+      const loc = allowed(xmlValue(match[1], 'loc'));
+      if (!loc) continue;
+      if (!fromProductMap && !PRODUCT_PATH.test(loc.pathname)) continue;
+      const image = safeUrl(xmlValue(match[1], 'image:loc'));
+      entries.push({ url: loc.href, image: image ? image.href : '', title: xmlValue(match[1], 'image:title'), path: loc.pathname });
+      if (entries.length >= wanted * 3) break;
+    }
+  }
+
+  const listed = entries.filter((entry) => entry.image).slice(0, wanted);
+  const products = listed.map((entry) => ({
+    name: entry.title || nameFromPath(entry.path),
+    price: '',
+    url: entry.url,
+    images: [entry.image],
+    description: '',
+    tags: [],
+    source: 'sitemap',
+  }));
+
+  // No photos in the sitemap: a few product pages are opened for theirs.
+  if (products.length < 3) {
+    const open = entries.filter((entry) => !entry.image).slice(0, Math.min(6, wanted));
+    const pages = await Promise.all(open.map((entry) => fetchText(entry.url).catch(() => null)));
+    pages.forEach((page, index) => {
+      if (!page?.ok) return;
+      const product = productFromPage(page.text, page.url || open[index].url, true);
+      if (product?.images?.length) products.push({ ...product, source: 'sitemap' });
+    });
+  }
+  return { products, pagesRead: reads };
+}
+
 /* ---------- robots ---------- */
 
 async function robotsRules(origin) {
   try {
     const page = await fetchText(`${origin}/robots.txt`, 200000, 'text/plain');
+    // A site that will not even answer for robots.txt will not answer for its pages.
+    if (page.timedOut) return Object.assign([], { stalled: true });
     if (!page.ok) return [];
     const rules = [];
-    const sorted = () => rules.sort((a, b) => b.path.length - a.path.length);
+    const sitemaps = [];
+    const sorted = () => Object.assign(rules.sort((a, b) => b.path.length - a.path.length), { sitemaps });
     let applies = false;
     let lastWasAgent = false;
     for (const raw of page.text.split('\n')) {
@@ -1020,6 +1207,10 @@ async function robotsRules(origin) {
       const [field, ...rest] = line.split(':');
       const key = field.trim().toLowerCase();
       const value = rest.join(':').trim();
+      if (key === 'sitemap' && /^https?:\/\//i.test(value)) {
+        sitemaps.push(value);
+        continue;
+      }
       if (key === 'user-agent') {
         const match = value === '*' || /mosaic/i.test(value);
         applies = lastWasAgent ? applies || match : match;
@@ -1053,26 +1244,60 @@ const allowedBy = (rules, pathname) => {
 
 /* ---------- the scan ---------- */
 
+// The homepage, at the address given or, when that host does not answer, the
+// same site with or without "www.".
+async function readHome(site) {
+  const first = await fetchText(site.href);
+  if (first.ok || first.wall || first.timedOut || first.status) return first;
+  const host = site.hostname.startsWith('www.') ? site.hostname.slice(4) : `www.${site.hostname}`;
+  const other = new URL(site.href);
+  other.hostname = host;
+  const second = await fetchText(other.href);
+  return second.ok ? second : first;
+}
+
+// Why the homepage could not be read, in words the client can act on. The
+// error carries `blocked` so the caller can fill the kit another way.
+function scanRefused(site, home) {
+  const host = site.hostname.replace(/^www\./, '');
+  let message;
+  let blocked = '';
+  if (home.wall) {
+    blocked = home.wall;
+    message =
+      home.wall === 'a stand-in page'
+        ? `${host} answered our scan with a stand-in page instead of the site, which is how some sites turn bots away.`
+        : `${host} is behind ${home.wall} bot protection, which stopped our scan.`;
+  } else if (home.timedOut) {
+    blocked = 'a stalled connection';
+    message = `${host} kept our scan waiting without answering, which is how some sites turn bots away.`;
+  } else if ([401, 403, 429].includes(home.status)) {
+    blocked = `a ${home.status} refusal`;
+    message = `${host} refused our scan (${home.status}).`;
+  } else if (home.status) {
+    message = `That page would not load (${home.status}). Try the homepage address.`;
+  } else {
+    message = `${host} could not be reached. Check the address.`;
+  }
+  const error = new Error(message);
+  error.status = 422;
+  error.blocked = blocked;
+  return error;
+}
+
 export async function scanSite(site, options = {}) {
   const origin = site.origin;
   const rules = await robotsRules(origin);
+  if (rules.stalled) throw scanRefused(site, { timedOut: true });
   if (!allowedBy(rules, site.pathname || '/')) {
-    const error = new Error('That site asks bots not to read this page. Upload your files instead.');
+    const error = new Error(`That site's robots.txt asks bots not to read this page.`);
     error.status = 422;
+    error.blocked = 'robots.txt';
     throw error;
   }
 
-  const home = await fetchText(site.href);
-  if (!home.ok) {
-    const blocked = [401, 403, 429, 503].includes(home.status);
-    const error = new Error(
-      blocked
-        ? 'That site blocked our scan. Upload your logo and photos instead.'
-        : `That page would not load (${home.status}). Try the homepage address.`
-    );
-    error.status = 422;
-    throw error;
-  }
+  const home = await readHome(site);
+  if (!home.ok) throw scanRefused(site, home);
 
   const html = home.text;
   const base = home.url;
@@ -1236,6 +1461,15 @@ export async function scanSite(site, options = {}) {
   // The store catalog fills in whatever the shop pages did not show.
   products = mergeProducts([...products, ...catalog]);
 
+  // Still short of photographed products: the site's sitemap lists them.
+  if (products.filter((product) => (product.images || []).length).length < 3) {
+    const fromSitemap = await sitemapProducts(origin, rules.sitemaps || [], rules).catch(() => null);
+    if (fromSitemap) {
+      pagesRead += fromSitemap.pagesRead;
+      products = mergeProducts([...products, ...fromSitemap.products]);
+    }
+  }
+
   // Stores that paint their grids with JavaScript ship the cards without a
   // photo, so a few product pages are opened for the picture on them.
   const noPhoto = products.filter((product) => !(product.images || []).length && product.url);
@@ -1339,7 +1573,7 @@ export async function storeAsset(client, asset, name) {
     }
 
     const res = await fetch(asset.url, {
-      headers: { 'User-Agent': USER_AGENT },
+      headers: { ...HEADERS, Accept: 'image/avif,image/webp,image/svg+xml,image/*,*/*;q=0.8' },
       signal: AbortSignal.timeout(PAGE_TIMEOUT),
     });
     if (!res.ok) return '';

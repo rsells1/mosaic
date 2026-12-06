@@ -1,5 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { safeUrl, scanSite, storeAsset } from '../../shared/brandScan.ts';
+import { BOT_NAME, safeUrl, scanSite, storeAsset } from '../../shared/brandScan.ts';
+import { brandData, brandDataReady } from '../../shared/brandData.ts';
 
 const WRITING_SCHEMA = {
   type: 'object',
@@ -79,6 +80,52 @@ const dedupeBy = (list, key) => {
   });
 };
 
+// A kit read from Brandfetch alone, in the shape scanSite() returns.
+function scanFromBrandData(site, fill) {
+  return {
+    url: site.href,
+    host: fill.host,
+    platform: '',
+    pagesRead: 0,
+    orgName: fill.name,
+    title: fill.name,
+    description: fill.description,
+    text: fill.description,
+    productTexts: [],
+    logos: fill.logos,
+    icons: fill.icons,
+    palette: fill.palette,
+    fonts: fill.fonts,
+    products: [],
+    images: fill.images,
+    videos: [],
+    socials: fill.socials,
+  };
+}
+
+// What a scan could not find, taken from Brandfetch: a real logo, colours, fonts.
+function fillGaps(scan, fill) {
+  const filled = [];
+  const onlyIcon = !scan.logos.length || scan.logos.every((logo) => logo.origin === 'app icon');
+  if (onlyIcon && fill.logos.length) {
+    scan.logos = fill.logos;
+    filled.push('logo');
+  }
+  if (scan.palette.length < 3 && fill.palette.length) {
+    scan.palette = [...scan.palette, ...fill.palette.filter((colour) => !scan.palette.some((own) => own.hex === colour.hex))].slice(0, 6);
+    filled.push('colours');
+  }
+  if (!scan.fonts.length && fill.fonts.length) {
+    scan.fonts = fill.fonts;
+    filled.push('fonts');
+  }
+  if (!scan.socials.length && fill.socials.length) scan.socials = fill.socials;
+  return filled;
+}
+
+const ownSiteHelp = (wall) =>
+  `If it is your site, allow the "${BOT_NAME}" bot${wall && !/stand-in|stalled|refusal|robots/.test(wall) ? ` in your ${wall} settings` : ''} and sync again, or add your logo, colours and fonts by hand.`;
+
 export default async function (req) {
   try {
     const data = await req.json().catch(() => ({}));
@@ -111,7 +158,29 @@ export default async function (req) {
       .map((url) => url.href)
       .slice(0, 4);
 
-    const scan = await scanSite(site, { productPages });
+    // The site first. When it turns the scan away, the brand's published kit on
+    // Brandfetch stands in; when the scan misses a logo, colours or fonts,
+    // Brandfetch fills just those.
+    let scan;
+    let scanNote = '';
+    try {
+      scan = await scanSite(site, { productPages });
+    } catch (error) {
+      if (!error.blocked) throw error;
+      const fill = await brandData(site.hostname);
+      if (!fill || (!fill.logos.length && !fill.palette.length)) {
+        error.message = `${error.message} ${brandDataReady() ? 'Brandfetch has no kit for it either. ' : ''}${ownSiteHelp(error.blocked)}`;
+        throw error;
+      }
+      scan = scanFromBrandData(site, fill);
+      scanNote = `${error.message} The logo, colours and fonts came from the brand's Brandfetch profile instead; products were not read. ${ownSiteHelp(error.blocked)}`;
+    }
+    if (!scanNote) {
+      const missing = !scan.logos.length || scan.logos.every((logo) => logo.origin === 'app icon') || scan.palette.length < 3 || !scan.fonts.length;
+      const fill = missing ? await brandData(scan.host) : null;
+      const filled = fill ? fillGaps(scan, fill) : [];
+      if (filled.length) scanNote = `The ${filled.join(' and ')} came from the brand's Brandfetch profile: the site did not show ${filled.length > 1 ? 'them' : 'it'}.`;
+    }
     const writing = await writeAboutBrand(client, scan).catch(() => null);
 
     const logos = (
@@ -127,7 +196,7 @@ export default async function (req) {
             name: index === 0 || logo.on_dark ? base : `${base} ${index + 1}`,
             format: logo.format || '',
             on_dark: Boolean(logo.on_dark),
-            source: 'site',
+            source: logo.origin === 'brandfetch' ? 'brandfetch' : 'site',
           };
         })
       )
@@ -146,7 +215,7 @@ export default async function (req) {
             url,
             format: stored ? stored.toLowerCase() : icon.format,
             source_url: inline ? '' : icon.url,
-            source: 'site',
+            source: icon.source || 'site',
           };
         })
       )
@@ -208,6 +277,7 @@ export default async function (req) {
       platform: scan.platform,
       pages_scanned: scan.pagesRead,
       scanned_at: new Date().toISOString(),
+      scan_note: scanNote,
       // Words the user may have edited stay as they are on a resync.
       tone: old.tone || String(writing?.tone || '').slice(0, 400),
       tagline: old.tagline || String(writing?.tagline || '').slice(0, 200),

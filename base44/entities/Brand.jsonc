@@ -276,6 +276,10 @@
       },
       "title": "Assets removed from the kit"
     },
+    "scan_note": {
+      "type": "string",
+      "title": "What the last scan could not read, and where the kit came from instead"
+    },
     "scan_status": {
       "type": "string",
       "enum": [
