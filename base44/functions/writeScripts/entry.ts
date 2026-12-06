@@ -10,6 +10,7 @@ import {
   directorPrompt,
   normaliseAds,
 } from '../../shared/ugcDirector.ts';
+import { askOpus } from '../../shared/opus.ts';
 
 // The orchestration model: the director and its review pass both run on the
 // strongest reasoning model, because this pass decides the whole ad.
@@ -88,25 +89,23 @@ export default async function (req) {
       hasPhotos: photos.length > 0,
     });
 
-    const draft = parseResult(
-      await base44.asServiceRole.integrations.Core.InvokeLLM({
-        prompt,
-        model: DIRECTOR_MODEL,
-        response_json_schema: TREATMENT_SCHEMA,
-      })
-    );
+    // The user's own Opus key first; Opus through the platform if that call fails.
+    const ask = (text, schema) =>
+      askOpus({ prompt: text, schema }).catch(() =>
+        base44.asServiceRole.integrations.Core.InvokeLLM({
+          prompt: text,
+          model: DIRECTOR_MODEL,
+          response_json_schema: schema,
+        })
+      );
+
+    const draft = parseResult(await ask(prompt, TREATMENT_SCHEMA));
 
     // The review pass: a second, cheap look that rewrites the weakest beat of
     // each ad before a single frame is paid for.
     let reviewed = draft;
     try {
-      const critique = parseResult(
-        await base44.asServiceRole.integrations.Core.InvokeLLM({
-          prompt: criticPrompt(draft),
-          model: DIRECTOR_MODEL,
-          response_json_schema: CRITIC_SCHEMA,
-        })
-      );
+      const critique = parseResult(await ask(criticPrompt(draft), CRITIC_SCHEMA));
       if (Array.isArray(critique?.fixes) && critique.fixes.length > 0) {
         reviewed = applyFixes(draft, critique.fixes);
       }

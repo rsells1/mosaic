@@ -19,6 +19,7 @@ import {
   pickVideoModel,
   videoModel,
 } from './studioModels.ts';
+import { askOpus } from './opus.ts';
 
 export const DIRECTOR_MODEL = 'claude_opus_5_5';
 
@@ -65,10 +66,16 @@ export async function direct(client, { prompt, schema, fileUrls = [] }) {
       response_json_schema: schema,
     });
 
+  // The user's own Opus key first, then Opus through the platform, then the
+  // platform default, so a campaign never stalls on one provider.
   try {
-    return { out: parseResult(await ask(DIRECTOR_MODEL)), model: DIRECTOR_MODEL };
+    return { out: parseResult(await askOpus({ prompt, schema, fileUrls })), model: DIRECTOR_MODEL };
   } catch (error) {
-    return { out: parseResult(await ask('')), model: 'default' };
+    try {
+      return { out: parseResult(await ask(DIRECTOR_MODEL)), model: DIRECTOR_MODEL };
+    } catch (inner) {
+      return { out: parseResult(await ask('')), model: 'default' };
+    }
   }
 }
 
