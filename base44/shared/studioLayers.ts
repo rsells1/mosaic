@@ -411,6 +411,8 @@ export function decomposedDoc(job, creative) {
       visible: true,
       locked: false,
       shadow: 0,
+      // Where the subject sits in its full-frame cut-out, for the editor's highlights.
+      focus: read.subject ? { x: read.subject.x, y: read.subject.y, w: read.subject.w, h: read.subject.h } : null,
     });
   }
 

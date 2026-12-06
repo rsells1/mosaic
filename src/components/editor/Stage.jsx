@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import TextCanvas from '@/components/editor/TextCanvas';
 import Layer3D from '@/components/editor/Layer3D';
@@ -54,7 +54,7 @@ function LayerNode({ layer, frameW, frameH }) {
   );
 }
 
-export default function Stage({ doc, selected, onSelect, patchLayer, endGesture, busy, children }) {
+export default function Stage({ doc, selected, onSelect, patchLayer, endGesture, busy, fx, wipe, children }) {
   const wrap = useRef(null);
   const frame = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -201,17 +201,38 @@ export default function Stage({ doc, selected, onSelect, patchLayer, endGesture,
         onDoubleClick={onDoubleClick}
       >
         {doc.layers.map((layer) => (
-          <LayerNode key={layer.id} layer={layer} frameW={size.w} frameH={size.h} />
+          <Fragment key={layer.id}>
+            <LayerNode layer={layer} frameW={size.w} frameH={size.h} />
+            {/* A change that just landed: the old pixels, in the layer's own place
+                in the stack, wipe away to reveal the new ones. */}
+            {wipe?.id === layer.id && wipe.before ? (
+              <div
+                key={wipe.at}
+                className="pointer-events-none absolute"
+                style={{
+                  left: layer.x * size.w,
+                  top: layer.y * size.h,
+                  width: layer.w * size.w,
+                  height: layer.h * size.h,
+                  transform: `rotate(${layer.rotation || 0}deg)`,
+                  opacity: layer.opacity ?? 1,
+                }}
+              >
+                <img src={wipe.before} alt="" className="layerfx-wipe h-full w-full object-cover" />
+              </div>
+            ) : null}
+          </Fragment>
         ))}
 
         {guides.v ? <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-coral" /> : null}
         {guides.h ? <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-coral" /> : null}
 
-        {busy ? <div className="studio-scan pointer-events-none absolute inset-0 bg-black/20" /> : null}
+        {/* What the models are doing to the frame, drawn over it (LayerFx.jsx). */}
+        {fx || (busy ? <div className="studio-scan pointer-events-none absolute inset-0 bg-black/20" /> : null)}
       </div>
 
       {/* Selection chrome sits outside the clipped frame so handles stay visible. */}
-      {sel && sel.visible && size.w ? (
+      {sel && sel.visible && size.w && !fx ? (
         <div
           className="pointer-events-none absolute left-1/2 top-1/2"
           style={{ width: size.w, height: size.h, transform: 'translate(-50%, -50%)' }}

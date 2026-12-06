@@ -26,7 +26,9 @@ function Thumb({ layer }) {
   );
 }
 
-export default function LayersPanel({ editor }) {
+// `activity`: the layer a model is changing (busy) and the layers that just
+// arrived from a split or an edit (fresh), so the list shows them too.
+export default function LayersPanel({ editor, activity = {} }) {
   const { doc, selected, setSelected, patchLayer, removeLayer, duplicateLayer, moveLayer } = editor;
   const [renaming, setRenaming] = useState('');
   const top = [...doc.layers].reverse();
@@ -38,9 +40,11 @@ export default function LayersPanel({ editor }) {
         <span className="font-mono text-[11px] text-white/40">{doc.layers.length}</span>
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2 pb-4">
-        {top.map((layer) => {
+        {top.map((layer, row) => {
           const index = doc.layers.indexOf(layer);
           const active = layer.id === selected;
+          const busy = activity.busy === layer.id;
+          const fresh = activity.fresh?.includes(layer.id);
           return (
             <div
               key={layer.id}
@@ -51,8 +55,11 @@ export default function LayersPanel({ editor }) {
               className={cn(
                 'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors',
                 active ? 'bg-[#2f5bff]/20 ring-1 ring-[#7d97ff]/60' : 'hover:bg-white/5',
-                !layer.visible && 'opacity-50'
+                !layer.visible && 'opacity-50',
+                busy && 'layerfx-row-busy',
+                fresh && 'layerfx-row-new'
               )}
+              style={fresh ? { animationDelay: `${row * 120}ms` } : undefined}
             >
               <Thumb layer={layer} />
               <div className="min-w-0 flex-1">
@@ -81,7 +88,11 @@ export default function LayersPanel({ editor }) {
                     {layer.name}
                   </div>
                 )}
-                {active ? (
+                {busy ? (
+                  <div className="flex items-center gap-1 text-[10px] text-[#9db0ff]">
+                    <span className="studio-pulse h-1.5 w-1.5 rounded-full bg-[#7d97ff]" /> Changing…
+                  </div>
+                ) : active ? (
                 <div className="-ml-1 flex items-center">
                   <IconBtn label="Move up" disabled={index === doc.layers.length - 1} onClick={() => moveLayer(index, index + 1)}>
                     <ChevronUp className="h-3.5 w-3.5" />
@@ -97,7 +108,7 @@ export default function LayersPanel({ editor }) {
                   </IconBtn>
                 </div>
                 ) : (
-                  <div className="truncate font-mono text-[10px] text-white/40">{mentionKey(layer)}</div>
+                  <div className="truncate font-mono text-[10px] text-white/40">{fresh ? 'New layer' : mentionKey(layer)}</div>
                 )}
               </div>
               <div className="flex items-center">

@@ -67,6 +67,29 @@ export function layerAt(doc, fx, fy) {
   return null;
 }
 
+// The part of an image layer's picture that is not transparent, as fractions of
+// the picture, or null until its pixels are read (or if they cannot be).
+export function opaqueBounds(src) {
+  const s = sampler(src);
+  if (!s.data) return null;
+  if (s.bounds !== undefined) return s.bounds;
+  let x0 = s.w;
+  let y0 = s.h;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < s.h; y += 2) {
+    for (let x = 0; x < s.w; x += 2) {
+      if (s.data[(y * s.w + x) * 4 + 3] < 24) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      if (y > y1) y1 = y;
+    }
+  }
+  s.bounds = x1 < 0 ? null : { x: x0 / s.w, y: y0 / s.h, w: (x1 - x0 + 2) / s.w, h: (y1 - y0 + 2) / s.h };
+  return s.bounds;
+}
+
 export function warmSamplers(doc) {
   for (const layer of doc.layers) {
     if (layer.type === 'image' && layer.role !== 'background') sampler(layer.src);

@@ -39,6 +39,7 @@ import Inspector, { DIRECTOR } from '@/components/editor/Inspector';
 import PromptBar from '@/components/editor/PromptBar';
 import AddMenu from '@/components/editor/AddMenu';
 import CreatorDialog from '@/components/editor/CreatorDialog';
+import { EditFocus, FinalizeCanvas, SplitCanvas, SplitSteps } from '@/components/editor/LayerFx';
 import { fetchCampaign } from '@/lib/studio';
 
 const POLL_MS = 2500;
@@ -147,6 +148,10 @@ function Editor({ creative, campaignId, refetch }) {
   const busy = Boolean(job && job.status === 'running');
   const [thinking, setThinking] = useState('');
   const [casting, setCasting] = useState(false);
+  // A change asked for but not yet started on the server ({ op, layer_id }),
+  // and the after-effect of one that just landed ({ kind: 'finalize' | 'applied' }).
+  const [pending, setPending] = useState(null);
+  const [fx, setFx] = useState(null);
 
   // The campaign's product, so a creator can be added holding it.
   const { data: product } = useQuery({
@@ -191,13 +196,16 @@ function Editor({ creative, campaignId, refetch }) {
         const next = layersDoc?.layers?.length ? layersDoc : result.doc;
         if (next) {
           replace(next);
-          setSelected(next.layers[next.layers.length - 1]?.id || '');
+          setSelected('');
+          setFx({ kind: 'finalize', ids: next.layers.map((layer) => layer.id), job: done, at: Date.now() });
           toast({ title: 'Split into layers', description: `${next.layers.length} layers, ready to edit.` });
         }
       } else if (done.op === 'edit' && result.src) {
-        if (current.layers.some((layer) => layer.id === result.layer_id)) {
+        const before = current.layers.find((layer) => layer.id === result.layer_id);
+        if (before) {
           patchLayer(result.layer_id, { src: result.src });
           setSelected(result.layer_id);
+          setFx({ kind: 'applied', id: result.layer_id, before: before.src, at: Date.now() });
         }
       } else if (done.op === 'element' && result.src && result.person) {
         // A creator stands in the lower part of the frame, cut out at 3:4.
@@ -208,12 +216,16 @@ function Editor({ creative, campaignId, refetch }) {
           w = 0.95;
           h = (w * ratio) / 0.75;
         }
-        addLayer(imageLayer({ src: result.src, name: String(result.name || 'Creator').slice(0, 24), role: 'element', x: 0.5 - w / 2, y: 1 - h, w, h }));
+        const made = imageLayer({ src: result.src, name: String(result.name || 'Creator').slice(0, 24), role: 'element', x: 0.5 - w / 2, y: 1 - h, w, h });
+        addLayer(made);
+        setFx({ kind: 'applied', id: made.id, fresh: true, at: Date.now() });
       } else if (done.op === 'element' && result.src) {
         const w = 0.5;
         const h = w * (current.width / current.height);
         const name = String(result.name || 'Element').split(/\s+/).slice(0, 3).join(' ');
-        addLayer(imageLayer({ src: result.src, name: name.replace(/^\w/, (c) => c.toUpperCase()), role: 'element', x: 0.25, y: 0.5 - h / 2, w, h }));
+        const made = imageLayer({ src: result.src, name: name.replace(/^\w/, (c) => c.toUpperCase()), role: 'element', x: 0.25, y: 0.5 - h / 2, w, h });
+        addLayer(made);
+        setFx({ kind: 'applied', id: made.id, fresh: true, at: Date.now() });
       } else if (done.op === 'extract' && result.src) {
         const source = current.layers.find((layer) => layer.id === result.layer_id);
         const box = source ? { x: source.x, y: source.y, w: source.w, h: source.h } : { x: 0, y: 0, w: 1, h: 1 };
@@ -223,11 +235,20 @@ function Editor({ creative, campaignId, refetch }) {
         layers.splice(at, 0, lifted);
         commit({ ...current, flat: false, layers });
         setSelected(lifted.id);
+        setFx({ kind: 'applied', id: lifted.id, fresh: true, at: Date.now() });
       }
       await base44.entities.AdCreative.update(creative.id, { layer_job: { ...done, applied: true } }).catch(() => {});
     },
     [addLayer, commit, creative.id, getDoc, patchLayer, replace, setSelected, toast]
   );
+
+  // An after-effect plays once, then clears.
+  useEffect(() => {
+    if (!fx) return undefined;
+    const ms = fx.kind === 'finalize' ? 2400 + fx.ids.length * 220 : 1800;
+    const timer = setTimeout(() => setFx((now) => (now === fx ? null : now)), ms);
+    return () => clearTimeout(timer);
+  }, [fx]);
 
   useEffect(() => {
     if (!busy) return undefined;
@@ -258,6 +279,8 @@ function Editor({ creative, campaignId, refetch }) {
   }, [busy, job?.id]);
 
   const start = async (payload) => {
+    setFx(null);
+    setPending({ op: payload.op, layer_id: payload.layer_id || '' });
     try {
       const res = await invoke('studioLayers', { action: 'start', creative_id: creative.id, ...payload });
       if (res?.error) throw new Error(res.error);
@@ -270,6 +293,8 @@ function Editor({ creative, campaignId, refetch }) {
       }
     } catch (error) {
       fail(error, 'That did not start');
+    } finally {
+      setPending(null);
     }
   };
 
@@ -303,14 +328,20 @@ function Editor({ creative, campaignId, refetch }) {
       return;
     }
     setThinking(`Directing ${target.name}`);
+    setFx(null);
+    setPending({ op: 'direct', layer_id: target.id });
     try {
       const patch = await directLayer(target, words);
-      if (Object.keys(patch).length) patchLayer(target.id, patch);
+      if (Object.keys(patch).length) {
+        patchLayer(target.id, patch);
+        setFx({ kind: 'applied', id: target.id, at: Date.now() });
+      }
       setSelected(target.id);
     } catch (error) {
       fail(error, 'The director could not change that layer');
     } finally {
       setThinking('');
+      setPending(null);
     }
   };
 
@@ -422,7 +453,27 @@ function Editor({ creative, campaignId, refetch }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [duplicateLayer, getDoc, patchLayer, redo, removeLayer, selected, setSelected, undo]);
 
-  const status = busy ? (job.params?.person ? JOB_LABEL.creator : JOB_LABEL[job.op]) || 'Working' : thinking;
+  const status = busy ? (job.params?.person ? JOB_LABEL.creator : JOB_LABEL[job.op]) || 'Working' : thinking || (pending ? 'Initializing' : '');
+
+  // What the canvas shows of the work: the split coming apart, its layers being
+  // finalized, or a spotlight on the layer being changed.
+  const running = busy ? job : null;
+  const splitting = pending?.op === 'decompose' || running?.op === 'decompose';
+  const focusId = pending?.layer_id || running?.params?.layer_id || '';
+  const focusLayer = focusId ? doc.layers.find((layer) => layer.id === focusId) : null;
+  const landed = fx?.kind === 'applied' ? doc.layers.find((layer) => layer.id === fx.id) : null;
+  let stageFx = null;
+  if (splitting) stageFx = <SplitCanvas job={running} />;
+  else if (focusLayer) {
+    stageFx = (
+      <EditFocus layer={focusLayer} phase={pending?.op === 'direct' ? 'direct' : running ? 'running' : 'init'} job={running} label={focusLayer.name} />
+    );
+  } else if (fx?.kind === 'finalize') stageFx = <FinalizeCanvas key={fx.at} layers={doc.layers.filter((layer) => fx.ids.includes(layer.id))} />;
+  else if (landed) stageFx = <EditFocus key={fx.at} layer={landed} phase="applied" label={landed.name} />;
+  const activity = {
+    busy: focusLayer?.id || '',
+    fresh: fx?.kind === 'finalize' ? fx.ids : fx?.fresh ? [fx.id] : [],
+  };
   const isVideo = creative.kind === 'video';
 
   return (
@@ -477,7 +528,7 @@ function Editor({ creative, campaignId, refetch }) {
             <button
               type="button"
               onClick={decompose}
-              disabled={busy}
+              disabled={busy || Boolean(pending)}
               className="studio-cta flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
             >
               <Layers3 className="h-3.5 w-3.5" /> Split into layers
@@ -486,7 +537,7 @@ function Editor({ creative, campaignId, refetch }) {
             <button
               type="button"
               onClick={decompose}
-              disabled={busy}
+              disabled={busy || Boolean(pending)}
               title="Split the original frame again"
               className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-white/60 hover:bg-white/5 hover:text-white disabled:opacity-40"
             >
@@ -545,7 +596,7 @@ function Editor({ creative, campaignId, refetch }) {
             onUpload={uploadLayer}
             onCreator={() => setCasting(true)}
           />
-          <LayersPanel editor={editor} />
+          <LayersPanel editor={editor} activity={activity} />
           {doc.flat ? (
             <div className="m-3 rounded-xl border border-[#7d97ff]/25 bg-[#2f5bff]/10 p-3 text-[12px] leading-relaxed text-white/70">
               This ad is one flat picture. <strong className="text-white">Split into layers</strong> to pull out the background, the subject and every line of copy as live, editable layers.
@@ -563,7 +614,14 @@ function Editor({ creative, campaignId, refetch }) {
               patchLayer={patchLayer}
               endGesture={editor.endGesture}
               busy={busy}
+              fx={stageFx}
+              wipe={landed && fx.before ? fx : null}
             />
+            {splitting || fx?.kind === 'finalize' ? (
+              <div className="absolute right-4 top-4 z-10">
+                <SplitSteps job={running || fx?.job} finalizing={fx?.kind === 'finalize'} />
+              </div>
+            ) : null}
           </div>
           {view === '3d' ? (
             <div className="absolute inset-0">
@@ -586,7 +644,7 @@ function Editor({ creative, campaignId, refetch }) {
           ) : null}
 
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-6 pb-5">
-            <PromptBar doc={doc} selected={selected} busy={busy || Boolean(thinking)} status={status} onRun={run} modeRef={promptRef} />
+            <PromptBar doc={doc} selected={selected} busy={busy || Boolean(thinking) || Boolean(pending)} status={status} onRun={run} modeRef={promptRef} />
           </div>
         </main>
 
