@@ -39,6 +39,7 @@ import {
   videoRequest,
 } from './studioModels.ts';
 import { direct } from './studioDirector.ts';
+import { pictureLock, reviewLock } from './studioProducts.ts';
 
 export const FILM_STAGES = ['board', 'frames', 'board_review', 'voice', 'clips', 'clip_review', 'cut', 'captions'];
 // The stages that wait on an Opus call.
@@ -87,6 +88,7 @@ function brief(creative, ctx) {
     ctx.product?.title
       ? `PRODUCT: ${ctx.product.title}${ctx.product.description ? ` — ${clip(ctx.product.description, 300)}` : ''}.`
       : '',
+    ctx.product ? `PRODUCT RULE: ${reviewLock(ctx.product, ctx.otherProducts)}` : '',
     ctx.brand?.name ? `BRAND: ${ctx.brand.name}${ctx.brand.voice ? `, voice: ${clip(ctx.brand.voice, 160)}` : ''}.` : '',
     creator ? `CREATOR ON SCREEN: ${creator.name || 'the creator'}${creator.description ? ` — ${clip(creator.description, 160)}` : ''}.` : 'No creator: product and hands only, or no people.',
     `HEADLINE: ${creative.headline || '—'}. POST COPY: ${clip(creative.primary_text, 240) || '—'}. CTA: ${creative.cta || '—'}.`,
@@ -251,7 +253,7 @@ function normaliseBoard(out, creative, ctx) {
 
 // --- 2. The frames ----------------------------------------------------------------
 
-function framePromptFor(shot, film, creative, refs) {
+function framePromptFor(shot, film, creative, refs, product) {
   const roles = refs.map((ref, i) => `Image ${i + 1} is ${ref.what}`).join('. ');
   return [
     `A ${creative.aspect_ratio} photographic still: the first frame of shot ${shot.n} of a video ad.`,
@@ -259,8 +261,8 @@ function framePromptFor(shot, film, creative, refs) {
     film.continuity ? `CONTINUITY (identical in every shot of this ad): ${film.continuity}` : '',
     roles ? `${roles}.` : '',
     refs.some((ref) => ref.kind === 'product')
-      ? 'Reproduce the product exactly as in its reference — the same shape, proportions, colours, label and logo. Never redraw, invent or garble any of its printed text.'
-      : '',
+      ? `Reproduce the product${product?.title ? `, ${product.title},` : ''} exactly as in its reference — the same shape, proportions, colours, label and logo; never swap it for a similar-looking product. Never redraw, invent or garble any of its printed text. ${pictureLock(product)}`
+      : 'No product, package or branded item of any kind in this frame — props stay plain and unbranded.',
     refs.some((ref) => ref.kind === 'creator')
       ? 'The person is exactly the creator in their reference: the same face, hair, skin tone and build. One person only.'
       : '',
@@ -295,7 +297,7 @@ function frameRefsFor(shot, film, creative, ctx) {
 
 async function submitFrame(shot, film, creative, ctx) {
   const refs = frameRefsFor(shot, film, creative, ctx);
-  const prompt = framePromptFor(shot, film, creative, refs);
+  const prompt = framePromptFor(shot, film, creative, refs, ctx.product);
   const tried = list(shot.frame_tried);
   let key = shot.frame_model || creative.image_model;
   while (key) {
@@ -412,6 +414,7 @@ export async function reviewSheet(client, film, creative, ctx) {
     '',
     'CHECK EVERY FRAME HARSHLY, like a director at a monitor:',
     '- the product is identical to its reference: shape, proportions, colour, label, logo. Garbled, invented or misspelled text on it, a wrong cap or a wrong colour is a redraw;',
+    '- the ad\'s product is the only product in any frame: another product, a second different item, an invented variant or another brand\'s goods is a redraw — and a shot planned without the product must show no product at all;',
     '- the creator is clearly the same person as their reference, and the SAME person, hair and wardrobe in every shot;',
     '- natural hands and anatomy, one person only, no mirrors or reflections;',
     '- no added text: captions, titles, signs, screens, watermarks;',
@@ -543,7 +546,7 @@ function finishVoice(shot, measured) {
 function motionFor(shot, ctx) {
   const written = shot.motion || `${shot.action}. Smooth, natural, realistic motion.`;
   const product = ctx.product?.title || 'the product';
-  return `${written} Keep ${product} exactly as in the first frame — the same shape, label, logo and colours, never redrawn. The same person throughout, no one else enters. Nobody speaks. No captions, subtitles or on-screen text.`;
+  return `${written} Keep ${product} exactly as in the first frame — the same shape, label, logo and colours, never redrawn and never turning into a different product. No other product enters the shot. The same person throughout, no one else enters. Nobody speaks. No captions, subtitles or on-screen text.`;
 }
 
 async function submitClip(shot, creative, ctx) {
@@ -696,7 +699,7 @@ export async function reviewDailies(client, film, creative, ctx) {
     brief(creative, ctx),
     '',
     'For each shot, compare the end frame with the first frame and the product:',
-    '- the product kept its shape, colours and label (garbled or changed text, a melted or duplicated product is a defect);',
+    '- the product kept its shape, colours and label (garbled or changed text, a melted or duplicated product is a defect), and no other product appeared or replaced it;',
     '- the person is still the same person, with a natural face and hands, and nobody new appeared;',
     '- no text, captions or subtitles appeared; the frame did not warp, smear or jump to another scene;',
     '- the action happened and ended on a usable frame.',

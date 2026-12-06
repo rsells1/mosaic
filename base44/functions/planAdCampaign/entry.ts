@@ -3,6 +3,7 @@ import {
   DIRECTOR_MODEL,
   MAX_ADS,
   allowedDirections,
+  assignProducts,
   buildSlots,
   conceptTarget,
   direct,
@@ -14,6 +15,7 @@ import {
 import { ASPECTS, DIRECTIONS, PLATFORMS, imageModel, videoModel } from '../../shared/studioModels.ts';
 import { logLine } from '../../shared/studioRender.ts';
 import { kitGaps } from '../../shared/brandKit.ts';
+import { MAX_PRODUCTS, loadProducts } from '../../shared/studioProducts.ts';
 
 const OBJECTIVES = ['conversions', 'awareness', 'traffic', 'app_installs', 'leads', 'retargeting'];
 const listOf = (res) => (Array.isArray(res) ? res : res?.items || []);
@@ -25,16 +27,19 @@ const strings = (value, allowed, max = 12) =>
 
 // When the director is unreachable the campaign still gets concepts: one per
 // allowed direction, built from the brief's own messages.
-function fallbackConcepts(campaign, product, total) {
+// With several products each concept takes one in turn, and its message comes
+// from that product alone.
+function fallbackConcepts(campaign, products, total) {
   const directions = allowedDirections(campaign);
-  const messages = [
-    ...(campaign.brief?.key_messages || []),
-    ...(product?.brief?.benefits || []),
-  ].filter(Boolean);
-  const count = conceptTarget(total);
-  return Array.from({ length: count }, (_, index) => {
+  const count = conceptTarget(total, products.length);
+  const concepts = Array.from({ length: count }, (_, index) => {
+    const product = products.length ? products[index % products.length] : null;
+    const messages = [
+      ...(products.length > 1 ? [] : campaign.brief?.key_messages || []),
+      ...(product?.brief?.benefits || []),
+    ].filter(Boolean);
     const direction = directions[index % directions.length];
-    const message = messages[index % Math.max(1, messages.length)] || product?.title || 'The product, at its best';
+    const message = messages[Math.floor(index / Math.max(1, products.length)) % Math.max(1, messages.length)] || product?.title || 'The product, at its best';
     return {
       index,
       name: `${DIRECTIONS[direction].label} ${index + 1}`,
@@ -44,9 +49,11 @@ function fallbackConcepts(campaign, product, total) {
       hook: message,
       visual_world: DIRECTIONS[direction].hint,
       creator_id: '',
+      product_id: product?.id || '',
       why: '',
     };
   });
+  return assignProducts(concepts, products.map((product) => product.id));
 }
 
 // Step one of a campaign: the brief goes in, the director's strategy, concepts
@@ -68,14 +75,31 @@ export default async function (req) {
       return Response.json({ error: 'Ask for at least one image or video ad.' }, { status: 400 });
     }
 
-    const productId = String(data.product_id || '');
-    const product = productId ? await db.Product.get(productId).catch(() => null) : null;
+    // One product or a set: every ad will sell exactly one of these, and only these.
+    const productIds = [
+      ...new Set(
+        [...(Array.isArray(data.product_ids) ? data.product_ids : []), data.product_id]
+          .map((id) => String(id || '').trim())
+          .filter(Boolean)
+      ),
+    ];
+    if (productIds.length > MAX_PRODUCTS) {
+      return Response.json({ error: `Pick up to ${MAX_PRODUCTS} products for one campaign.` }, { status: 400 });
+    }
+    const products = await loadProducts(db, productIds);
     // Products imported before the fix were saved by the server rather than the
     // user, so those are accepted too.
-    const owner = String(product?.created_by_id || '');
-    if (productId && (!product || (owner !== user.id && !owner.startsWith('service_')))) {
-      return Response.json({ error: 'That product is not available.' }, { status: 404 });
+    const owned = (row) => {
+      const owner = String(row?.created_by_id || '');
+      return owner === user.id || owner.startsWith('service_');
+    };
+    if (products.length !== productIds.length || !products.every(owned)) {
+      return Response.json(
+        { error: productIds.length > 1 ? 'One of those products is not available.' : 'That product is not available.' },
+        { status: 404 }
+      );
     }
+    const product = products[0] || null;
 
     const brandId = String(data.brand_id || product?.brand_id || '');
     const brand = brandId ? await db.Brand.get(brandId).catch(() => null) : null;
@@ -110,13 +134,14 @@ export default async function (req) {
       : [];
 
     const campaign = await base44.entities.AdCampaign.create({
-      name: String(data.name || brief.campaign_name || product?.title || 'Untitled campaign').slice(0, 80),
+      name: String(data.name || brief.campaign_name || (products.length > 1 ? `${product.title} + ${products.length - 1} more` : product?.title) || 'Untitled campaign').slice(0, 80),
       status: 'planning',
       objective: OBJECTIVES.includes(data.objective) ? data.objective : 'conversions',
       brief_text: briefText,
       brief_files: strings(data.brief_files, null, 5),
       brief,
       product_id: product?.id || '',
+      product_ids: products.map((item) => item.id),
       brand_id: ownBrand?.id || '',
       image_count: imageCount,
       video_count: videoCount,
@@ -145,7 +170,8 @@ export default async function (req) {
       ],
     });
 
-    const ctx = { campaign, product, brand: ownBrand, creators };
+    const ctx = { campaign, product, products, brand: ownBrand, creators };
+    const ids = products.map((item) => item.id);
 
     let strategy = { campaign_name: '', strategy: {}, concepts: [] };
     let usedModel = DIRECTOR_MODEL;
@@ -153,18 +179,18 @@ export default async function (req) {
       const directions = allowedDirections(campaign);
       const result = await direct(client, {
         prompt: strategyPrompt(ctx),
-        schema: strategySchema(directions),
+        schema: strategySchema(directions, ids),
         fileUrls: (campaign.brief_files || []).slice(0, 3),
       });
       usedModel = result.model;
-      strategy = normaliseStrategy(result.out, campaign);
+      strategy = normaliseStrategy(result.out, campaign, ids);
     } catch (error) {
       strategy = { campaign_name: '', strategy: {}, concepts: [] };
     }
 
     let log = campaign.log;
     if (strategy.concepts.length === 0) {
-      strategy.concepts = fallbackConcepts(campaign, product, total);
+      strategy.concepts = fallbackConcepts(campaign, products, total);
       log = logLine({ log }, 'The director was unavailable, so concepts were laid out from the brief directly.', 'warn');
     } else {
       log = logLine(
@@ -187,6 +213,10 @@ export default async function (req) {
       platforms: campaign.platforms,
       concepts: strategy.concepts,
     });
+    if (products.length > 1) {
+      const per = products.map((item) => `${slots.filter((slot) => slot.product_id === item.id).length}× ${item.title || 'product'}`);
+      log = logLine({ log }, `Products locked: every ad sells exactly one of the ${products.length} you picked — ${per.join(', ')}.`, 'plan');
+    }
     log = logLine({ log }, `Slot plan laid out: ${slots.length} ads across ${campaign.aspect_ratios.join(', ')} and ${campaign.platforms.join(', ')}.`, 'plan');
 
     const updated = await db.AdCampaign.update(campaign.id, {

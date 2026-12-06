@@ -60,7 +60,16 @@
     },
     "product_id": {
       "type": "string",
-      "title": "Product"
+      "title": "Product",
+      "description": "The first product picked; kept for campaigns made before product sets"
+    },
+    "product_ids": {
+      "type": "array",
+      "title": "Products",
+      "description": "Every product this campaign sells. Each ad sells exactly one of them and shows no other.",
+      "items": {
+        "type": "string"
+      }
     },
     "brand_id": {
       "type": "string",

@@ -21,6 +21,7 @@ import {
 } from './studioModels.ts';
 import { agentReady } from './studioAgent.ts';
 import { askOpus } from './opus.ts';
+import { pictureLock, productName, productPhotos, productSheet } from './studioProducts.ts';
 
 export const DIRECTOR_MODEL = 'claude_opus_5_5';
 
@@ -154,7 +155,37 @@ export function normaliseBrief(raw) {
 
 // --- Facts every prompt shares --------------------------------------------
 
-function factSheet({ campaign, product, brand, creators }) {
+// The products the campaign sells: every product picked, or the one the ad sells.
+const productsOf = (ctx) =>
+  Array.isArray(ctx?.products) && ctx.products.length ? ctx.products : ctx?.product ? [ctx.product] : [];
+
+function productFacts({ campaign, product, products }) {
+  const brief = campaign?.brief || {};
+  if (products.length > 1) {
+    return [
+      `PRODUCTS — the campaign sells these ${products.length} and nothing else. Every ad sells exactly ONE of them (its slot says which) and shows only that one:`,
+      productSheet(products),
+      'PRODUCT RULE: never show, name, compare with or imply any product that is not the ad\'s own — not another one from this list, not one from the brand\'s other lines, not a competitor, and never an invented variant (another colour, flavour, size or pack).',
+    ];
+  }
+  const pb = product?.brief || {};
+  const name = product?.title || brief.product || '';
+  return [
+    name ? `PRODUCT: ${name}` : '',
+    product?.description ? `WHAT IT IS: ${product.description}` : '',
+    pb.price ? `PRICE: ${pb.price}` : '',
+    list(pb.benefits).length ? `BENEFITS: ${list(pb.benefits).join(' | ')}` : '',
+    list(pb.objections).length ? `BUYER DOUBTS: ${list(pb.objections).join(' | ')}` : '',
+    name
+      ? `PRODUCT RULE: every ad sells ${name} and only ${name}. Never show, name or imply any other product — not one from the brand's other lines, not a competitor, and never an invented variant (another colour, flavour, size or pack).`
+      : '',
+  ];
+}
+
+function factSheet(ctx) {
+  const { campaign, brand, creators } = ctx;
+  const products = productsOf(ctx);
+  const product = ctx.product || products[0] || null;
   const brief = campaign?.brief || {};
   const pb = product?.brief || {};
   const palette = Array.isArray(brand?.palette)
@@ -164,11 +195,7 @@ function factSheet({ campaign, product, brand, creators }) {
 
   return [
     `OBJECTIVE: ${campaign?.objective || 'conversions'}`,
-    product?.title ? `PRODUCT: ${product.title}` : brief.product ? `PRODUCT: ${brief.product}` : '',
-    product?.description ? `WHAT IT IS: ${product.description}` : '',
-    pb.price ? `PRICE: ${pb.price}` : '',
-    list(pb.benefits).length ? `BENEFITS: ${list(pb.benefits).join(' | ')}` : '',
-    list(pb.objections).length ? `BUYER DOUBTS: ${list(pb.objections).join(' | ')}` : '',
+    ...productFacts({ campaign, product, products }),
     brief.audience || pb.audience || brand?.audience
       ? `AUDIENCE: ${brief.audience || pb.audience || brand?.audience}`
       : '',
@@ -187,9 +214,11 @@ function factSheet({ campaign, product, brand, creators }) {
     fonts.length ? `BRAND TYPE: ${fonts.join(', ')}` : '',
     brief.notes ? `DIRECTOR NOTES: ${brief.notes}` : '',
     campaign?.brief_text ? `BRIEF (as written):\n${String(campaign.brief_text).slice(0, 6000)}` : '',
-    product?.images?.length
-      ? 'A real product photo is available and will be passed to the image model as a reference.'
-      : 'There is no product photo: the image model draws the product from the description.',
+    products.length > 1
+      ? 'Each ad\'s own product photo (when it has one) is passed to the image model as its reference; no other product\'s photo is.'
+      : productPhotos(product).length
+        ? 'A real product photo is available and will be passed to the image model as a reference.'
+        : 'There is no product photo: the image model draws the product from the description.',
     creators?.length
       ? `CAST (AI creators, use their id): ${creators
           .map(
@@ -234,7 +263,8 @@ function benchSheet(campaign) {
 
 // --- Strategy ---------------------------------------------------------------
 
-export function strategySchema(directions) {
+export function strategySchema(directions, productIds = []) {
+  const several = productIds.length > 1;
   return {
     type: 'object',
     properties: {
@@ -265,9 +295,10 @@ export function strategySchema(directions) {
             hook: { type: 'string' },
             visual_world: { type: 'string' },
             creator_id: { type: 'string' },
+            ...(several ? { product_id: { type: 'string', enum: productIds } } : {}),
             why: { type: 'string' },
           },
-          required: ['name', 'direction', 'angle', 'hook', 'visual_world'],
+          required: ['name', 'direction', 'angle', 'hook', 'visual_world', ...(several ? ['product_id'] : [])],
         },
       },
     },
@@ -275,9 +306,10 @@ export function strategySchema(directions) {
   };
 }
 
-export function conceptTarget(total) {
-  if (total <= 2) return Math.max(1, total);
-  return Math.max(3, Math.min(10, Math.ceil(total / 5)));
+export function conceptTarget(total, productCount = 1) {
+  const base = total <= 2 ? Math.max(1, total) : Math.max(3, Math.min(10, Math.ceil(total / 5)));
+  // Every product gets at least one concept, while there are ads to give it.
+  return Math.min(12, Math.max(base, Math.min(total, productCount)));
 }
 
 export function allowedDirections(campaign) {
@@ -289,7 +321,8 @@ export function strategyPrompt(ctx) {
   const { campaign } = ctx;
   const total = (Number(campaign.image_count) || 0) + (Number(campaign.video_count) || 0);
   const directions = allowedDirections(campaign);
-  const concepts = conceptTarget(total);
+  const products = productsOf(ctx);
+  const concepts = conceptTarget(total, products.length);
 
   return [
     'You are the creative director and media strategist of a performance creative studio. Your ads are judged on one thing: do they stop the scroll and convert. You are planning a batch of paid social ads that will be produced by generative image and video models.',
@@ -305,11 +338,42 @@ export function strategyPrompt(ctx) {
     '1. strategy — big_idea (one sentence the whole batch hangs on), audience_insight (the true, specific thing about the buyer this campaign exploits), tension (what stops them buying today), positioning (why this product, in one line), proof_points (only real ones from the facts), tone, guardrails (what no ad may do, including brief mandatories and banned words), routing (two sentences on how you will spend the model bench across this batch and why).',
     `2. concepts — exactly ${concepts} distinct concepts. Each is a different reason to buy or a different emotional door, not the same idea reworded. Give each a short name, one direction key from the list, the angle, the insight it rides on, a scroll-stopping hook line, the visual_world (setting, light, palette, camera, wardrobe, props — concrete enough to shoot), creator_id from the cast when a person is on screen (or empty), and why it will convert.`,
     'Cover the funnel: at least one concept that names the problem, one that proves the product, and one that sells the offer or the outcome. Mix people-led and product-led concepts unless the directions say otherwise.',
+    products.length > 1
+      ? `Every concept sells exactly one product: set its product_id from the PRODUCTS list. Give every product at least one concept, and write each concept's hook, angle and visual_world about that product alone — never two products in one concept.`
+      : '',
     'Never invent claims, prices, numbers, reviews, awards or results. Respect every guardrail.',
   ].join('\n');
 }
 
-export function normaliseStrategy(raw, campaign) {
+// Each concept sells one product from the set. A concept with no product, or
+// one the model made up, gets the product with the fewest concepts so far.
+export function assignProducts(concepts, productIds = []) {
+  const ids = (productIds || []).filter(Boolean);
+  if (!ids.length) return concepts.map((concept) => ({ ...concept, product_id: '' }));
+  const used = new Map(ids.map((id) => [id, 0]));
+  const kept = concepts.map((concept) => {
+    const id = used.has(concept.product_id) ? concept.product_id : '';
+    if (id) used.set(id, used.get(id) + 1);
+    return { ...concept, product_id: id };
+  });
+  // A product the model left without a concept takes one from a product that has several.
+  for (const id of ids) {
+    if (used.get(id) > 0) continue;
+    const donor = [...kept].reverse().find((concept) => concept.product_id && used.get(concept.product_id) > 1);
+    if (!donor) break;
+    used.set(donor.product_id, used.get(donor.product_id) - 1);
+    donor.product_id = id;
+    used.set(id, 1);
+  }
+  return kept.map((concept) => {
+    if (concept.product_id) return concept;
+    const id = ids.reduce((best, next) => (used.get(next) < used.get(best) ? next : best), ids[0]);
+    used.set(id, used.get(id) + 1);
+    return { ...concept, product_id: id };
+  });
+}
+
+export function normaliseStrategy(raw, campaign, productIds = []) {
   const directions = allowedDirections(campaign);
   const strategy = raw?.strategy || {};
   const concepts = (Array.isArray(raw?.concepts) ? raw.concepts : [])
@@ -322,6 +386,7 @@ export function normaliseStrategy(raw, campaign) {
       hook: clip(concept?.hook, 120),
       visual_world: clip(concept?.visual_world, 500),
       creator_id: clip(concept?.creator_id, 64),
+      product_id: clip(concept?.product_id, 64),
       why: clip(concept?.why, 240),
     }))
     .slice(0, 12);
@@ -338,7 +403,7 @@ export function normaliseStrategy(raw, campaign) {
       guardrails: list(strategy.guardrails).slice(0, 8).map((item) => clip(item, 200)),
       routing: clip(strategy.routing, 500),
     },
-    concepts,
+    concepts: assignProducts(concepts, productIds),
   };
 }
 
@@ -401,7 +466,8 @@ export function buildSlots({ imageCount, videoCount, aspects, platforms, concept
     placeTurn[aspect] = (placeTurn[aspect] || 0) + 1;
     const platform = pool[(placeTurn[aspect] - 1) % pool.length];
     const concept_index = slot % conceptCount;
-    return { slot, kind, aspect, platform, concept_index };
+    const product_id = String(concepts[concept_index]?.product_id || '');
+    return { slot, kind, aspect, platform, concept_index, product_id };
   });
 }
 
@@ -459,6 +525,9 @@ export function batchPrompt(ctx, slots) {
   const { campaign } = ctx;
   const concepts = Array.isArray(campaign.concepts) ? campaign.concepts : [];
   const strategy = campaign.strategy || {};
+  const products = productsOf(ctx);
+  const several = products.length > 1;
+  const nameOf = (id) => productName(products.find((product) => product.id === id) || products[0]);
 
   return [
     'You are the creative director of a performance creative studio, writing ready-to-produce paid social ads for generative image and video models.',
@@ -473,7 +542,7 @@ export function batchPrompt(ctx, slots) {
     'CONCEPTS:',
     ...concepts.map(
       (concept) =>
-        `[${concept.index}] ${concept.name} — direction ${concept.direction}. Angle: ${concept.angle}. Hook: ${concept.hook}. World: ${concept.visual_world}${concept.creator_id ? ` Creator: ${concept.creator_id}.` : ''}`
+        `[${concept.index}] ${concept.name}${several ? ` — sells ${nameOf(concept.product_id)}` : ''} — direction ${concept.direction}. Angle: ${concept.angle}. Hook: ${concept.hook}. World: ${concept.visual_world}${concept.creator_id ? ` Creator: ${concept.creator_id}.` : ''}`
     ),
     '',
     benchSheet(campaign),
@@ -481,13 +550,18 @@ export function batchPrompt(ctx, slots) {
     'SLOTS TO WRITE:',
     ...slots.map(
       (slot) =>
-        `- slot ${slot.slot}: ${slot.kind.toUpperCase()} ad, ${slot.aspect}, for ${slot.platform}, concept [${slot.concept_index}]`
+        `- slot ${slot.slot}: ${slot.kind.toUpperCase()} ad, ${slot.aspect}, for ${slot.platform}, concept [${slot.concept_index}]${
+          several ? `, sells ${nameOf(slot.product_id || concepts[slot.concept_index]?.product_id)}` : ''
+        }`
     ),
     '',
     ...AD_RULES,
+    several
+      ? '- Each ad is about the one product its slot sells: its copy, its frame and its motion show and name only that product.'
+      : '',
     `Return exactly ${slots.length} ads in "ads", one per slot, with its slot number.`,
   ]
-    .filter((line) => line !== null)
+    .filter((line) => line !== null && line !== '')
     .join('\n');
 }
 
@@ -506,9 +580,14 @@ export function remixPrompt(ctx, parent, slots, mode) {
 // --- Normalising one written ad ----------------------------------------------
 
 export function normaliseAd(raw, slot, ctx) {
-  const { campaign, product, creators } = ctx;
+  const { campaign, creators } = ctx;
   const concepts = Array.isArray(campaign.concepts) ? campaign.concepts : [];
   const concept = concepts[slot.concept_index] || concepts[0] || {};
+  // The product is the slot's, set by the server — never one a model wrote.
+  const products = productsOf(ctx);
+  const wantedProduct = String(slot.product_id || concept.product_id || '');
+  const product =
+    products.find((item) => item.id === wantedProduct) || (products.length === 1 ? products[0] : null) || products[0] || null;
   const direction = DIRECTIONS[concept.direction] ? concept.direction : 'lifestyle';
   const castIds = new Set((creators || []).map((creator) => creator.id));
   const kind = slot.kind === 'video' ? 'video' : 'image';
@@ -528,7 +607,7 @@ export function normaliseAd(raw, slot, ctx) {
     creatorId = creators[Math.abs(Number(slot.slot) || 0) % creators.length].id;
   }
 
-  const hasRefs = Boolean((product?.images || []).filter(Boolean).length || creatorId);
+  const hasRefs = Boolean(productPhotos(product).length || creatorId);
 
   const image_model = pickImageModel({
     wanted: raw?.image_model,
@@ -559,6 +638,7 @@ export function normaliseAd(raw, slot, ctx) {
   const creative = {
     campaign_id: campaign.id,
     slot: slot.slot,
+    product_id: product?.id || '',
     kind,
     concept_index: Number(slot.concept_index) || 0,
     concept_name: concept.name || '',
@@ -600,16 +680,19 @@ const SAFE_ZONE = {
   '16:9': 'Wide cinematic composition with the subject on a third.',
 };
 
+// The references an image model gets: the creator's face, then the product's
+// photos (two angles at most, so the model sees the object, not one picture of
+// it), then — for a resize — the finished ad. Only the ad's own product is ever
+// passed: another product's photo in the references is how a model strays.
 export function frameRefs({ creative, product, creator, stillUrl }) {
   if (stillUrl) return [];
   const refs = [];
   const person = creator?.avatar_image || '';
   if (person && creative.creator_id) refs.push(person);
-  const photos = (Array.isArray(product?.images) ? product.images : []).filter(Boolean);
-  if (photos[0]) refs.push(photos[0]);
+  for (const photo of productPhotos(product).slice(0, 2)) if (!refs.includes(photo)) refs.push(photo);
   // A resize of a finished ad keeps its look: the original frame rides along.
   const reframe = creative.render?.reframe_from || '';
-  if (reframe && /^https?:/.test(reframe)) refs.push(reframe);
+  if (reframe && /^https?:/.test(reframe) && !refs.includes(reframe)) refs.push(reframe);
   return refs;
 }
 
@@ -620,12 +703,14 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
   const font = list(brand?.fonts)[0] || '';
   const hasPerson = Boolean(creator && creative.creator_id && refs.includes(creator.avatar_image));
   const reframe = creative.render?.reframe_from && refs.includes(creative.render.reframe_from) ? creative.render.reframe_from : '';
-  const productRef = refs.length - (hasPerson ? 1 : 0) - (reframe ? 1 : 0) > 0;
-  const productIndex = hasPerson ? 2 : 1;
+  const photos = productPhotos(product);
+  const productAt = refs.map((url, i) => (photos.includes(url) ? i + 1 : 0)).filter(Boolean);
   const overlay = creative.kind === 'image' ? list(creative.overlay_lines) : [];
+  const name = product?.title || '';
+  const which = productAt.length > 1 ? `Reference images ${productAt.join(' and ')} are` : `Reference image ${productAt[0]} is`;
 
   return [
-    `A ${creative.aspect_ratio} ${creative.kind === 'video' ? 'opening frame of a video' : 'still'} ad for ${creative.platform || 'social feeds'}${product?.title ? `, advertising ${product.title}` : ''}.`,
+    `A ${creative.aspect_ratio} ${creative.kind === 'video' ? 'opening frame of a video' : 'still'} ad for ${creative.platform || 'social feeds'}${name ? `, advertising ${name}` : ''}.`,
     creative.image_prompt,
     creative.kind === 'video'
       ? `This image is the FIRST FRAME of a video shot that continues: ${clip(creative.motion_prompt, 400) || 'a slow hero move on the product'}. Compose for that motion — the subject caught at the start of the action with room to move, the product unobstructed and in sharp focus, natural hands and pose, real depth and light that a camera can travel through. Absolutely no words, captions or graphics.`
@@ -633,11 +718,12 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
     hasPerson
       ? `Reference image 1 is the creator who appears in this ad: keep this exact person — same face, hair, skin tone and build. Do not beautify or restyle them.${creator?.look ? ` (${clip(creator.look, 160)})` : ''}`
       : '',
-    productRef
-      ? `Reference image ${productIndex} is the real product: keep its exact shape, colours, packaging and printed label. Never redraw, rewrite or invent text on the product, and leave out any promo sticker or price tag from the photo.`
-      : product?.title
-        ? `The product is ${product.title}${product?.description ? ` — ${clip(product.description, 160)}` : ''}.`
+    productAt.length
+      ? `${which} the real product${name ? `, ${name}` : ''}${productAt.length > 1 ? ' from different angles' : ''}: the product in the ad is that exact object — its exact shape, proportions, colours, packaging, printed label and logo. Never redraw, rewrite or invent text on the product, never swap it for a similar-looking product, and leave out any promo sticker or price tag from the photo.`
+      : name
+        ? `The product is ${name}${product?.description ? ` — ${clip(product.description, 160)}` : ''}.`
         : '',
+    name || productAt.length ? pictureLock(product) : '',
     reframe
       ? `Reference image ${refs.indexOf(reframe) + 1} is this same ad already made in another format. Recreate it for a ${creative.aspect_ratio} frame: the same scene, people, product, wardrobe, light, colour and words, recomposed to fill the new shape naturally — not stretched, letterboxed or cropped.`
       : '',
@@ -664,7 +750,7 @@ export function motionPrompt({ creative, product }) {
   return [
     creative.motion_prompt || 'A slow cinematic push-in on the product as the light moves across it, ending on a clean hero beat.',
     speech,
-    `Keep ${product?.title || 'the product'} exactly as it appears in the first frame: same shape, label and colours, no morphing. No added captions, subtitles or on-screen text. Smooth, realistic motion, ${creative.aspect_ratio} framing held throughout.`,
+    `Keep ${product?.title || 'the product'} exactly as it appears in the first frame: same shape, label and colours, no morphing, never turning into a different product. No other product enters the shot. No added captions, subtitles or on-screen text. Smooth, realistic motion, ${creative.aspect_ratio} framing held throughout.`,
   ]
     .filter(Boolean)
     .join(' ');

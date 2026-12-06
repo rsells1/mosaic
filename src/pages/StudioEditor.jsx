@@ -147,12 +147,13 @@ function Editor({ creative, campaignId, refetch }) {
   const [pending, setPending] = useState(null);
   const [fx, setFx] = useState(null);
 
-  // The campaign's product, so a creator can be added holding it.
+  // The product this ad sells (its campaign's, for ads made before product
+  // sets), so a creator can be added holding it — never another product.
   const { data: product } = useQuery({
-    queryKey: ['studio-editor-product', campaignId],
+    queryKey: ['studio-editor-product', campaignId, creative.product_id || ''],
     queryFn: async () => {
-      const campaign = await fetchCampaign(campaignId);
-      return campaign?.product_id ? base44.entities.Product.get(campaign.product_id) : null;
+      const id = creative.product_id || (await fetchCampaign(campaignId))?.product_id;
+      return id ? base44.entities.Product.get(id) : null;
     },
     staleTime: 600000,
   });

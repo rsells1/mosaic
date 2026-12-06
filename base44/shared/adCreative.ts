@@ -275,7 +275,7 @@ export function imageAdPrompt({
     'Photography: chest-up, real skin texture, one soft key light from one side, shallow depth of field, the background uncluttered — a plain warm wall or a single clean surface, nothing busy or distracting behind the creator. Shot with the polish of a premium campaign, still believable as a phone photo.';
 
   const style = styleRefs.length
-    ? `Reference ${styleRefs.join(' and ')} ${styleRefs.length > 1 ? 'are examples' : 'is an example'} of this brand's own campaign imagery: match its art direction, its photographic polish, its colour balance and the way it crops people and product. Copy nothing else from it — not its words, not its prices, not its layout, not any logo. Any words, numbers, prices or offers printed in those reference images belong to other ads: none of them may appear anywhere in this frame, and the text layer stays exactly as listed below.`
+    ? `Reference ${styleRefs.join(' and ')} ${styleRefs.length > 1 ? 'are examples' : 'is an example'} of this brand's own campaign imagery: match its art direction, its photographic polish, its colour balance and the way it crops people and product. Copy nothing else from it — not its words, not its prices, not its layout, not any logo, and not any product in it: the only product in this frame is the one described below. Any words, numbers, prices or offers printed in those reference images belong to other ads: none of them may appear anywhere in this frame, and the text layer stays exactly as listed below.`
     : '';
 
   const mood = `Brand feel: ${tokens.tone || 'warm and confident'}.${tokens.audience ? ` This is made for ${tokens.audience}.` : ''}${benefit ? ` It has to make this clear at a glance: ${benefit}.` : ''}`;

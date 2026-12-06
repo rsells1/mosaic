@@ -17,6 +17,7 @@
 import { falNow } from './fal.ts';
 import { DIRECTIONS, VIDEO_MODELS, fitSeconds, imageCost, videoModel } from './studioModels.ts';
 import { direct } from './studioDirector.ts';
+import { reviewLock } from './studioProducts.ts';
 
 export const MAX_FRAME_TAKES = 3; // the first frame plus two re-shoots
 export const MAX_FILM_TAKES = 2; // the first take plus one retake
@@ -34,8 +35,13 @@ function references(creative, ctx) {
   const refs = [];
   const face = http(creator?.avatar_image);
   if (face && creative.creator_id) refs.push({ url: face, what: `the creator ${creator?.name || ''} — their real face` });
-  const product = http(list(ctx.product?.images)[0]);
-  if (product) refs.push({ url: product, what: `the real product${ctx.product?.title ? ` (${ctx.product.title})` : ''}` });
+  list(ctx.product?.images)
+    .map(http)
+    .filter(Boolean)
+    .slice(0, 2)
+    .forEach((url, i) =>
+      refs.push({ url, what: `${i ? 'another photo of ' : ''}the real product${ctx.product?.title ? ` (${ctx.product.title})` : ''}` })
+    );
   return refs;
 }
 
@@ -47,6 +53,7 @@ function brief(creative, ctx) {
     ctx.product?.title ? `Product: ${ctx.product.title}${ctx.product.description ? ` — ${clip(ctx.product.description, 240)}` : ''}.` : '',
     `Headline: ${creative.headline || '—'}. Post copy: ${clip(creative.primary_text, 220) || '—'}.`,
     `Shot intent: ${creative.motion_prompt || 'a hero beat on the product'}.`,
+    ctx.product ? reviewLock(ctx.product, ctx.otherProducts) : '',
     creative.spoken_line ? `Spoken line planned: "${creative.spoken_line}".` : 'No dialogue planned.',
   ]
     .filter(Boolean)
@@ -101,6 +108,7 @@ export async function reviewFrame(client, creative, ctx) {
     '',
     'STEP 1 — judge the frame as the start of a shot, harshly, like a director at a monitor. Check:',
     '- the product matches its reference exactly (shape, colour, label, logo) — any drift is a reshoot;',
+    '- it is the only product in the frame: any other product, a second different item, an invented variant or a product from another brand is a reshoot;',
     '- the creator, if any, is clearly the same person as their reference, with natural hands and anatomy;',
     '- nothing written in the frame: words in a keyframe smear when animated;',
     '- the composition leaves room for the planned action and camera move, the subject is not cut off, and the pose is a believable mid-moment, not a frozen stock photo;',
@@ -141,6 +149,61 @@ export async function reviewFrame(client, creative, ctx) {
     spoken_line: speaks ? clip(out?.spoken_line || creative.spoken_line, 240) : '',
     duration_s: fitSeconds(model, Number(out?.duration_s) || creative.duration_s),
     video_model: model,
+    note: clip(out?.note, 240),
+  };
+}
+
+// --- A still ad: is it the product, and only the product? ---------------------
+
+const STILL_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['approve', 'reshoot'] },
+    score: { type: 'number' },
+    issues: { type: 'array', items: { type: 'string' } },
+    frame_prompt: { type: 'string' },
+    note: { type: 'string' },
+  },
+  required: ['verdict', 'score', 'note'],
+};
+
+export async function reviewStill(client, creative, ctx) {
+  const refs = references(creative, ctx);
+  const takes = Number(creative.render?.frame_takes) || 1;
+  const canReshoot = takes < MAX_FRAME_TAKES;
+  const words = list(creative.overlay_lines);
+  const prompt = [
+    'You are the creative director checking a finished still ad before it ships. Image 1 is the ad.',
+    refs.length ? `The other images are references: ${refs.map((ref, i) => `image ${i + 2} is ${ref.what}`).join('; ')}.` : '',
+    `AD: ${creative.title}. ${creative.aspect_ratio} for ${creative.platform}. Headline: ${creative.headline || '—'}.`,
+    ctx.product ? reviewLock(ctx.product, ctx.otherProducts) : '',
+    '',
+    'Check, harshly:',
+    '- the product in the ad is the real product of the reference — the same object, shape, proportions, colour, label and logo, not a similar-looking one; garbled or invented text on it is a defect;',
+    '- it is the only product in the ad: any other product, a second different item, an invented variant (another colour, flavour, size or pack), or another brand\'s goods is a defect;',
+    words.length ? `- the words in the frame are exactly: ${words.map((w) => `"${w}"`).join(' / ')} — spelt right, nothing else written;` : '- there are no words in the frame other than the product\'s own label;',
+    '- hands, faces and anatomy are natural.',
+    `Score it 1–10. ${
+      canReshoot
+        ? 'Verdict "reshoot" for any product problem or garbled text, and give frame_prompt: the complete rewritten image prompt (60–120 words, no quoted text) that fixes it — describe the one product exactly and keep everything else that worked. Otherwise "approve".'
+        : 'This is the last take: verdict "approve", and say in note what is still wrong, if anything.'
+    }`,
+    'note: one sentence for the client on what you saw.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const { out } = await direct(client, {
+    prompt,
+    schema: STILL_SCHEMA,
+    fileUrls: [creative.image_url, ...refs.map((ref) => ref.url)].filter(Boolean),
+  });
+
+  return {
+    verdict: canReshoot && out?.verdict === 'reshoot' && clip(out?.frame_prompt, 2000) ? 'reshoot' : 'approve',
+    score: Math.max(0, Math.min(10, Number(out?.score) || 0)),
+    issues: list(out?.issues).map((item) => clip(item, 160)).slice(0, 6),
+    frame_prompt: clip(out?.frame_prompt, 2000),
     note: clip(out?.note, 240),
   };
 }
@@ -189,7 +252,7 @@ export async function reviewFilm(client, creative, ctx, grabs) {
     `Prompt the model was given: ${clip(creative.render?.final_motion, 1200)}`,
     modelSheet(creative.render?.model || creative.video_model),
     '',
-    'Judge the take hard. A retake is warranted for: the product changing shape, colour or label across the clip; the face drifting from the creator or the keyframe; warped hands, melting objects, duplicated products; garbled text appearing; the action going nowhere (a near-static clip) or the end frame landing on nothing usable.',
+    'Judge the take hard. A retake is warranted for: the product changing shape, colour or label across the clip, or turning into a different product; any other product appearing in the clip; the face drifting from the creator or the keyframe; warped hands, melting objects, duplicated products; garbled text appearing; the action going nowhere (a near-static clip) or the end frame landing on nothing usable.',
     `Score it 1–10. ${
       canRetake
         ? 'Verdict "retake" only for a real defect a new take can fix; then give motion_prompt — a corrected prompt in the model\'s style that prevents it (simpler action, steadier camera, explicit protection of what drifted) — and switch_model true if this model is the problem.'
@@ -222,8 +285,8 @@ export async function reviewFilm(client, creative, ctx, grabs) {
 export function directedMotion(creative, product) {
   const written = clip(creative.render?.final_motion, 2400);
   if (!written) return '';
-  const guard = `Keep ${product?.title || 'the product'} exactly as in the first frame — same shape, label and colours. No subtitles, captions or on-screen text.`;
-  return written.includes('subtitles') ? written : `${written} ${guard}`;
+  const guard = `Keep ${product?.title || 'the product'} exactly as in the first frame — same shape, label and colours, never turning into a different product. No other product enters the shot. No subtitles, captions or on-screen text.`;
+  return written.includes('No other product enters') ? written : `${written} ${guard}`;
 }
 
 // Credits for a re-shoot or a retake, reserved under their own key.

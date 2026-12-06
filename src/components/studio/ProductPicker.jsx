@@ -1,17 +1,19 @@
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, ImagePlus, Link2, Loader2, Package } from 'lucide-react';
+import { Check, ImagePlus, Link2, Loader2, Package, X } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, fetchBrands, invoke, listOf } from '@/lib/api';
 import { kitProductRecord, productPhotos } from '@/lib/brandAssets';
 import ErrorLine from '@/components/create/ErrorLine';
 
 const kitKey = (brandId, name) => `${brandId}::${String(name || '').trim().toLowerCase()}`;
+export const MAX_PRODUCTS = 8;
 
-// The product the batch sells: one from a brand kit, one already in Mosaic, a
-// product page to read, or photos to read. The real pack shot is what every
-// image model keeps, so every photo the kit holds is shown and carried over.
-export default function ProductPicker({ productId, onProduct, onBrand, suggestedUrl }) {
+// The products the batch sells — one, or a set of up to eight: from a brand
+// kit, already in Mosaic, a product page to read, or photos to read. Every ad
+// sells exactly one of the products picked here and shows no other. The real
+// pack shot is what every image model keeps, so every photo is shown.
+export default function ProductPicker({ productIds = [], onProducts, onBrand, suggestedUrl }) {
   const queryClient = useQueryClient();
   const fileInput = useRef(null);
   const [url, setUrl] = useState('');
@@ -22,6 +24,28 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
   const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: fetchBrands });
   const kits = brands.filter((brand) => (brand.products || []).length);
   const kit = kits.find((brand) => brand.id === kitId) || kits[0] || null;
+
+  // The picked products themselves, wherever they sit in the list.
+  const { data: pickedRows = [] } = useQuery({
+    queryKey: ['studio-picked-products', productIds],
+    enabled: productIds.length > 0,
+    queryFn: async () =>
+      listOf(await base44.entities.Product.filter({ id: { $in: productIds } }, { limit: MAX_PRODUCTS })).filter((row) =>
+        productIds.includes(row.id)
+      ),
+  });
+
+  const add = (id) => {
+    if (!id || productIds.includes(id)) return true;
+    if (productIds.length >= MAX_PRODUCTS) {
+      setError(`Up to ${MAX_PRODUCTS} products per campaign — take one out to add another.`);
+      return false;
+    }
+    onProducts([...productIds, id]);
+    return true;
+  };
+  const remove = (id) => onProducts(productIds.filter((item) => item !== id));
+  const toggle = (id) => (productIds.includes(id) ? remove(id) : add(id));
 
   const { data: products = [], isLoading } = useQuery({
     queryKey: ['studio-products'],
@@ -37,6 +61,10 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
   // A kit product becomes a Product once, with all of its photos; picking it
   // again reuses that record.
   const pickKitProduct = async (brand, item, key) => {
+    if (productIds.length >= MAX_PRODUCTS) {
+      setError(`Up to ${MAX_PRODUCTS} products per campaign — take one out to add another.`);
+      return;
+    }
     setBusy(key);
     setError('');
     try {
@@ -54,8 +82,9 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
         });
       }
       await queryClient.invalidateQueries({ queryKey: ['studio-products'] });
-      onProduct(record.id);
-      onBrand?.(brand.id);
+      // The first product picked from a kit picks that kit too.
+      if (!productIds.length) onBrand?.(brand.id);
+      add(record.id);
     } catch (err) {
       setError(errorMessage(err, 'That product did not save. Try again.'));
     } finally {
@@ -66,9 +95,11 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
   const kitKeys = new Set(kits.flatMap((brand) => brand.products.map((item) => kitKey(brand.id, item.name || 'Product'))));
   const ownProducts = products.filter((product) => !(product.brand_id && kitKeys.has(kitKey(product.brand_id, product.title))));
 
-  const selected = products.find((product) => product.id === productId) || null;
-  const selectedKey = selected?.brand_id ? kitKey(selected.brand_id, selected.title) : '';
-  const selectedPhotos = selected ? productPhotos(selected) : [];
+  const known = new Map([...products, ...pickedRows].map((row) => [row.id, row]));
+  const selected = productIds.map((id) => known.get(id)).filter(Boolean);
+  const selectedByKey = new Map(
+    selected.filter((row) => row.brand_id).map((row) => [kitKey(row.brand_id, row.title), row.id])
+  );
 
   const imported = async (payload, kind) => {
     setBusy(kind);
@@ -78,7 +109,7 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
       if (!out?.product) throw new Error(out?.error || 'That product could not be read.');
       if (out.product.brief_status === 'failed') throw new Error(out.error || 'That link did not load.');
       await queryClient.invalidateQueries({ queryKey: ['studio-products'] });
-      onProduct(out.product.id);
+      add(out.product.id);
       setUrl('');
     } catch (err) {
       setError(errorMessage(err, 'That product could not be read.'));
@@ -184,13 +215,15 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
             {(kit?.products || []).map((item, index) => {
               const key = kitKey(kit.id, item.name || 'Product');
               const photos = productPhotos(item);
-              const on = key === selectedKey;
+              const pickedId = selectedByKey.get(key);
+              const on = Boolean(pickedId);
               return (
                 <button
                   key={`${key}-${index}`}
                   type="button"
+                  aria-pressed={on}
                   disabled={Boolean(busy)}
-                  onClick={() => (on ? onProduct('') : pickKitProduct(kit, item, key))}
+                  onClick={() => (on ? remove(pickedId) : pickKitProduct(kit, item, key))}
                   className={`group relative overflow-hidden rounded-card border text-left transition-all disabled:cursor-wait ${
                     on ? 'studio-ring border-transparent' : 'border-white/10 hover:border-white/30'
                   }`}
@@ -239,14 +272,15 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
       ) : ownProducts.length ? (
         <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 lg:grid-cols-6">
           {ownProducts.map((product) => {
-            const on = product.id === productId;
+            const on = productIds.includes(product.id);
             const photos = productPhotos(product);
             const image = photos[0];
             return (
               <button
                 key={product.id}
                 type="button"
-                onClick={() => onProduct(on ? '' : product.id)}
+                aria-pressed={on}
+                onClick={() => toggle(product.id)}
                 className={`group relative overflow-hidden rounded-card border text-left transition-all ${
                   on ? 'studio-ring border-transparent' : 'border-white/10 hover:border-white/30'
                 }`}
@@ -281,24 +315,51 @@ export default function ProductPicker({ productId, onProduct, onBrand, suggested
         </p>
       )}
 
-      {selectedPhotos.length ? (
-        <div className="rounded-card border border-white/10 bg-white/[0.02] p-3">
+      {selected.length ? (
+        <div className="space-y-3 rounded-card border border-white/10 bg-white/[0.02] p-3">
           <p className="t-caption text-ink-muted">
-            {selected.title || 'This product'} · {selectedPhotos.length} {selectedPhotos.length === 1 ? 'photo' : 'photos'}
+            {selected.length === 1
+              ? 'Every ad sells this product, and shows no other.'
+              : `Selling ${selected.length} products. Each ad sells exactly one of them and shows no other.`}
           </p>
-          <div className="no-scrollbar mt-2 flex gap-2 overflow-x-auto">
-            {selectedPhotos.map((photo, index) => (
-              <a
-                key={photo}
-                href={photo}
-                target="_blank"
-                rel="noreferrer"
-                className="relative h-20 w-20 shrink-0 overflow-hidden rounded-[10px] border border-white/10 bg-white/[0.04]"
-              >
-                <img src={photo} alt={`Photo ${index + 1}`} loading="lazy" className="h-full w-full object-cover" />
-              </a>
-            ))}
-          </div>
+          {selected.map((product) => {
+            const photos = productPhotos(product);
+            return (
+              <div key={product.id}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate t-label text-ink">
+                    {product.title || 'Product'}
+                    <span className="t-caption text-ink-muted">
+                      {' '}· {photos.length ? `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}` : 'no photo — drawn from its description'}
+                    </span>
+                  </p>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${product.title || 'product'}`}
+                    onClick={() => remove(product.id)}
+                    className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-white/10 hover:text-ink"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+                {photos.length ? (
+                  <div className="no-scrollbar mt-2 flex gap-2 overflow-x-auto">
+                    {photos.map((photo, index) => (
+                      <a
+                        key={photo}
+                        href={photo}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="relative h-16 w-16 shrink-0 overflow-hidden rounded-[10px] border border-white/10 bg-white/[0.04]"
+                      >
+                        <img src={photo} alt={`${product.title || 'Product'} photo ${index + 1}`} loading="lazy" className="h-full w-full object-cover" />
+                      </a>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>

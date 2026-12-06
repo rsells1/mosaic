@@ -22,6 +22,7 @@ import { storeBlob } from './fal.ts';
 import { VOICES, voiceFor } from './render.ts';
 import { ASPECT_SPECS, DIRECTIONS, IMAGE_MODELS, VIDEO_MODELS } from './studioModels.ts';
 import { kitColours, kitFonts, kitLogos } from './brandKit.ts';
+import { reviewLock } from './studioProducts.ts';
 
 const MODEL = 'claude-opus-5-5';
 const AGENT_NAME = 'Mosaic Ad Director';
@@ -118,6 +119,14 @@ These are the models the studio trusts, with what each is good at. You may use a
 ${benchSheet()}
 Voices: ElevenLabs on fal (\`fal-ai/elevenlabs/tts/eleven-v4-turbo\`, input {text, voice}); the voice names it takes: ${VOICES.join(', ')}.
 Word timings for captions: run a speech-to-text model with word timestamps on your voice track (for example \`fal-ai/whisper\` with chunk_level "word"), or caption by hand from the script and the measured line lengths.
+
+# The product is fixed
+Each ad sells exactly the one product named in its brief, and that product is the only one that appears anywhere in it — every frame, every shot, the end card.
+- It is the product in the product photos under /mnt/session/uploads/ (product-1, product-2 …): that exact object, never a similar-looking one, never another colour, flavour, size, pack or variant of it, and no extra copies unless the brief asks for them.
+- Nothing else is sold, shown or named: not the brand's other products, not a competitor's, and not a product a model made up. Props and set dressing stay plain and unbranded.
+- The brand imagery under /mnt/session/uploads/brand/ is a reference for the look only. The products in it are NOT this ad's product: never copy them into a frame or pass that imagery to a model in a way that brings its products along.
+- When the brief names other products of the same campaign, those belong to other ads: keep them out of this one.
+- When you look at a frame or a take, a wrong or extra product is a defect like a misspelt label: redraw or retake it.
 
 # The brand kit is law
 Every ad is built from the client's brand kit, given in the brief with its files under /mnt/session/uploads/brand/. Off-brand work is wrong work, however good it looks.
@@ -361,7 +370,8 @@ function briefFor(group, ctx, refs) {
   text += line(group.length === 1 ? 'fal budget for this ad' : 'fal budget for the whole set', `about $${falBudget}`);
   text += group.map((creative, index) => adSection(creative, index, group.length)).join('');
 
-  text += `\n# The product\n`;
+  text += `\n# The product (the only product in ${group.length === 1 ? 'this ad' : 'these ads'})\n`;
+  text += `${reviewLock(product, ctx.otherProducts)}\n`;
   text += line('Name', product.title);
   text += line('Price', pb.price);
   text += line('Description', String(product.description || '').slice(0, 900));
@@ -382,7 +392,9 @@ function briefFor(group, ctx, refs) {
   text += `- Logo files:\n${
     mounted('logo').length ? mounted('logo').map((ref) => `  - ${ref.mount} — ${ref.label}\n`).join('') : '  - (none could be loaded — leave a note)\n'
   }`;
-  if (mounted('style').length) text += `- Brand imagery to match the look of:\n${mounted('style').map((ref) => `  - ${ref.mount}\n`).join('')}`;
+  if (mounted('style').length) {
+    text += `- Brand imagery to match the look of (the look only — never show the products in it):\n${mounted('style').map((ref) => `  - ${ref.mount}\n`).join('')}`;
+  }
 
   if (creator) {
     text += `\n# The creator (the same person in every shot)\n`;
@@ -408,7 +420,7 @@ function briefFor(group, ctx, refs) {
   return text;
 }
 
-function rubricFor(group, brand) {
+function rubricFor(group, brand, product = null, others = []) {
   const lead = group[0];
   const video = lead.kind === 'video';
   const many = group.length > 1;
@@ -451,6 +463,9 @@ function rubricFor(group, brand) {
 
   const common = [
     `The product shown matches the reference product photo: same shape, colour, label design and printed text. No invented variant, no melted or misspelt label.`,
+    `${product?.title ? `${product.title} is` : 'The ad\'s product is'} the only product that appears ${many ? 'in any ad' : 'in the ad'} — in every frame, shot and the end card. No other product, no product from the brand imagery, no competitor's product, no different colour, flavour, size or pack${
+      (others || []).length ? `, and none of the campaign's other products (${others.map((other) => other.title || 'another product').join(', ')})` : ''
+    }.`,
     `Every word visible in ${many ? 'any ad' : 'the ad'} is spelt correctly and reads cleanly; there is no garbled or nonsense text anywhere (signs, packaging, captions).`,
     `People look real and whole: natural hands with the right number of fingers, eyes, teeth and limbs; the product is held or placed believably, at a believable scale.`,
     `${many ? 'Every ad follows' : 'The ad follows'} the brief's concept and creative direction and would make sense to a viewer seeing it once with the sound off.`,
@@ -544,7 +559,9 @@ function refsWanted(creative, ctx) {
   (Array.isArray(brand.images) ? brand.images : [])
     .filter((image) => image?.url)
     .slice(0, 4)
-    .forEach((image, i) => wanted.push({ url: image.url, name: `brand/style-${i + 1}`, brand: 'style', label: 'brand imagery' }));
+    .forEach((image, i) =>
+      wanted.push({ url: image.url, name: `brand/style-${i + 1}`, brand: 'style', label: 'brand imagery — for the look only; any product in it is not this ad\'s product' })
+    );
   if (creative.render?.from_still && creative.image_url) wanted.push({ url: creative.image_url, name: 'approved-still', label: 'the approved still to animate' });
   const parent = creative.render?.reframe_from;
   if (parent) wanted.push({ url: parent, name: 'original-ad', label: 'the original ad to resize' });
@@ -573,7 +590,7 @@ async function mountRefs(creative, ctx) {
 // look, and (for new sizes) the same original. Animating a still stays solo.
 export function setKey(creative) {
   if (creative.render?.from_still) return `solo:${creative.id}`;
-  return [creative.kind, creative.concept_index ?? '', creative.creator_id || '', creative.direction || '', creative.render?.resize_of || ''].join('|');
+  return [creative.kind, creative.product_id || '', creative.concept_index ?? '', creative.creator_id || '', creative.direction || '', creative.render?.resize_of || ''].join('|');
 }
 
 // --- Starting, following and collecting a session ----------------------------------
@@ -630,7 +647,7 @@ export async function startAgent(group, ctx) {
       {
         type: 'user.define_outcome',
         description: outcomeDescription(group, brief),
-        rubric: { type: 'text', content: rubricFor(group, ctx.brand) },
+        rubric: { type: 'text', content: rubricFor(group, ctx.brand, ctx.product, ctx.otherProducts) },
         max_iterations: tier.rounds,
       },
     ],

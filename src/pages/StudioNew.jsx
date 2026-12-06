@@ -169,7 +169,7 @@ export default function StudioNew() {
     briefText: '',
     briefFiles: [],
     brief: null,
-    productId: '',
+    productIds: [],
     brandId: '',
     images: 24,
     videos: 12,
@@ -241,7 +241,8 @@ export default function StudioNew() {
         brief_text: state.briefText,
         brief_files: state.briefFiles.map((file) => file.url),
         brief: state.brief || {},
-        product_id: state.productId,
+        product_id: state.productIds[0] || '',
+        product_ids: state.productIds,
         brand_id: state.brandId,
         image_count: state.images,
         video_count: state.videos,
@@ -312,13 +313,13 @@ export default function StudioNew() {
               <SectionHead
                 number="02"
                 title="What we're selling"
-                hint="The real product photo is kept pixel-faithful in every frame."
+                hint="Pick one product or several. Each ad sells exactly one of them, true to its real photos, and no other product ever appears."
               />
               <div className="mt-6">
                 <ProductPicker
-                  productId={state.productId}
-                  onProduct={(productId) => set({ productId })}
-                  onBrand={setBrand}
+                  productIds={state.productIds}
+                  onProducts={(productIds) => set({ productIds })}
+                  onBrand={(brandId) => setState((prev) => (prev.brandId ? prev : { ...prev, brandId }))}
                   suggestedUrl={state.brief?.product_url || ''}
                 />
               </div>
@@ -334,7 +335,7 @@ export default function StudioNew() {
                 <BrandKitPicker
                   brandId={state.brandId}
                   onBrand={setBrand}
-                  productBrandId={products.find((product) => product.id === state.productId)?.brand_id || ''}
+                  productBrandId={products.find((product) => product.id === state.productIds[0])?.brand_id || ''}
                 />
               </div>
             </Section>

@@ -10,6 +10,7 @@ const VERDICT = {
 };
 
 const LIVE = {
+  still_review: 'Checking the product',
   frame_review: 'Looking at the frame',
   film_review: 'Watching the take',
   board: 'Writing the storyboard',
@@ -17,7 +18,7 @@ const LIVE = {
   clip_review: 'Watching the dailies',
 };
 
-const STEP = { frame: 'Frame', film: 'Take', board: 'Storyboard', board_review: 'Board check', clip_review: 'Dailies' };
+const STEP = { still: 'Product check', frame: 'Frame', film: 'Take', board: 'Storyboard', board_review: 'Board check', clip_review: 'Dailies' };
 
 // What the director saw at each step: frame reviews, takes, verdicts and the
 // prompt the video model was actually given.
@@ -49,7 +50,7 @@ export default function DirectorReview({ creative, catalog }) {
           return (
             <li key={`${entry.at}-${index}`} className="flex gap-3">
               <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white/[0.06] text-ink-muted">
-                {['frame', 'board', 'board_review'].includes(entry.stage) ? <Eye size={12} /> : <RotateCw size={12} />}
+                {['still', 'frame', 'board', 'board_review'].includes(entry.stage) ? <Eye size={12} /> : <RotateCw size={12} />}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">

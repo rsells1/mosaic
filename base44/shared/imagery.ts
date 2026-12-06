@@ -67,7 +67,7 @@ export function ugcFramePrompt({
       ? `An earlier attempt at this photo was rejected: ${fixes.join('; ')}. This photo has to be free of all of that.`
       : '',
     'Photorealistic, phone camera look, natural colour, light grain.',
-    'Exactly one person in the frame, standing alone, holding only the product. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen. On the product only the printing that belongs to its packaging: no promotional stickers, badges, price tags, sale flashes or added packaging text.',
+    'Exactly one person in the frame, standing alone, holding only the product — no other product, package or branded item anywhere in the frame, and never a different colour, flavour or version of it. No phone, no phone case, no selfie stick, no mirror, no reflection, no second person, no duplicated face, no extra hands, nothing crossing the bottom corners. No on-screen text, no captions, no watermarks, no extra logos, no collage, no split screen. On the product only the printing that belongs to its packaging: no promotional stickers, badges, price tags, sale flashes or added packaging text.',
   ]
     .filter(Boolean)
     .join(' ');

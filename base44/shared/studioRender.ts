@@ -30,8 +30,10 @@ import {
   reviewEntry,
   reviewFilm,
   reviewFrame,
+  reviewStill,
 } from './studioVideo.ts';
 import { getBalance } from './credits.ts';
+import { campaignProductIds, loadProducts, productPhotos, withProduct } from './studioProducts.ts';
 import { DIRECTOR_STAGES, advanceFilm } from './studioFilm.ts';
 import { GROUP_MAX, MAX_AGENT_SESSIONS, agentReady, followAgent, setKey, startAgent, stopAgent } from './studioAgent.ts';
 
@@ -258,6 +260,18 @@ async function finishStage(creative, ctx, polled) {
   if (render.stage === 'keyframe') {
     const stored = await storeFile(ctx.client, polled.url, `${creative.id}-frame-${Date.now()}`, 'png');
     const next = { ...creative, image_url: stored, cost_usd: cost, used_models: used };
+    if (creative.kind !== 'video' && productPhotos(ctx.product).length) {
+      // A still with a real product is checked before it ships: the right
+      // product, and no other.
+      return {
+        status: 'keyframe',
+        stage_label: 'Checking the product',
+        image_url: stored,
+        cost_usd: cost,
+        used_models: used,
+        render: { ...render, stage: 'still_review', req: null, frame_takes: (Number(render.frame_takes) || 0) + 1 },
+      };
+    }
     if (creative.kind !== 'video') {
       return {
         status: 'ready',
@@ -374,6 +388,49 @@ async function directFrame(creative, ctx) {
   };
 }
 
+function shipStill(creative, render, review) {
+  return {
+    status: 'ready',
+    stage_label: 'Ready',
+    error_message: '',
+    ...(review ? { review } : {}),
+    render: { cycle: render.cycle, done_at: Date.now(), ...keep(render) },
+  };
+}
+
+// A still ad's product check: ship it, or redraw it with a prompt that fixes
+// the product. A check that does not come back ships the still as it is.
+async function checkStill(creative, ctx) {
+  const render = { ...(creative.render || {}) };
+  let result;
+  try {
+    result = await reviewStill(ctx.client, creative, ctx);
+  } catch {
+    ctx.notes.push(`${creative.title}: the product check did not come back — shipped as drawn`);
+    return shipStill(creative, render);
+  }
+  const take = Number(render.frame_takes) || 1;
+  const review = [...reviewsOf(creative), reviewEntry('still', take, result)].slice(-12);
+
+  if (result.verdict === 'reshoot' && (await reserveExtra(ctx, creative, `frame${take + 1}`))) {
+    ctx.notes.push(`${creative.title}: redrawn (${result.score}/10) — ${result.issues[0] || result.note}`);
+    const redraw = {
+      ...creative,
+      image_prompt: result.frame_prompt,
+      review,
+      render: { ...render, prev_frame: creative.image_url, tried: [] },
+    };
+    const started = await startStage(redraw, ctx, 'keyframe', creative.image_model);
+    if (started.status !== 'failed') {
+      return { image_prompt: result.frame_prompt, review, ...started, stage_label: 'Redrawing the product' };
+    }
+  }
+  if (result.issues.length && take >= MAX_FRAME_TAKES) {
+    ctx.notes.push(`${creative.title}: shipped after ${take} takes — ${result.issues[0]}`);
+  }
+  return shipStill(creative, render, review);
+}
+
 // Step 5: watch the take, ship it or film it once more.
 async function directFilm(creative, ctx) {
   const render = { ...(creative.render || {}) };
@@ -423,6 +480,10 @@ function fallBack(creative, patch) {
   if (render.prev_video && creative.kind === 'video') {
     return { ...shipFilm({ ...creative, video_url: render.prev_video }, render), error_message: '' };
   }
+  if (render.prev_frame && render.stage === 'keyframe' && creative.kind !== 'video') {
+    // A redraw that would not render: the still it replaced ships.
+    return { ...shipStill(creative, render), image_url: render.prev_frame };
+  }
   if (render.prev_frame && render.stage === 'keyframe') {
     return {
       status: 'keyframe',
@@ -464,7 +525,9 @@ async function retryStage(creative, ctx, error) {
 
 // Moves one ad as far as it can go this tick. Returns the fields to save, or
 // null when nothing changed.
-export async function advanceCreative(creative, ctx) {
+export async function advanceCreative(creative, shared) {
+  // Every stage of this ad sees its own product, and only that one.
+  const ctx = withProduct(shared, creative);
   const patch = await advance(creative, ctx);
   const kept = fallBack(creative, patch);
   if (kept !== patch) {
@@ -561,6 +624,7 @@ async function advance(creative, ctx) {
     return startStage(creative, ctx, 'keyframe', creative.image_model);
   }
 
+  if (render.stage === 'still_review') return mayReview(ctx) ? checkStill(creative, ctx) : null;
   if (render.stage === 'frame_review') return mayReview(ctx) ? directFrame(creative, ctx) : null;
   if (render.stage === 'film_review') return mayReview(ctx) ? directFilm(creative, ctx) : null;
 
@@ -588,7 +652,8 @@ async function advance(creative, ctx) {
 const REVIEWS_PER_TICK = 6;
 
 export async function tickCampaign({ client, db, campaign, deadline, labels, unlimited = false }) {
-  const product = campaign.product_id ? await db.Product.get(campaign.product_id).catch(() => null) : null;
+  const products = await loadProducts(db, campaignProductIds(campaign));
+  const product = products[0] || null;
   const brand = campaign.brand_id ? await db.Brand.get(campaign.brand_id).catch(() => null) : null;
 
   const all = listOf(await db.AdCreative.filter({ campaign_id: campaign.id }, { sort: 'slot', limit: 500 }));
@@ -600,6 +665,7 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
   const ctx = {
     client,
     product,
+    products,
     brand,
     creators: new Map(creatorRows.map((row) => [row.id, row])),
     label: (key) => labels[key] || key || 'the bench',
@@ -623,7 +689,7 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
   const waiting = all.filter((row) => row.status === 'queued');
   const room = Math.max(0, MAX_IN_FLIGHT - inFlight.length);
   // Ads waiting on the director go first, while the tick has time for them.
-  const reviewing = (row) => ['frame_review', 'film_review', ...DIRECTOR_STAGES].includes(row.render?.stage);
+  const reviewing = (row) => ['still_review', 'frame_review', 'film_review', ...DIRECTOR_STAGES].includes(row.render?.stage);
   const work = [...inFlight.filter(reviewing), ...inFlight.filter((row) => !reviewing(row)), ...waiting.slice(0, room)];
 
   const changed = new Map();

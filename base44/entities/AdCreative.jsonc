@@ -24,6 +24,11 @@
       "default": "image",
       "title": "Kind"
     },
+    "product_id": {
+      "type": "string",
+      "title": "Product",
+      "description": "The one product this ad sells, from its campaign's products"
+    },
     "concept_index": {
       "type": "number",
       "title": "Concept"

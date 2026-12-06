@@ -12,6 +12,7 @@ import { ASPECTS, PLATFORMS, creativeCost, modelLabels, pickVideoModel, videoFit
 import { logLine, queueCreatives } from '../../shared/studioRender.ts';
 import { isUnlimited } from '../../shared/credits.ts';
 import { agentReady } from '../../shared/studioAgent.ts';
+import { campaignProductIds, loadProducts } from '../../shared/studioProducts.ts';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.items || []);
 const REMIX_SLOT = 1000;
@@ -54,13 +55,14 @@ export default async function (req) {
       return Response.json({ error: 'Campaign not found.' }, { status: 404 });
     }
 
-    const product = campaign.product_id ? await db.Product.get(campaign.product_id).catch(() => null) : null;
+    const products = await loadProducts(db, campaignProductIds(campaign));
+    const product = products[0] || null;
     const brand = campaign.brand_id ? await db.Brand.get(campaign.brand_id).catch(() => null) : null;
     const creatorIds = Array.isArray(campaign.creator_ids) ? campaign.creator_ids : [];
     const creators = creatorIds.length
       ? listOf(await db.Creator.filter({ id: { $in: creatorIds } }, { limit: 8 }))
       : [];
-    const ctx = { campaign, product, brand, creators };
+    const ctx = { campaign, product, products, brand, creators };
 
     // --- Remix: variations of one ad, or an animation of a still -------------
     if (data.remix_of) {
@@ -99,6 +101,7 @@ export default async function (req) {
             campaign_id: campaign.id,
             slot: -1,
             parent_id: parent.id,
+            product_id: parent.product_id || '',
             kind: parent.kind,
             concept_index: parent.concept_index,
             concept_name: parent.concept_name,
@@ -150,6 +153,8 @@ export default async function (req) {
         aspect: parent.aspect_ratio,
         platform: parent.platform,
         concept_index: Number(parent.concept_index) || 0,
+        // A variation sells what its parent sells.
+        product_id: parent.product_id || '',
       }));
 
       let ads = [];
