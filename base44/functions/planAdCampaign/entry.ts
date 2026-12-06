@@ -69,7 +69,10 @@ export default async function (req) {
 
     const productId = String(data.product_id || '');
     const product = productId ? await db.Product.get(productId).catch(() => null) : null;
-    if (productId && (!product || product.created_by_id !== user.id)) {
+    // Products imported before the fix were saved by the server rather than the
+    // user, so those are accepted too.
+    const owner = String(product?.created_by_id || '');
+    if (productId && (!product || (owner !== user.id && !owner.startsWith('service_')))) {
       return Response.json({ error: 'That product is not available.' }, { status: 404 });
     }
 

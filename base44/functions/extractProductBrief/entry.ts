@@ -76,8 +76,12 @@ export default async function (req) {
   try {
     const base44 = createClientFromRequest(req);
     const db = base44.asServiceRole.entities;
+    const user = await base44.auth.me().catch(() => null);
+    if (!user) return Response.json({ error: 'Sign in to add a product.' }, { status: 401 });
 
-    const product = await db.Product.create({
+    // Created as the signed-in user so the product is theirs: campaigns and
+    // projects only accept products their owner created.
+    const product = await base44.entities.Product.create({
       source_url: url,
       images: uploaded,
       description,
