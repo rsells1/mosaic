@@ -79,7 +79,9 @@ export default async function (req) {
 
     const brandId = String(data.brand_id || product?.brand_id || '');
     const brand = brandId ? await db.Brand.get(brandId).catch(() => null) : null;
-    const ownBrand = brand && brand.created_by_id === user.id ? brand : null;
+    // Kits saved by the server (a website scan) count as the user's, like products.
+    const brandOwner = String(brand?.created_by_id || '');
+    const ownBrand = brand && (brandOwner === user.id || brandOwner.startsWith('service_')) ? brand : null;
 
     // Every ad is built from a brand kit: its logo, colours and typefaces.
     if (!ownBrand) {
