@@ -131,6 +131,16 @@ export default async function (req) {
         } catch (e) { out.push({ name, ms: Date.now() - t, error: String(e && e.message || e) }); }
       };
       const host = data.probe;
+      if (data.scan) {
+        const trace = [];
+        const real = globalThis.fetch;
+        globalThis.fetch = async (u, init) => { const t = Date.now(); try { const r = await real(u, init); trace.push([Date.now() - t, r.status, String(u).slice(0, 110)]); return r; } catch (e) { trace.push([Date.now() - t, "ERR " + String(e && e.message || e).slice(0, 80), String(u).slice(0, 110)]); throw e; } };
+        const t0 = Date.now();
+        let result = null; let err = "";
+        try { result = await scanArchived(safeUrl(host), {}); } catch (e) { err = String(e && e.message || e); }
+        globalThis.fetch = real;
+        return Response.json({ ms: Date.now() - t0, err, ok: !!result, logos: result?.logos?.length, palette: result?.palette?.length, count: trace.length, trace });
+      }
       await step("wayback-available", "https://archive.org/wayback/available?url=" + encodeURIComponent(host));
       const snap = JSON.parse(out[0].head ? (await (await fetch("https://archive.org/wayback/available?url=" + encodeURIComponent(host))).text()) : "{}")?.archived_snapshots?.closest;
       if (snap?.timestamp) await step("wayback-page", "https://web.archive.org/web/" + snap.timestamp + "id_/" + host);
