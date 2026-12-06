@@ -1,14 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Brain, Clapperboard, Coins, Loader2, Rocket, Zap } from 'lucide-react';
-import { errorMessage, invoke } from '@/lib/api';
-import { estimateCredits, fetchCatalog, modelLabel } from '@/lib/studio';
+import { errorMessage, fetchBrands, invoke, listOf } from '@/lib/api';
+import { base44 } from '@/api/base44Client';
+import { brandKitGaps, estimateCredits, fetchCatalog, modelLabel } from '@/lib/studio';
 import { useAccount } from '@/hooks/useAccount';
 import StudioStage from '@/components/studio/StudioStage';
 import SectionHead from '@/components/studio/SectionHead';
 import BriefDrop from '@/components/studio/BriefDrop';
 import ProductPicker from '@/components/studio/ProductPicker';
+import BrandKitPicker from '@/components/studio/BrandKitPicker';
 import VolumeControl from '@/components/studio/VolumeControl';
 import FormatPicker from '@/components/studio/FormatPicker';
 import DirectionGrid from '@/components/studio/DirectionGrid';
@@ -20,7 +22,7 @@ function Section({ children }) {
   return <section className="border-t border-white/[0.06] px-5 py-8 md:px-8 md:py-10">{children}</section>;
 }
 
-function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, onSubmit }) {
+function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, blocked, onSubmit }) {
   const total = form.images + form.videos;
   const short = !unlimited && typeof balance === 'number' && credits > balance;
   return (
@@ -135,11 +137,12 @@ function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, on
 
       <div className="mt-5">
         <ErrorLine text={error} />
+        {blocked && !error ? <p className="t-caption text-coral">{blocked}</p> : null}
       </div>
 
       <button
         type="button"
-        disabled={busy || total < 1}
+        disabled={busy || total < 1 || Boolean(blocked)}
         onClick={onSubmit}
         className="studio-cta mt-4 inline-flex h-12 w-full items-center justify-center gap-2 rounded-btn t-label text-white disabled:opacity-40"
       >
@@ -184,6 +187,19 @@ export default function StudioNew() {
   const [error, setError] = useState('');
 
   const set = (patch) => setState((prev) => ({ ...prev, ...patch }));
+  const setBrand = useCallback((brandId) => setState((prev) => ({ ...prev, brandId })), []);
+
+  // The same lists the pickers show: the product's own kit is picked for it, and
+  // a batch cannot start without a complete kit.
+  const { data: products = [] } = useQuery({
+    queryKey: ['studio-products'],
+    queryFn: async () =>
+      listOf(await base44.entities.Product.filter({ brief_status: 'ready' }, { sort: '-created_date', limit: 24 })),
+  });
+  const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: fetchBrands });
+  const kit = brands.find((brand) => brand.id === state.brandId);
+  const kitGaps = kit ? brandKitGaps(kit) : [];
+  const blocked = !kit ? 'Pick a brand kit to build from.' : kitGaps.length ? `${kit.name || 'The kit'} needs ${kitGaps.join(', ')}.` : '';
   const form = { ...state, set };
 
   const credits = useMemo(
@@ -300,15 +316,28 @@ export default function StudioNew() {
                 <ProductPicker
                   productId={state.productId}
                   onProduct={(productId) => set({ productId })}
-                  brandId={state.brandId}
-                  onBrand={(brandId) => set({ brandId })}
                   suggestedUrl={state.brief?.product_url || ''}
                 />
               </div>
             </Section>
 
             <Section>
-              <SectionHead number="03" title="Volume" hint="How many ads this batch. Up to 200 at once." />
+              <SectionHead
+                number="03"
+                title="Brand kit"
+                hint="Required. Every ad uses your logo, fonts and colours — and is graded on-brand before it ships."
+              />
+              <div className="mt-6">
+                <BrandKitPicker
+                  brandId={state.brandId}
+                  onBrand={setBrand}
+                  productBrandId={products.find((product) => product.id === state.productId)?.brand_id || ''}
+                />
+              </div>
+            </Section>
+
+            <Section>
+              <SectionHead number="04" title="Volume" hint="How many ads this batch. Up to 200 at once." />
               <div className="mt-6">
                 <VolumeControl
                   images={state.images}
@@ -320,7 +349,7 @@ export default function StudioNew() {
             </Section>
 
             <Section>
-              <SectionHead number="04" title="Formats & placements" />
+              <SectionHead number="05" title="Formats & placements" />
               <div className="mt-6">
                 <FormatPicker
                   catalog={catalog}
@@ -336,7 +365,7 @@ export default function StudioNew() {
 
             <Section>
               <SectionHead
-                number="05"
+                number="06"
                 title="Creative direction"
                 hint="Pick the styles to explore, or let Opus choose. Add creators to cast real faces."
               />
@@ -382,7 +411,7 @@ export default function StudioNew() {
             </Section>
 
             <Section>
-              <SectionHead number="06" title="The model bench" hint="The leading image and video models on fal." />
+              <SectionHead number="07" title="The model bench" hint="The leading image and video models on fal." />
               <div className="mt-6">
                 <ModelBench
                   catalog={catalog}
@@ -408,6 +437,7 @@ export default function StudioNew() {
                 unlimited={account?.unlimited}
                 busy={busy}
                 error={error}
+                blocked={blocked}
                 onSubmit={submit}
               />
             </div>

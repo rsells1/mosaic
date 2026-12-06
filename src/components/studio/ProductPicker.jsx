@@ -2,12 +2,12 @@ import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ImagePlus, Link2, Loader2, Package } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
-import { errorMessage, fetchBrands, invoke, listOf } from '@/lib/api';
+import { errorMessage, invoke, listOf } from '@/lib/api';
 import ErrorLine from '@/components/create/ErrorLine';
 
 // The product the batch sells: one already in Mosaic, a product page to read,
 // or photos to read. The real pack shot is what every image model keeps.
-export default function ProductPicker({ productId, onProduct, brandId, onBrand, suggestedUrl }) {
+export default function ProductPicker({ productId, onProduct, suggestedUrl }) {
   const queryClient = useQueryClient();
   const fileInput = useRef(null);
   const [url, setUrl] = useState('');
@@ -24,7 +24,6 @@ export default function ProductPicker({ productId, onProduct, brandId, onBrand, 
         )
       ),
   });
-  const { data: brands = [] } = useQuery({ queryKey: ['brands'], queryFn: fetchBrands });
 
   const imported = async (payload, kind) => {
     setBusy(kind);
@@ -159,24 +158,6 @@ export default function ProductPicker({ productId, onProduct, brandId, onBrand, 
         </p>
       )}
 
-      {brands.length ? (
-        <label className="flex flex-wrap items-center gap-3">
-          <span className="t-label text-ink">Brand kit</span>
-          <select
-            value={brandId}
-            onChange={(event) => onBrand(event.target.value)}
-            className="h-10 rounded-btn border border-white/10 bg-white/[0.03] px-3 t-body-sm text-ink"
-          >
-            <option value="">From the product</option>
-            {brands.map((brand) => (
-              <option key={brand.id} value={brand.id}>
-                {brand.name}
-              </option>
-            ))}
-          </select>
-          <span className="t-caption text-ink-muted">Palette, type, voice and banned words.</span>
-        </label>
-      ) : null}
     </div>
   );
 }

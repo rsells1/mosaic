@@ -13,6 +13,7 @@ import {
 } from '../../shared/studioDirector.ts';
 import { ASPECTS, DIRECTIONS, PLATFORMS, imageModel, videoModel } from '../../shared/studioModels.ts';
 import { logLine } from '../../shared/studioRender.ts';
+import { kitGaps } from '../../shared/brandKit.ts';
 
 const OBJECTIVES = ['conversions', 'awareness', 'traffic', 'app_installs', 'leads', 'retargeting'];
 const listOf = (res) => (Array.isArray(res) ? res : res?.items || []);
@@ -76,6 +77,21 @@ export default async function (req) {
     const brandId = String(data.brand_id || product?.brand_id || '');
     const brand = brandId ? await db.Brand.get(brandId).catch(() => null) : null;
     const ownBrand = brand && brand.created_by_id === user.id ? brand : null;
+
+    // Every ad is built from a brand kit: its logo, colours and typefaces.
+    if (!ownBrand) {
+      return Response.json(
+        { error: 'Pick a brand kit so every ad uses your logo, colours and fonts.', code: 'brand_required' },
+        { status: 400 }
+      );
+    }
+    const gaps = kitGaps(ownBrand);
+    if (gaps.length) {
+      return Response.json(
+        { error: `The ${ownBrand.name || 'brand'} kit still needs ${gaps.join(', ')}. Add it in Brand kits, then try again.`, code: 'brand_incomplete' },
+        { status: 400 }
+      );
+    }
 
     const brief = normaliseBrief(data.brief || {});
     const briefText = String(data.brief_text || '').slice(0, 20000);

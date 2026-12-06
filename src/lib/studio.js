@@ -248,3 +248,15 @@ export const fileSafe = (value) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 48) || 'ad';
+
+// What a brand kit still needs before ads can be built from it (mirrors
+// base44/shared/brandKit.ts). Empty when the kit is ready.
+export function brandKitGaps(brand) {
+  if (!brand) return ['a brand kit'];
+  const gaps = [];
+  const logos = (brand.logos || []).filter((logo) => logo?.url);
+  if (!logos.length && !brand.logo_url) gaps.push('a logo');
+  if (!(brand.palette || []).some((colour) => /^#?[0-9a-f]{3,8}$/i.test(String(colour?.hex || '').trim()))) gaps.push('brand colours');
+  if (!(brand.font_details || []).some((font) => font?.family) && !(brand.fonts || []).some(Boolean)) gaps.push('brand fonts');
+  return gaps;
+}
