@@ -41,6 +41,9 @@ export default function DirectorDesk({ creative }) {
   const result = RESULT[agent.outcome?.result];
   const round = Number(agent.outcome?.iteration) + 1 || 0;
   const usd = (Number(agent.agent_usd) || 0) + (Number(agent.fal_usd) || 0);
+  const setSize = Number(agent.set_size) || 1;
+  // A finished ad of a set carries its share; while the set is in work the cost is the whole session's.
+  const settled = agent.phase === 'done' && setSize > 1;
 
   return (
     <div className="rounded-card border border-white/10 bg-white/[0.02] p-3">
@@ -64,6 +67,12 @@ export default function DirectorDesk({ creative }) {
         </div>
       </div>
 
+      {setSize > 1 ? (
+        <p className="mt-1 t-caption text-ink-muted">
+          Built in one session with {setSize - 1} other {setSize === 2 ? 'ad' : 'ads'} of this concept
+          {agent.key ? ` · ${agent.key === 'ad-1' ? 'the lead ad' : `derived from the lead (${agent.key})`}` : ''}
+        </p>
+      ) : null}
       {agent.story ? <p className="mt-2 t-body-sm text-ink">{agent.story}</p> : null}
 
       {takes.length ? (
@@ -139,7 +148,7 @@ export default function DirectorDesk({ creative }) {
 
       <div className="mt-3 flex items-center justify-between gap-2 border-t border-white/[0.06] pt-2">
         <span className="t-caption text-ink-muted">
-          {usd ? `$${usd.toFixed(2)} spent` : ''}
+          {usd ? `$${usd.toFixed(2)} ${settled ? 'for this ad' : setSize > 1 ? 'spent so far on the set' : 'spent'}` : ''}
           {agent.active_seconds ? `${usd ? ' · ' : ''}${Math.round(agent.active_seconds / 60)} min of work` : ''}
         </span>
         {agent.trace_url ? (

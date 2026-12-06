@@ -111,8 +111,9 @@ function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, bl
             <span className="block t-label text-ink">Built by the Claude director</span>
             Every ad is made by Claude working with fal in its own studio: it boards the ad, draws each frame from your
             product photo, looks at everything it makes, redraws and retakes what is off, films, voices, cuts and
-            captions in your brand kit — then a second pass grades it against your brief. Draft runs on Haiku, Pro on
-            Sonnet, Cinematic on Opus.
+            captions in your brand kit — then a second pass grades it against your brief. The ads of one concept are
+            built together: the lead ad first, the other sizes and copy derived from its frames, voice and footage, so
+            the set costs far less than building each alone. Draft runs on Haiku, Pro on Sonnet, Cinematic on Opus.
           </span>
         </div>
       ) : form.videos ? (

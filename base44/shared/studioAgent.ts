@@ -9,7 +9,10 @@
 // This runs on Claude Managed Agents: one agent (set up once and kept in step
 // with this file), one cloud environment with ffmpeg and the fal client, one
 // vault holding the fal key (the sandbox only ever sees a placeholder, swapped
-// for the real key on the way out to fal), and one session per ad. The studio's
+// for the real key on the way out to fal), and one session per concept set: the
+// ads of one concept (its other shapes, placements and copy) are built together,
+// the lead ad from scratch and the rest derived from its frames, voice and
+// footage, so the thinking, looking and grading are paid for once. The studio's
 // render tick only starts sessions, reads how they are going and collects the
 // finished files, so the long work never blocks a tick.
 
@@ -41,6 +44,11 @@ const tierOf = (quality) => DIRECTOR_TIERS[quality] || DIRECTOR_TIERS.pro;
 const FAL_BUDGET_USD = { image: 1.5, video: 9 };
 // A session still working after this long is stopped and what it has is used.
 const MAX_MINUTES = { image: 25, video: 70 };
+// How many ads of one concept share a session. Each extra ad adds this share
+// of a lone ad's budget, time and fal spend: it is derived, not built anew.
+export const GROUP_MAX = { image: 4, video: 3 };
+const EXTRA_SHARE = 0.45;
+const scaled = (base, n) => base * (1 + EXTRA_SHARE * Math.max(0, n - 1));
 // How many ads of one campaign the director works on at once.
 export const MAX_AGENT_SESSIONS = 6;
 const MAX_LOG = 40;
@@ -94,7 +102,7 @@ function benchSheet() {
 }
 
 function systemPrompt() {
-  return `You are the creative director and editor of a performance ad studio. You build one finished social ad per session, the way a top creative with a full generative toolkit would: you plan it, make it, look hard at every piece, fix what is off, and only hand over work you would run.
+  return `You are the creative director and editor of a performance ad studio. You build finished social ads — one, or a set of the same concept — per session, the way a top creative with a full generative toolkit would: you plan it, make it, look hard at every piece, fix what is off, and only hand over work you would run.
 
 # Your toolkit
 You work in a Linux sandbox with Python 3, ffmpeg/ffprobe, Pillow and the \`fal_client\` package. fal.ai hosts every image, video, voice and audio model you need.
@@ -134,12 +142,19 @@ Before you deliver, check every frame you ship against these rules and fix anyth
 # How you build a still ad
 Steps 1, 4 and 5 above, with the image generated clean — no words in it, room left for the type. Then compose at the exact delivery size with Pillow: set the headline, any offer and the CTA yourself in the brand's typefaces and palette, and place the real logo file. A layout system that feels like the brand (its type hierarchy, spacing, buttons/shapes in brand colours) beats a generic template. Check: product identical to the photo, every word spelt exactly as briefed and set in the brand font, logo present and untouched, the offer and CTA legible on a phone, nothing important in the platform's unsafe areas.
 
+# A set of ads in one session
+The brief lists the ads of this session as ad-1, ad-2 … — one ad, or up to four of the same concept in different shapes, placements and copy.
+- Build ad-1, the lead, fully and well first: board, frames, voice, footage, cut, checks.
+- Then derive every other ad from the lead's work instead of starting over: the same board, approved frames, person, set, voice and footage. For a new shape, recompose an approved frame with an edit model (extend/outpaint, or redraw with the frame as the reference) rather than inventing a new scene, and cut the new shape from the existing footage where nothing important is lost; re-film only a shot a crop would ruin. For new words, set the new type and — for video — re-voice the new line and recut over the same footage; make new footage only when the new line needs a new picture.
+- When the set mixes shapes, plan the lead's frames with room around the subject so the other shapes can be cut from them.
+- Every ad must still stand on its own: its own exact size, its own briefed words, every brand rule, every check. Look at each delivered ad before you hand it over.
+
 # Delivering
-Write to /mnt/session/outputs/:
-- final.mp4 (video ads: H.264, AAC audio, yuv420p, 30 fps, exactly the delivery size) or final.png (still ads, exactly the delivery size)
-- cover.png — for a video, its strongest frame at the delivery size; for a still, the same as final.png
-- frames/ — your approved key frames (shot-1.png, shot-2.png ...)
-- ad.json — {"headline", "primary_text", "cta", "spoken_line" (the exact words spoken, or ""), "story" (one sentence), "shots": [{"n", "role", "line", "frame_prompt", "motion_prompt", "image_model", "video_model", "seconds"}], "models": [every fal endpoint you used], "fal_usd" (your best estimate of what you spent on fal), "notes" (anything the client should know)}
+Write to /mnt/session/outputs/, for each ad in the brief (ad-1, ad-2 …):
+- ad-N-final.mp4 (a video ad: H.264, AAC audio, yuv420p, 30 fps, exactly its delivery size) or ad-N-final.png (a still ad, exactly its delivery size)
+- ad-N-cover.png — for a video, its strongest frame at its delivery size; for a still, the same as its final
+- ad-N.json — {"headline", "primary_text", "cta", "spoken_line" (the exact words spoken, or ""), "story" (one sentence), "shots": [{"n", "role", "line", "frame_prompt", "motion_prompt", "image_model", "video_model", "seconds"}], "models": [every fal endpoint used for it], "fal_usd" (your best estimate of what this ad cost on fal — split shared work evenly between the ads that use it), "notes" (anything the client should know)}
+And once for the session: frames/ — your approved key frames (shot-1.png, shot-2.png ...).
 Stay inside the fal budget in the brief: redraws and retakes are worth it, but don't spend twice the budget chasing perfection. If you truly cannot make something work, deliver the best honest version and say what is wrong in notes — never pretend.
 
 Keep your messages to the user short: one line when you finish each step (for example "Frames approved: 3 shots, redrew shot 2 — label was misspelt"). Include the fal URL of every frame and take you approve in that line so the client can follow along.`;
@@ -161,7 +176,7 @@ const AGENT_TOOLS = [
 function agentParams() {
   return {
     name: AGENT_NAME,
-    description: 'Builds one finished social ad per session with fal: boards, draws, checks, films, retakes, cuts and captions.',
+    description: 'Builds finished social ads with fal, one concept set per session: boards, draws, checks, films, retakes, cuts and captions.',
     model: { id: MODEL, effort: 'high' },
     system: systemPrompt(),
     tools: AGENT_TOOLS,
@@ -292,33 +307,24 @@ const PLATFORM_ZONES = {
   '16:9': 'Keep titles inside the centre 90%.',
 };
 
-function briefFor(creative, ctx, refs) {
-  const product = ctx.product || {};
-  const brand = ctx.brand || {};
-  const creator = ctx.creators.get(creative.creator_id) || null;
+// The key each ad of a session goes by, in the brief and in its output files.
+const keyOf = (index) => `ad-${index + 1}`;
+
+function adSection(creative, index, total) {
   const spec = ASPECT_SPECS[creative.aspect_ratio] || ASPECT_SPECS['9:16'];
   const [w, h] = spec.size;
-  const direction = DIRECTIONS[creative.direction];
   const video = creative.kind === 'video';
   const seconds = Number(creative.duration_s) || 0;
   const image = IMAGE_MODELS[creative.image_model];
   const clip = VIDEO_MODELS[creative.video_model];
-  const pb = product.brief || {};
-  const colours = kitColours(brand).map((c) => `${c.hex}${c.role ? ` — ${c.role}` : ''}${c.name ? ` (${c.name})` : ''}`);
-  const mounted = (kind) => refs.filter((ref) => ref.brand === kind);
-  const fonts = kitFonts(brand).map((font) => {
-    const file = mounted('font').find((ref) => ref.family === font.family);
-    const weights = Array.isArray(font.weights) && font.weights.length ? `, weights ${font.weights.join('/')}` : '';
-    return `${font.family}${font.role ? ` — ${font.role}` : ''}${weights}${file ? ` — file ${file.mount}` : ' — no file: download from Google Fonts'}`;
-  });
-
-  let text = `# The ad\n`;
+  const key = keyOf(index);
+  const role = total === 1 ? '' : index === 0 ? ' — the lead: build this one first and fully' : ' — derive from the lead';
+  let text = `\n## ${key}${role}\n`;
   text += line('Type', video ? `video ad, about ${seconds || 15} seconds (8–30 s is fine if the story needs it)` : 'still image ad');
   text += line('Delivery size', `${w}×${h} px (${creative.aspect_ratio})`);
   text += line('Platform', creative.platform);
   text += line('Safe zone', PLATFORM_ZONES[creative.aspect_ratio] || PLATFORM_ZONES['4:5']);
-  text += line('Concept', [creative.concept_name, creative.title].filter(Boolean).join(' — '));
-  text += line('Creative direction', direction ? `${direction.label} — ${direction.hint}` : creative.direction);
+  text += line('Working title', creative.title);
   text += line('Headline', creative.headline);
   text += line('Primary text (the post copy, not in the frame)', creative.primary_text);
   text += line('Call to action', creative.cta);
@@ -328,7 +334,32 @@ function briefFor(creative, ctx, refs) {
   if (video) text += line('The planner\'s motion idea', creative.motion_prompt);
   text += line('The planner\'s pick of image model (use another if it will do better)', image ? `${image.label} (${image.edit || image.t2i})` : '');
   if (video) text += line('The planner\'s pick of video model (use another if it will film better)', clip ? `${clip.label} (${clip.i2v})` : '');
-  text += line('fal budget for this ad', `about $${FAL_BUDGET_USD[video ? 'video' : 'image']}`);
+  text += line('Deliver as', `/mnt/session/outputs/${key}-final.${video ? 'mp4' : 'png'}, ${key}-cover.png and ${key}.json`);
+  return text;
+}
+
+function briefFor(group, ctx, refs) {
+  const lead = group[0];
+  const product = ctx.product || {};
+  const brand = ctx.brand || {};
+  const creator = ctx.creators.get(lead.creator_id) || null;
+  const direction = DIRECTIONS[lead.direction];
+  const video = lead.kind === 'video';
+  const pb = product.brief || {};
+  const colours = kitColours(brand).map((c) => `${c.hex}${c.role ? ` — ${c.role}` : ''}${c.name ? ` (${c.name})` : ''}`);
+  const mounted = (kind) => refs.filter((ref) => ref.brand === kind);
+  const fonts = kitFonts(brand).map((font) => {
+    const file = mounted('font').find((ref) => ref.family === font.family);
+    const weights = Array.isArray(font.weights) && font.weights.length ? `, weights ${font.weights.join('/')}` : '';
+    return `${font.family}${font.role ? ` — ${font.role}` : ''}${weights}${file ? ` — file ${file.mount}` : ' — no file: download from Google Fonts'}`;
+  });
+  const falBudget = Math.round(scaled(FAL_BUDGET_USD[video ? 'video' : 'image'], group.length) * 100) / 100;
+
+  let text = group.length === 1 ? `# The ad\n` : `# The set: ${group.length} ${video ? 'video' : 'still'} ads of one concept\n`;
+  text += line('Concept', [lead.concept_name, group.length === 1 ? lead.title : ''].filter(Boolean).join(' — '));
+  text += line('Creative direction', direction ? `${direction.label} — ${direction.hint}` : lead.direction);
+  text += line(group.length === 1 ? 'fal budget for this ad' : 'fal budget for the whole set', `about $${falBudget}`);
+  text += group.map((creative, index) => adSection(creative, index, group.length)).join('');
 
   text += `\n# The product\n`;
   text += line('Name', product.title);
@@ -361,14 +392,14 @@ function briefFor(creative, ctx, refs) {
     text += line('Age range', creator.age_range);
     text += line('Voice', `${voiceFor(creator)}${creator.voice_style ? ` — ${creator.voice_style}` : ''}`);
   } else if (direction?.people) {
-    text += `\n# People\nNo creator was picked: cast one person who fits the audience and keep them identical in every shot.\n`;
+    text += `\n# People\nNo creator was picked: cast one person who fits the audience and keep them identical in every shot${group.length > 1 ? ' of every ad' : ''}.\n`;
   }
 
-  if (creative.render?.from_still) {
+  if (lead.render?.from_still) {
     text += `\n# Start from the approved still\nThis ad animates a still the client already approved (in the references). Keep it as the look and the opening frame.\n`;
   }
-  if (creative.render?.resize_of) {
-    text += `\n# A new size of a finished ad\nThe original is in the references. Rebuild it for ${w}×${h}: same story, words, person and product, recomposed for this shape — not a crop that cuts anything off.\n`;
+  if (lead.render?.resize_of) {
+    text += `\n# New sizes of a finished ad\nThe original is in the references. Rebuild it for each size above: same story, words, person and product, recomposed for each shape — not a crop that cuts anything off.\n`;
   }
 
   text += `\n# References (mounted read-only)\n`;
@@ -377,54 +408,57 @@ function briefFor(creative, ctx, refs) {
   return text;
 }
 
-function rubricFor(creative, brand) {
-  const spec = ASPECT_SPECS[creative.aspect_ratio] || ASPECT_SPECS['9:16'];
-  const [w, h] = spec.size;
-  const video = creative.kind === 'video';
-  const words = [creative.headline, creative.cta, ...(creative.overlay_lines || [])].filter(Boolean);
+function rubricFor(group, brand) {
+  const lead = group[0];
+  const video = lead.kind === 'video';
+  const many = group.length > 1;
+  const each = many ? 'in every ad, ' : '';
 
   const fonts = kitFonts(brand).map((font) => font.family);
   const palette = kitColours(brand).map((colour) => colour.hex);
   const avoid = (Array.isArray(brand?.words_to_avoid) ? brand.words_to_avoid : []).filter(Boolean);
   // Campaigns made before brand kits were required have none to hold to.
   const branded = !brand ? [] : [
-    `On brand — logo: the brand's real logo (see /mnt/session/uploads/brand/) appears${video ? ' at least on the closing end card' : ''}, unaltered (not redrawn, distorted, recoloured or cropped), legible, in the variant that suits its background.`,
-    `On brand — type: every word in the ad is set in the brand typefaces${fonts.length ? ` (${fonts.join(', ')})` : ''}; no system or AI-drawn lettering.`,
-    `On brand — colour: text, captions, buttons, shapes and end cards use the brand palette${palette.length ? ` (${palette.join(', ')})` : ''}, with legible contrast.`,
+    `On brand — logo: ${many ? 'every ad carries ' : ''}the brand's real logo (see /mnt/session/uploads/brand/)${many ? '' : ' appears'}${video ? ' at least on the closing end card' : ''}, unaltered (not redrawn, distorted, recoloured or cropped), legible, in the variant that suits its background.`,
+    `On brand — type: ${each}every word is set in the brand typefaces${fonts.length ? ` (${fonts.join(', ')})` : ''}; no system or AI-drawn lettering.`,
+    `On brand — colour: ${each}text, captions, buttons, shapes and end cards use the brand palette${palette.length ? ` (${palette.join(', ')})` : ''}, with legible contrast.`,
     `On brand — style: the imagery's lighting, grade and styling look like they belong on this brand's own feed and match its tone of voice${
       avoid.length ? `; none of these words appear: ${avoid.map((w) => `"${w}"`).join(', ')}` : ''
     }.`,
   ];
 
-  const common = [
-    `The product shown matches the reference product photo: same shape, colour, label design and printed text. No invented variant, no melted or misspelt label.`,
-    `Every word visible in the ad is spelt correctly and reads cleanly; there is no garbled or nonsense text anywhere (signs, packaging, captions).${
-      words.length ? ` The briefed words appear as written: ${words.map((t) => `"${t}"`).join(', ')} (the CTA may be shortened to fit).` : ''
-    }`,
-    `People look real and whole: natural hands with the right number of fingers, eyes, teeth and limbs; the product is held or placed believably, at a believable scale.`,
-    `The ad follows the brief's concept and creative direction and would make sense to a viewer seeing it once with the sound off.`,
-    `/mnt/session/outputs/ad.json exists, is valid JSON, and its fields describe the delivered ad honestly.`,
-  ];
+  // What each ad must be on its own: its file, its size, its words.
+  const files = group.map((creative, index) => {
+    const [w, h] = (ASPECT_SPECS[creative.aspect_ratio] || ASPECT_SPECS['9:16']).size;
+    const key = keyOf(index);
+    const words = [creative.headline, creative.cta, ...(creative.overlay_lines || [])].filter(Boolean);
+    const file = video
+      ? `/mnt/session/outputs/${key}-final.mp4 exists, plays, is exactly ${w}×${h}, H.264 with an AAC audio track, between 6 and 32 seconds, with no black, frozen or corrupted frames; ${key}-cover.png exists at ${w}×${h}`
+      : `/mnt/session/outputs/${key}-final.png exists and is exactly ${w}×${h}`;
+    const said = video && creative.spoken_line ? `; its voice-over says the scripted message clearly at an easy pace and is not cut off` : '';
+    return `${key}: ${file}${words.length ? `; the briefed words appear spelt as written: ${words.map((t) => `"${t}"`).join(', ')} (the CTA may be shortened to fit)` : ''}${said}; ${key}.json is valid JSON that describes it honestly.`;
+  });
 
   const kind = video
     ? [
-        `/mnt/session/outputs/final.mp4 exists, plays, is exactly ${w}×${h}, H.264 with an AAC audio track, between 6 and 32 seconds, with no black, frozen or corrupted frames.`,
-        `The first 1.5 seconds hook the viewer with something visual and specific, and the last seconds show the call to action on screen.`,
-        `Across all shots the same person (if any) is recognisably the same — face, hair, skin tone, wardrobe — and the product is the same object.`,
+        `${each}the first 1.5 seconds hook the viewer with something visual and specific, and the last seconds show the call to action on screen.`,
+        `Across all shots${many ? ' and ads' : ''} the same person (if any) is recognisably the same — face, hair, skin tone, wardrobe — and the product is the same object.`,
         `Within each shot nothing morphs: the face does not drift, the label does not change, objects do not appear, vanish or merge.`,
         `Shots are in an order that tells one clear story; each shot's action matches what is said over it.`,
-        creative.spoken_line
-          ? `The voice-over is clear, natural, at an easy pace, says the scripted message, and is not cut off at the end.`
-          : `Any audio is clean and not distracting.`,
         `Burned-in captions follow the spoken words in time, are spelt right, readable on a phone, and sit inside the safe zone.`,
-        `/mnt/session/outputs/cover.png exists at ${w}×${h}.`,
       ]
-    : [
-        `/mnt/session/outputs/final.png exists and is exactly ${w}×${h}.`,
-        `The composition reads in under two seconds on a phone: one focal point, the offer/headline legible, nothing key in the unsafe edges.`,
-      ];
+    : [`${each}the composition reads in under two seconds on a phone: one focal point, the offer/headline legible, nothing key in the unsafe edges.`];
 
-  return `# Ad acceptance rubric\nGrade each criterion independently. Open the output files and look at them — for the video, extract and view frames across the whole cut.\n\n${[
+  const common = [
+    `The product shown matches the reference product photo: same shape, colour, label design and printed text. No invented variant, no melted or misspelt label.`,
+    `Every word visible in ${many ? 'any ad' : 'the ad'} is spelt correctly and reads cleanly; there is no garbled or nonsense text anywhere (signs, packaging, captions).`,
+    `People look real and whole: natural hands with the right number of fingers, eyes, teeth and limbs; the product is held or placed believably, at a believable scale.`,
+    `${many ? 'Every ad follows' : 'The ad follows'} the brief's concept and creative direction and would make sense to a viewer seeing it once with the sound off.`,
+    ...(many ? ['Each ad is composed for its own shape: nothing important cut off, stretched or letterboxed.'] : []),
+  ];
+
+  return `# Ad acceptance rubric\nGrade each criterion independently. Open the output files and look at them — for a video, extract and view frames across the whole cut.\n\n${[
+    ...files,
     ...branded,
     ...kind,
     ...common,
@@ -433,9 +467,12 @@ function rubricFor(creative, brand) {
     .join('\n')}\n`;
 }
 
-function outcomeDescription(creative, brief) {
-  const what = creative.kind === 'video' ? 'a finished video ad' : 'a finished still image ad';
-  return `Build ${what} from this brief and deliver it to /mnt/session/outputs/ as your instructions describe.\n\n${brief}`;
+function outcomeDescription(group, brief) {
+  const video = group[0].kind === 'video';
+  const what = group.length === 1
+    ? video ? 'a finished video ad' : 'a finished still image ad'
+    : `${group.length} finished ${video ? 'video' : 'still image'} ads of one concept (the lead first, the rest derived from it)`;
+  return `Build ${what} from this brief and deliver ${group.length === 1 ? 'it' : 'them'} to /mnt/session/outputs/ as your instructions describe.\n\n${brief}`;
 }
 
 // --- References -------------------------------------------------------------------
@@ -530,6 +567,15 @@ async function mountRefs(creative, ctx) {
   return refs;
 }
 
+// --- Sets: the ads of one concept that share a session --------------------------------
+
+// Ads with the same key can be built together: same kind, concept, person and
+// look, and (for new sizes) the same original. Animating a still stays solo.
+export function setKey(creative) {
+  if (creative.render?.from_still) return `solo:${creative.id}`;
+  return [creative.kind, creative.concept_index ?? '', creative.creator_id || '', creative.direction || '', creative.render?.resize_of || ''].join('|');
+}
+
 // --- Starting, following and collecting a session ----------------------------------
 
 function agentState(creative) {
@@ -541,47 +587,91 @@ function withAgent(creative, patch) {
   return { ...render, agent: { ...(render.agent || {}), ...patch } };
 }
 
-export async function startAgent(creative, ctx) {
+// What every ad of a session shows of it: the followers mirror the lead's log,
+// takes and grade, so each ad's panel tells the whole story of the set.
+const SHARED = ['session_id', 'agent_version', 'trace_url', 'model', 'started_at', 'phase', 'log', 'takes', 'outcome', 'agent_usd', 'active_seconds', 'set_size'];
+const shared = (agent) => Object.fromEntries(SHARED.filter((key) => key in agent).map((key) => [key, agent[key]]));
+
+// The other ads of a lead's session that still belong to it (one re-rendered on
+// its own has left the set).
+function followers(lead, agent, ctx) {
+  const members = Array.isArray(agent.members) ? agent.members : [];
+  return members
+    .filter((member) => member.id !== lead.id)
+    .map((member) => ({ member, row: ctx.rows?.get(member.id) }))
+    .filter(({ row }) => row && row.render?.agent?.session_id === agent.session_id && row.render?.agent?.lead_id === lead.id);
+}
+
+function followerPatch(row, agent, fields) {
+  return { id: row.id, patch: { ...fields, render: withAgent(row, { ...shared(agent), lead_id: row.render?.agent?.lead_id, key: row.render?.agent?.key }) } };
+}
+
+// Starts one session for a set of ads of the same concept, shape and kind
+// mixed as the plan laid them out. The first is the lead; the rest follow it.
+export async function startAgent(group, ctx) {
+  const lead = group[0];
   const director = await ensureDirector();
-  const refs = await mountRefs(creative, ctx);
-  const video = creative.kind === 'video';
+  const refs = await mountRefs(lead, ctx);
+  const video = lead.kind === 'video';
+  const kind = video ? 'video' : 'image';
   const tier = tierOf(ctx.quality);
-  const brief = briefFor(creative, ctx, refs);
+  const brief = briefFor(group, ctx, refs);
+  const n = group.length;
 
   const session = await anthropic().beta.sessions.create({
     agent: { type: 'agent_with_overrides', id: director.agentId, model: { id: tier.model, effort: tier.effort } },
     environment_id: director.environmentId,
     vault_ids: [director.vaultId],
-    title: `${creative.title || 'Ad'} · ${creative.aspect_ratio}`.slice(0, 120),
-    metadata: { creative_id: String(creative.id), campaign_id: String(creative.campaign_id || '') },
-    budget: { type: 'limit', max_list_cost: { amount: tier.budget[video ? 'video' : 'image'], currency: 'USD' } },
+    title: (n === 1 ? `${lead.title || 'Ad'} · ${lead.aspect_ratio}` : `${lead.concept_name || lead.title || 'Concept'} · ${n} ads`).slice(0, 120),
+    metadata: { creative_id: String(lead.id), campaign_id: String(lead.campaign_id || ''), ads: String(n) },
+    budget: { type: 'limit', max_list_cost: { amount: String(Math.round(scaled(Number(tier.budget[kind]), n))), currency: 'USD' } },
     resources: refs.map((ref) => ({ type: 'file', file_id: ref.file_id, mount_path: ref.mount })),
     initial_events: [
       {
         type: 'user.define_outcome',
-        description: outcomeDescription(creative, brief),
-        rubric: { type: 'text', content: rubricFor(creative, ctx.brand) },
+        description: outcomeDescription(group, brief),
+        rubric: { type: 'text', content: rubricFor(group, ctx.brand) },
         max_iterations: tier.rounds,
       },
     ],
   });
 
+  const agent = {
+    session_id: session.id,
+    agent_version: director.agentVersion,
+    trace_url: traceUrl(session.id),
+    model: tier.model,
+    started_at: Date.now(),
+    phase: 'working',
+    cursor: '',
+    log: [
+      {
+        at: new Date().toISOString(),
+        kind: 'start',
+        text: `Brief${n > 1 ? ` for ${n} ads of this concept` : ''} and ${refs.length} reference${refs.length === 1 ? '' : 's'} handed to the director`,
+      },
+    ],
+    takes: [],
+    errors: 0,
+    set_size: n,
+    members: group.map((creative, index) => ({ id: creative.id, key: keyOf(index) })),
+    max_minutes: Math.round(scaled(MAX_MINUTES[kind], n)),
+  };
+
   return {
     status: 'keyframe',
     stage_label: 'The director is reading the brief',
     error_message: '',
-    render: withAgent(creative, {
-      session_id: session.id,
-      agent_version: director.agentVersion,
-      trace_url: traceUrl(session.id),
-      model: tier.model,
-      started_at: Date.now(),
-      phase: 'working',
-      cursor: '',
-      log: [{ at: new Date().toISOString(), kind: 'start', text: `Brief and ${refs.length} reference${refs.length === 1 ? '' : 's'} handed to the director` }],
-      takes: [],
-      errors: 0,
-    }),
+    render: withAgent(lead, { ...agent, key: keyOf(0) }),
+    _siblings: group.slice(1).map((creative, index) => ({
+      id: creative.id,
+      patch: {
+        status: 'keyframe',
+        stage_label: `Waiting on ${lead.title || 'the lead ad'}`,
+        error_message: '',
+        render: withAgent(creative, { ...shared(agent), lead_id: lead.id, key: keyOf(index + 1) }),
+      },
+    })),
   };
 }
 
@@ -730,7 +820,7 @@ export async function followAgent(creative, ctx) {
   } catch (error) {
     const errors = (Number(agent.errors) || 0) + 1;
     if (errors >= 6 || error?.status === 404) {
-      return failAgent(creative, `The director's session was lost (${String(error.message || error).slice(0, 120)}).`);
+      return failAgent(creative, ctx, `The director's session was lost (${String(error.message || error).slice(0, 120)}).`);
     }
     return { render: withAgent(creative, { errors }) };
   }
@@ -765,7 +855,8 @@ export async function followAgent(creative, ctx) {
         (next.idle?.reason === 'end_turn' && !evaluation)));
 
   const minutes = (Date.now() - (Number(agent.started_at) || Date.now())) / 60000;
-  if (!done && minutes > MAX_MINUTES[video ? 'video' : 'image'] && agent.phase !== 'stopping') {
+  const limit = Number(agent.max_minutes) || MAX_MINUTES[video ? 'video' : 'image'];
+  if (!done && minutes > limit && agent.phase !== 'stopping') {
     await client.beta.sessions.events.send(sessionId, { events: [{ type: 'user.interrupt' }] }).catch(() => {});
     return {
       stage_label: 'Out of time: wrapping up',
@@ -775,25 +866,32 @@ export async function followAgent(creative, ctx) {
 
   if (!done) {
     const label = next.label || creative.stage_label;
-    const working = patch.outcome?.result === 'evaluating' ? 'A second pass is grading the ad' : label;
-    const changed = events.length || working !== creative.stage_label;
-    if (!changed) return null;
+    const working = patch.outcome?.result === 'evaluating' ? `A second pass is grading the ${agent.set_size > 1 ? 'ads' : 'ad'}` : label;
+    const relabelled = working !== creative.stage_label;
+    if (!events.length && !relabelled) return null;
+    const status = video && /film|retak|cut|caption|finish/i.test(working || '') ? 'motion' : 'keyframe';
+    const stage_label = working || 'The director is working on the ad';
+    const merged = { ...agent, ...patch };
     return {
-      status: video && /film|retak|cut|caption|finish/i.test(working || '') ? 'motion' : 'keyframe',
-      stage_label: working || 'The director is working on the ad',
+      status,
+      stage_label,
       render: withAgent(creative, patch),
+      // The rest of the set is told only when the step changes.
+      ...(relabelled ? { _siblings: followers(creative, merged, ctx).map(({ row }) => followerPatch(row, merged, { status, stage_label })) } : {}),
     };
   }
 
   return collect(creative, ctx, { ...agent, ...patch }, session);
 }
 
-function failAgent(creative, message) {
+// The session ended without a usable ad: the lead and the rest of its set fail.
+function failAgent(creative, ctx, message, agentOverride) {
+  const agent = { ...(agentState(creative) || {}), ...(agentOverride || {}), phase: 'failed' };
+  const fields = { status: 'failed', stage_label: 'Did not render', error_message: message.slice(0, 240) };
   return {
-    status: 'failed',
-    stage_label: 'Did not render',
-    error_message: message.slice(0, 240),
-    render: withAgent(creative, { phase: 'failed' }),
+    ...fields,
+    render: withAgent(creative, agent),
+    _siblings: followers(creative, agent, ctx).map(({ row }) => followerPatch(row, agent, fields)),
   };
 }
 
@@ -814,85 +912,152 @@ async function download(file) {
   return res.blob();
 }
 
-// The session is over: bring the finished ad home.
+// The files one ad of the session was delivered as. Sessions from before sets
+// (no key) wrote final.* / ad.json; a set of one may have too.
+function filesFor(files, key, video) {
+  const ext = video ? 'mp4' : 'png';
+  const pick = (name, legacy) => (key ? named(files, `${key}-${name}`) : null) || (!key || key === 'ad-1' ? named(files, legacy) : null);
+  return {
+    final: pick(`final.${ext}`, `final.${ext}`),
+    cover: pick('cover.png', 'cover.png'),
+    meta: (key ? named(files, `${key}.json`) : null) || (!key || key === 'ad-1' ? named(files, 'ad.json') : null),
+  };
+}
+
+// Saves one delivered ad and returns its finished fields, or null if it could not be saved.
+async function deliver(row, found, agent, ctx, agentShare) {
+  const video = row.kind === 'video';
+  let meta = {};
+  if (found.meta) {
+    try {
+      meta = JSON.parse(await (await download(found.meta)).text()) || {};
+    } catch {
+      meta = {};
+    }
+  }
+  const stamp = `${row.id}-${Date.now()}`;
+  const mainUrl = await download(found.final)
+    .then((blob) => storeBlob(ctx.client, blob, `${stamp}-ad`, video ? 'mp4' : 'png'))
+    .catch(() => '');
+  if (!mainUrl) return null;
+  let cover = '';
+  if (video && found.cover) {
+    cover = await download(found.cover)
+      .then((blob) => storeBlob(ctx.client, blob, `${stamp}-cover`, 'png'))
+      .catch(() => '');
+  }
+
+  const falUsd = Math.max(0, Number(meta.fal_usd) || 0);
+  const shots = Array.isArray(meta.shots) ? meta.shots.slice(0, 8) : [];
+  const models = Array.isArray(meta.models) ? meta.models.map(String).slice(0, 16) : [];
+  const passed = agent.outcome?.result === 'satisfied';
+  const mine = row.render?.agent || {};
+
+  return {
+    status: 'ready',
+    stage_label: passed ? 'Ready · passed review' : 'Ready',
+    error_message: '',
+    ...(video ? { video_url: mainUrl, image_url: cover || row.image_url || '' } : { image_url: mainUrl }),
+    ...(typeof meta.spoken_line === 'string' && video ? { spoken_line: meta.spoken_line.slice(0, 600) } : {}),
+    cost_usd: Math.round((falUsd + agentShare) * 10000) / 10000,
+    used_models: models,
+    render: {
+      cycle: row.render?.cycle,
+      done_at: Date.now(),
+      ...(row.render?.resize_of ? { resize_of: row.render.resize_of } : {}),
+      ...(row.render?.reframe_from ? { reframe_from: row.render.reframe_from } : {}),
+      agent: {
+        ...(mine.lead_id ? shared(agent) : agent),
+        ...(mine.lead_id ? { lead_id: mine.lead_id } : {}),
+        key: mine.key || '',
+        phase: 'done',
+        story: String(meta.story || '').slice(0, 400),
+        notes: String(meta.notes || '').slice(0, 800),
+        shots,
+        fal_usd: falUsd,
+        session_usd: Number(agent.agent_usd) || 0,
+        agent_usd: agentShare,
+      },
+    },
+  };
+}
+
+// The session is over: bring every finished ad of the set home.
 async function collect(creative, ctx, agent, session) {
-  const video = creative.kind === 'video';
   let files = [];
   try {
     files = await listOutputs(session.id);
   } catch {
     files = [];
   }
-  const final = named(files, video ? 'final.mp4' : 'final.png');
 
-  if (!final) {
-    // Outputs are indexed a moment after the session goes idle.
-    const tries = (Number(agent.collect_tries) || 0) + 1;
-    if (tries < 4) {
-      return { stage_label: 'Collecting the finished ad', render: withAgent(creative, { ...agent, phase: 'collecting', collect_tries: tries }) };
-    }
+  const lead = { ...creative, render: { ...(creative.render || {}), agent } };
+  const set = [
+    { row: lead, key: agent.key || (agent.members ? 'ad-1' : '') },
+    ...followers(creative, agent, ctx).map(({ member, row }) => ({ row, key: member.key })),
+  ].map((item) => ({ ...item, found: filesFor(files, item.key, item.row.kind === 'video') }));
+  const missing = set.filter((item) => !item.found.final);
+
+  // Outputs are indexed a moment after the session goes idle.
+  const tries = (Number(agent.collect_tries) || 0) + 1;
+  if (missing.length && tries < 4) {
+    return { stage_label: 'Collecting the finished ads', render: withAgent(creative, { ...agent, phase: 'collecting', collect_tries: tries }) };
+  }
+  if (missing.length === set.length) {
     const why =
       agent.idle?.reason === 'budget_reached'
         ? 'The director ran out of budget before the ad was finished.'
         : agent.outcome?.explanation
           ? `The director could not deliver this ad: ${agent.outcome.explanation}`
           : 'The director did not deliver a finished ad.';
-    return failAgent({ ...creative, render: { ...(creative.render || {}), agent } }, why);
+    return failAgent(creative, ctx, why, agent);
   }
 
-  let meta = {};
-  const metaFile = named(files, 'ad.json');
-  if (metaFile) {
-    try {
-      meta = JSON.parse(await (await download(metaFile)).text()) || {};
-    } catch {
-      meta = {};
+  // The session's own cost is shared by the ads it delivered.
+  const delivered = set.length - missing.length;
+  const share = Math.round(((Number(agent.agent_usd) || 0) / delivered) * 10000) / 10000;
+  const results = await Promise.all(
+    set.map(async (item) => {
+      if (!item.found.final) {
+        return {
+          ...item,
+          patch: {
+            status: 'failed',
+            stage_label: 'Did not render',
+            error_message: 'The director finished the rest of the set but not this ad.',
+            render: withAgent(item.row, { ...(item.row === lead ? agent : shared(agent)), phase: 'failed' }),
+          },
+        };
+      }
+      return { ...item, patch: await deliver(item.row, item.found, agent, ctx, share).catch(() => null) };
+    })
+  );
+
+  if (results.some((item) => !item.patch)) {
+    const storeTries = (Number(agent.store_tries) || 0) + 1;
+    if (storeTries < 4) {
+      return { stage_label: 'Saving the finished ads', render: withAgent(creative, { ...agent, phase: 'collecting', store_tries: storeTries }) };
     }
   }
-
-  const stamp = `${creative.id}-${Date.now()}`;
-  const mainUrl = await storeBlob(ctx.client, await download(final), `${stamp}-ad`, video ? 'mp4' : 'png').catch(() => '');
-  if (!mainUrl) {
-    const tries = (Number(agent.store_tries) || 0) + 1;
-    if (tries >= 4) return failAgent({ ...creative, render: { ...(creative.render || {}), agent } }, 'The finished ad could not be saved. Try rendering it again.');
-    return { stage_label: 'Saving the finished ad', render: withAgent(creative, { ...agent, phase: 'collecting', store_tries: tries }) };
-  }
-  let cover = '';
-  const coverFile = named(files, 'cover.png');
-  if (video && coverFile) cover = await storeBlob(ctx.client, await download(coverFile), `${stamp}-cover`, 'png').catch(() => '');
-
-  const falUsd = Math.max(0, Number(meta.fal_usd) || 0);
-  const shots = Array.isArray(meta.shots) ? meta.shots.slice(0, 8) : [];
-  const models = Array.isArray(meta.models) ? meta.models.map(String).slice(0, 16) : [];
-  const passed = agent.outcome?.result === 'satisfied';
-
-  return {
-    status: 'ready',
-    stage_label: passed ? 'Ready · passed review' : 'Ready',
-    error_message: '',
-    ...(video ? { video_url: mainUrl, image_url: cover || creative.image_url || '' } : { image_url: mainUrl }),
-    ...(typeof meta.spoken_line === 'string' && video ? { spoken_line: meta.spoken_line.slice(0, 600) } : {}),
-    cost_usd: Math.round((falUsd + (Number(agent.agent_usd) || 0)) * 10000) / 10000,
-    used_models: models,
-    render: {
-      cycle: creative.render?.cycle,
-      done_at: Date.now(),
-      ...(creative.render?.resize_of ? { resize_of: creative.render.resize_of } : {}),
-      ...(creative.render?.reframe_from ? { reframe_from: creative.render.reframe_from } : {}),
-      agent: {
-        ...agent,
-        phase: 'done',
-        story: String(meta.story || '').slice(0, 400),
-        notes: String(meta.notes || '').slice(0, 800),
-        shots,
-        fal_usd: falUsd,
-      },
+  const finished = results.map((item) => ({
+    ...item,
+    patch: item.patch || {
+      status: 'failed',
+      stage_label: 'Did not render',
+      error_message: 'The finished ad could not be saved. Try rendering it again.',
+      render: withAgent(item.row, { phase: 'failed' }),
     },
-  };
+  }));
+
+  const [mine, ...rest] = finished;
+  return { ...mine.patch, _siblings: rest.map((item) => ({ id: item.row.id, patch: item.patch })) };
 }
 
-// An ad taken off the queue (re-rendered or deleted mid-build) stops its session.
+// A lead taken off the queue (re-rendered or deleted mid-build) stops its session;
+// the rest of its set goes back in the queue on the next tick.
 export async function stopAgent(creative) {
+  // An ad that follows a lead leaves its set; the lead's session carries on.
+  if (agentState(creative)?.lead_id) return;
   const sessionId = agentState(creative)?.session_id;
   if (!sessionId || !agentReady()) return;
   await anthropic()

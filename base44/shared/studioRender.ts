@@ -1,4 +1,4 @@
-// The Ad Studio renderer. When the Opus director is connected every ad is built
+// The Ad Studio renderer. When the director is connected every ad is built
 // by it, as an agent with fal in its own sandbox (studioAgent.ts), and this file
 // only starts and follows those sessions. Without it, each ad is a small state
 // machine —
@@ -33,7 +33,7 @@ import {
 } from './studioVideo.ts';
 import { getBalance } from './credits.ts';
 import { DIRECTOR_STAGES, advanceFilm } from './studioFilm.ts';
-import { MAX_AGENT_SESSIONS, agentReady, followAgent, startAgent, stopAgent } from './studioAgent.ts';
+import { GROUP_MAX, MAX_AGENT_SESSIONS, agentReady, followAgent, setKey, startAgent, stopAgent } from './studioAgent.ts';
 
 export const ACTIVE = ['queued', 'keyframe', 'motion'];
 const MAX_IN_FLIGHT = 24;
@@ -487,20 +487,54 @@ function mayReview(ctx) {
   return true;
 }
 
+// The queued ads of the same concept set as this one, this one first, claimed
+// for one director session so no other ad of the tick starts them on their own.
+function gatherSet(creative, ctx) {
+  const key = setKey(creative);
+  const cap = GROUP_MAX[creative.kind === 'video' ? 'video' : 'image'] || 1;
+  const set = [creative];
+  for (const row of ctx.rows.values()) {
+    if (set.length >= cap) break;
+    if (row.id === creative.id || row.status !== 'queued' || ctx.claimed.has(row.id) || row.render?.agent?.session_id) continue;
+    if (setKey(row) === key) set.push(row);
+  }
+  for (const row of set) ctx.claimed.add(row.id);
+  return set;
+}
+
+// An ad built in another ad's session waits on it: the lead's session delivers
+// it. If the lead left (re-rendered, deleted) or never handed it over, it goes
+// back in the queue, on the same cycle (its credits are already reserved).
+function waitOnLead(creative, ctx) {
+  const render = creative.render || {};
+  const lead = ctx.rows.get(render.agent.lead_id);
+  if (lead && lead.render?.agent?.session_id === render.agent.session_id && ACTIVE.includes(lead.status)) return null;
+  return {
+    status: 'queued',
+    stage_label: 'In the queue',
+    error_message: '',
+    render: { cycle: render.cycle, from_still: Boolean(render.from_still), ...keep(render) },
+  };
+}
+
 async function advance(creative, ctx) {
   const render = creative.render || {};
 
-  // The Opus director builds the ad in its own sandbox (studioAgent.ts); the
-  // scripted pipeline below only runs when it is not connected.
+  // The director builds the ads in its own sandbox (studioAgent.ts), a concept
+  // set per session; the scripted pipeline below only runs when it is not connected.
+  if (render.agent?.lead_id) return waitOnLead(creative, ctx);
   if (render.agent?.session_id) return followAgent(creative, ctx);
   if (creative.status === 'queued' && ctx.agent) {
+    if (ctx.claimed.has(creative.id)) return null;
     if (ctx.agentSlots <= 0) return null;
     ctx.agentSlots -= 1;
+    const set = gatherSet(creative, ctx);
     try {
-      return await startAgent(creative, ctx);
+      return await startAgent(set, ctx);
     } catch (error) {
+      for (const row of set) ctx.claimed.delete(row.id);
       ctx.agent = false;
-      ctx.notes.push(`The Opus director could not start (${String(error.message || error).slice(0, 100)}) — rendering on the pipeline`);
+      ctx.notes.push(`The director could not start (${String(error.message || error).slice(0, 100)}) — rendering on the pipeline`);
     }
   }
 
@@ -577,7 +611,12 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
     quality: campaign.quality || 'pro',
     mayReview: () => mayReview(ctx),
     agent: agentReady(),
-    agentSlots: MAX_AGENT_SESSIONS - all.filter((row) => ACTIVE.includes(row.status) && row.render?.agent?.session_id).length,
+    // A session builds a whole concept set: count sessions, not ads.
+    agentSlots:
+      MAX_AGENT_SESSIONS -
+      new Set(all.filter((row) => ACTIVE.includes(row.status) && row.render?.agent?.session_id).map((row) => row.render.agent.session_id)).size,
+    rows: new Map(all.map((row) => [row.id, row])),
+    claimed: new Set(),
   };
 
   const inFlight = all.filter((row) => row.status === 'keyframe' || row.status === 'motion');
@@ -598,11 +637,27 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
     await Promise.all(
       wave.map(async (creative) => {
         try {
-          const patch = await advanceCreative(creative, ctx);
-          if (!patch) return;
+          const result = await advanceCreative(creative, ctx);
+          if (!result) return;
+          // A director session reports for the rest of its set too.
+          const { _siblings: siblings = [], ...patch } = result;
           const saved = await db.AdCreative.update(creative.id, patch);
           changed.set(creative.id, saved || { ...creative, ...patch });
           if (patch.status === 'failed') failed.push({ ...creative, ...patch });
+          await Promise.all(
+            siblings.map(async ({ id, patch: theirs }) => {
+              const row = changed.get(id) || ctx.rows.get(id);
+              if (!row) return;
+              let kept;
+              try {
+                kept = await db.AdCreative.update(id, theirs);
+              } catch {
+                return; // Left as it was: it catches up on a later tick.
+              }
+              changed.set(id, kept || { ...row, ...theirs });
+              if (theirs.status === 'failed') failed.push({ ...row, ...theirs });
+            })
+          );
         } catch (error) {
           ctx.notes.push(`${creative.title}: ${String(error.message || 'error').slice(0, 120)}`);
         }
