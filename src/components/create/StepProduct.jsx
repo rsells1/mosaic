@@ -4,8 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Image } from '@/components/ui/image';
 import { Loader2, Upload, X } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
-import { fetchBrands } from '@/lib/api';
-import { invoke } from '@/lib/api';
+import { fetchBrands, invoke } from '@/lib/api';
+import { kitProductRecord, productPhotos } from '@/lib/brandAssets';
 import Btn from '@/components/Btn';
 import Field from '@/components/create/Field';
 import ChipList from '@/components/create/ChipList';
@@ -63,21 +63,7 @@ export default function StepProduct({ product, onProduct, onNext }) {
     setBusy(true);
     setError('');
     try {
-      const created = await base44.entities.Product.create({
-        title: item.name,
-        source_url: item.url || activeBrand.website_url || '',
-        images: item.images?.length ? item.images.slice(0, MAX_IMAGES) : item.image ? [item.image] : [],
-        description: item.description || activeBrand.tagline || item.name,
-        brief: {
-          benefits: activeBrand.key_claims || [],
-          audience: activeBrand.audience || '',
-          objections: [],
-          tone: activeBrand.tone || '',
-          price: item.price || '',
-        },
-        brief_status: 'ready',
-        brand_id: activeBrand.id,
-      });
+      const created = await base44.entities.Product.create(kitProductRecord(activeBrand, item));
       onProduct(created);
     } catch (err) {
       setError('That product did not save. Try again.');
@@ -341,7 +327,9 @@ export default function StepProduct({ product, onProduct, onNext }) {
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {(activeBrand?.products || []).map((item, index) => (
+                {(activeBrand?.products || []).map((item, index) => {
+                  const itemPhotos = productPhotos(item);
+                  return (
                   <button
                     key={`${item.name}-${index}`}
                     type="button"
@@ -350,12 +338,17 @@ export default function StepProduct({ product, onProduct, onNext }) {
                     className="overflow-hidden rounded-card border border-line bg-raised text-left transition-shadow hover:shadow-hover disabled:opacity-60"
                   >
                     <div className="relative aspect-square bg-tint">
-                      {item.image ? (
+                      {itemPhotos[0] ? (
                         <Image
-                          src={item.image}
+                          src={itemPhotos[0]}
                           alt=""
                           className="absolute inset-0 h-full w-full object-cover"
                         />
+                      ) : null}
+                      {itemPhotos.length > 1 ? (
+                        <span className="absolute bottom-1.5 left-1.5 rounded-full bg-[#121218]/70 px-1.5 py-0.5 t-caption text-white">
+                          {itemPhotos.length} photos
+                        </span>
                       ) : null}
                     </div>
                     <div className="p-2.5">
@@ -363,7 +356,8 @@ export default function StepProduct({ product, onProduct, onNext }) {
                       {item.price ? <p className="t-caption text-ink-muted">{item.price}</p> : null}
                     </div>
                   </button>
-                ))}
+                  );
+                })}
               </div>
 
               {activeBrand && (activeBrand.products || []).length === 0 ? (

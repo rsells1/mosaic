@@ -45,6 +45,30 @@ const rows = (...pairs) => pairs.filter(([, v]) => v).map(([k, v]) => ({ k, v: S
 
 const formatLabel = (format) => (format ? String(format).toUpperCase() : '');
 
+// Every photo a brand kit product carries: its photo list plus the single
+// `image` older kits stored, each once and in order.
+export const productPhotos = (product) =>
+  [...new Set([...(Array.isArray(product?.images) ? product.images : []), product?.image].filter(Boolean))];
+
+// The Product record a brand kit product becomes when it is picked for an ad.
+export function kitProductRecord(brand, item) {
+  return {
+    title: item.name || 'Product',
+    source_url: item.url || brand.website_url || '',
+    images: productPhotos(item),
+    description: item.description || brand.tagline || item.name || '',
+    brief: {
+      benefits: brand.key_claims || [],
+      audience: brand.audience || '',
+      objections: [],
+      tone: brand.tone || '',
+      price: item.price || '',
+    },
+    brief_status: 'ready',
+    brand_id: brand.id,
+  };
+}
+
 export function brandAssets(brand) {
   if (!brand) return [];
   const site = hostOf(brand.website_url) || 'your site';
@@ -54,15 +78,15 @@ export function brandAssets(brand) {
   const products = (brand.products || []).map((product, index) => {
     const catalog = product.source === 'catalog' && brand.platform ? titleCase(brand.platform) : '';
     const source = product.source === 'upload' ? 'Uploads' : catalog || site;
-    const photos = product.images?.length || (product.image ? 1 : 0);
+    const photos = productPhotos(product).length;
     return {
       id: `product-${index}-${product.name}`,
       ref: { field: 'products', index },
       type: 'product',
       typeLabel: 'Product',
       name: product.name || 'Product',
-      imageUrl: product.images?.[0] || product.image || '',
-      downloadUrl: product.images?.[0] || product.image || '',
+      imageUrl: productPhotos(product)[0] || '',
+      downloadUrl: productPhotos(product)[0] || '',
       linkUrl: product.url || '',
       bg: PAPER,
       ink: INK,

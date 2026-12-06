@@ -318,6 +318,7 @@ export default function StudioNew() {
                 <ProductPicker
                   productId={state.productId}
                   onProduct={(productId) => set({ productId })}
+                  onBrand={setBrand}
                   suggestedUrl={state.brief?.product_url || ''}
                 />
               </div>
