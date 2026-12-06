@@ -108,10 +108,11 @@ function CallSheet({ form, catalog, credits, balance, unlimited, busy, error, bl
         <div className="mt-4 flex items-start gap-3">
           <Clapperboard size={16} className="mt-0.5 shrink-0 text-link" />
           <span className="t-caption text-ink-muted">
-            <span className="block t-label text-ink">Built by the Opus director</span>
-            Every ad is made by Opus working with fal in its own studio: it boards the ad, draws each frame from your
+            <span className="block t-label text-ink">Built by the Claude director</span>
+            Every ad is made by Claude working with fal in its own studio: it boards the ad, draws each frame from your
             product photo, looks at everything it makes, redraws and retakes what is off, films, voices, cuts and
-            captions — then a second Opus grades it against your brief and sends it back until it passes.
+            captions in your brand kit — then a second pass grades it against your brief. Draft runs on Haiku, Pro on
+            Sonnet, Cinematic on Opus.
           </span>
         </div>
       ) : form.videos ? (

@@ -633,7 +633,7 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
       log = logLine(
         { log },
         agent
-          ? `${row.title} is ready — built by the Opus director${agent.outcome?.result === 'satisfied' ? ', passed review' : ''}`
+          ? `${row.title} is ready — built by the director${agent.outcome?.result === 'satisfied' ? ', passed review' : ''}`
           : `${row.title} is ready — ${row.kind === 'video' ? 'filmed' : 'framed'} on ${(row.used_models || []).map(ctx.label).join(' → ')}`,
         'ready'
       );

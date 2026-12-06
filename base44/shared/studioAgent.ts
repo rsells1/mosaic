@@ -26,12 +26,19 @@ const ENV_NAME = 'mosaic-ad-studio';
 const VAULT_NAME = 'Mosaic Ad Studio';
 const OUTPUTS_BETA = 'managed-agents-2026-04-01';
 
-// A ceiling on what one ad's session may spend on Opus (list price, in cents).
-const BUDGET_CENTS = { image: '400', video: '1200' };
+// The director by quality tier: the model that builds the ad, how hard it thinks,
+// how many grading rounds it gets, and a hard ceiling on what one ad's session
+// may spend (list price, in cents). Pro is the default: Sonnet sees and fixes the
+// same problems Opus does for well under half the price; Draft is for finding the
+// angle cheaply; Cinematic keeps Opus for hero work.
+export const DIRECTOR_TIERS = {
+  draft: { model: 'claude-haiku-5-5', effort: 'medium', rounds: 1, budget: { image: '40', video: '150' } },
+  pro: { model: 'claude-sonnet-5-5', effort: 'medium', rounds: 2, budget: { image: '120', video: '450' } },
+  cinematic: { model: 'claude-opus-5-5', effort: 'high', rounds: 3, budget: { image: '400', video: '1200' } },
+};
+const tierOf = (quality) => DIRECTOR_TIERS[quality] || DIRECTOR_TIERS.pro;
 // The fal spend the director is asked to stay inside, per ad.
 const FAL_BUDGET_USD = { image: 1.5, video: 9 };
-// Grader passes before the best version so far ships anyway.
-const MAX_ITERATIONS = 3;
 // A session still working after this long is stopped and what it has is used.
 const MAX_MINUTES = { image: 25, video: 70 };
 // How many ads of one campaign the director works on at once.
@@ -94,6 +101,8 @@ You work in a Linux sandbox with Python 3, ffmpeg/ffprobe, Pillow and the \`fal_
 - Call fal with \`fal_client\`: \`fal_client.subscribe(endpoint, arguments={...}, with_logs=False)\` waits for the result; \`fal_client.upload_file(path)\` puts a local file on fal's CDN and returns a URL you can pass as an image/audio input. The key is already in the FAL_KEY environment variable — never print it, write it to a file or put it in a prompt.
 - When you are unsure of a model's inputs, read its page: https://fal.ai/models/<endpoint>/api (web_fetch). Do not guess parameter names for a model you have not used in this session — one wrong field wastes a render.
 - Results come back as URLs. Download every result you keep into /tmp/work and LOOK at it with the read tool before you use it. For a video, pull frames with ffmpeg (start, every second, and the last frame) into a contact sheet and read that.
+- Every image you read stays in your context and is paid for again on every later step, so look efficiently: read a preview no larger than 1024 px on its long side (a take: one contact sheet of up to 8 frames, no larger than 1536 px), crop in at full resolution only to check small things like label text, a hand or a logo, and never re-read an image you have already judged. Look at several candidates on one sheet rather than one by one.
+- Work in few, substantial steps: batch commands into one script where you can, and keep your own messages short.
 - Run independent renders in parallel (Python threads or several subscribe calls) — frames for different shots, the voice and the first clips do not need to wait on each other.
 
 # The studio's bench
@@ -536,34 +545,36 @@ export async function startAgent(creative, ctx) {
   const director = await ensureDirector();
   const refs = await mountRefs(creative, ctx);
   const video = creative.kind === 'video';
+  const tier = tierOf(ctx.quality);
   const brief = briefFor(creative, ctx, refs);
 
   const session = await anthropic().beta.sessions.create({
-    agent: director.agentId,
+    agent: { type: 'agent_with_overrides', id: director.agentId, model: { id: tier.model, effort: tier.effort } },
     environment_id: director.environmentId,
     vault_ids: [director.vaultId],
     title: `${creative.title || 'Ad'} · ${creative.aspect_ratio}`.slice(0, 120),
     metadata: { creative_id: String(creative.id), campaign_id: String(creative.campaign_id || '') },
-    budget: { type: 'limit', max_list_cost: { amount: BUDGET_CENTS[video ? 'video' : 'image'], currency: 'USD' } },
+    budget: { type: 'limit', max_list_cost: { amount: tier.budget[video ? 'video' : 'image'], currency: 'USD' } },
     resources: refs.map((ref) => ({ type: 'file', file_id: ref.file_id, mount_path: ref.mount })),
     initial_events: [
       {
         type: 'user.define_outcome',
         description: outcomeDescription(creative, brief),
         rubric: { type: 'text', content: rubricFor(creative, ctx.brand) },
-        max_iterations: MAX_ITERATIONS,
+        max_iterations: tier.rounds,
       },
     ],
   });
 
   return {
     status: 'keyframe',
-    stage_label: 'Opus is reading the brief',
+    stage_label: 'The director is reading the brief',
     error_message: '',
     render: withAgent(creative, {
       session_id: session.id,
       agent_version: director.agentVersion,
       trace_url: traceUrl(session.id),
+      model: tier.model,
       started_at: Date.now(),
       phase: 'working',
       cursor: '',
@@ -764,12 +775,12 @@ export async function followAgent(creative, ctx) {
 
   if (!done) {
     const label = next.label || creative.stage_label;
-    const working = patch.outcome?.result === 'evaluating' ? 'A second Opus is grading the ad' : label;
+    const working = patch.outcome?.result === 'evaluating' ? 'A second pass is grading the ad' : label;
     const changed = events.length || working !== creative.stage_label;
     if (!changed) return null;
     return {
       status: video && /film|retak|cut|caption|finish/i.test(working || '') ? 'motion' : 'keyframe',
-      stage_label: working || 'Opus is working on the ad',
+      stage_label: working || 'The director is working on the ad',
       render: withAgent(creative, patch),
     };
   }

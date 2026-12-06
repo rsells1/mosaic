@@ -443,24 +443,30 @@ export function filmCost(creative, quality = 'pro') {
   return { usd, credits: Math.max(12, Math.ceil(usd / USD_PER_CREDIT)) };
 }
 
-// What the director itself costs to run on an ad: Opus working in its own
-// sandbox — reading the brief, looking at every frame and take, retaking, cutting
-// and grading — on top of the fal renders it makes. Charged per ad.
-export const DIRECTOR_USD = { image: 0.8, video: 3 };
+// What the director itself costs to run on an ad, by quality tier: Claude working
+// in its own sandbox — reading the brief, looking at every frame and take,
+// retaking, cutting and grading — on top of the fal renders it makes. Draft runs
+// on Haiku, Pro on Sonnet, Cinematic on Opus (see DIRECTOR_TIERS in studioAgent.ts).
+export const DIRECTOR_USD = {
+  draft: { image: 0.08, video: 0.3 },
+  pro: { image: 0.35, video: 1.2 },
+  cinematic: { image: 0.8, video: 3 },
+};
 
 // An ad the agent builds: the renders it is expected to make (with room for
 // redraws and retakes) plus the director's own time.
 export function agentCost(creative, quality = 'pro') {
   const base = creative?.kind === 'video' ? baseVideoCost(creative, quality) : imageCost(creative?.image_model);
   const renders = creative?.kind === 'video' ? base.usd : base.usd * 2.5;
-  const usd = round(renders + DIRECTOR_USD[creative?.kind === 'video' ? 'video' : 'image']);
-  return { usd, credits: Math.max(creative?.kind === 'video' ? 40 : 12, Math.ceil(usd / USD_PER_CREDIT)) };
+  const tier = DIRECTOR_USD[quality] || DIRECTOR_USD.pro;
+  const usd = round(renders + tier[creative?.kind === 'video' ? 'video' : 'image']);
+  return { usd, credits: Math.max(creative?.kind === 'video' ? 15 : 4, Math.ceil(usd / USD_PER_CREDIT)) };
 }
 
 // `agent` is true when the Opus director builds the ad (see studioAgent.ts);
 // without it the scripted pipeline renders it.
-export function creativeCost(creative, agent = false) {
-  return agent ? agentCost(creative) : baseVideoCost(creative, 'pro');
+export function creativeCost(creative, agent = false, quality = 'pro') {
+  return agent ? agentCost(creative, quality) : baseVideoCost(creative, quality);
 }
 
 function baseVideoCost(creative, quality) {

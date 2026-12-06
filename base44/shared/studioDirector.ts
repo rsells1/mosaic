@@ -584,7 +584,7 @@ export function normaliseAd(raw, slot, ctx) {
     render: {},
   };
 
-  const cost = creativeCost(creative, agentReady());
+  const cost = creativeCost(creative, agentReady(), campaign.quality);
   return { ...creative, credits: cost.credits, cost_usd: 0 };
 }
 

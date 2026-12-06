@@ -1,10 +1,11 @@
 import { secrets } from 'base44:runtime';
 
-// The director runs on Opus through the user's own API key. Structured answers
+// The planner and script writer run on Claude through the user's own API key —
+// Sonnet, which writes campaigns as well as Opus here at well under half the price. Structured answers
 // come back through an `answer` tool. This model refuses a forced tool choice,
 // so the prompt asks for the call, and the reply is checked for it: a reply that
 // skipped the tool is read as JSON text, or the question is asked once more.
-export const OPUS_MODEL = 'claude-opus-5-5';
+export const OPUS_MODEL = 'claude-sonnet-5-5';
 
 const IMAGE = /\.(png|jpe?g|webp|gif)(\?|$)/i;
 
@@ -60,7 +61,7 @@ export async function askOpus({ prompt, schema, fileUrls = [], maxTokens = 16000
   const body = {
     model: OPUS_MODEL,
     max_tokens: maxTokens,
-    output_config: { effort: 'high' },
+    output_config: { effort: 'medium' },
     messages: [{ role: 'user', content }],
     ...(schema
       ? { tools: [{ name: 'answer', description: 'Return the finished answer.', input_schema: schema }], tool_choice: { type: 'auto' } }

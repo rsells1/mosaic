@@ -19,12 +19,14 @@ const RESULT = {
   interrupted: ['Stopped', 'bg-white/10 text-ink'],
 };
 
+const MODEL_NAME = { 'claude-haiku-5-5': 'Haiku', 'claude-sonnet-5-5': 'Sonnet', 'claude-opus-5-5': 'Opus' };
+
 const time = (iso) => {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 };
 
-// The Opus director at work on one ad: what it is doing, every frame and take it
+// The director at work on one ad: what it is doing, every frame and take it
 // made (redraws and retakes included), what the grader said, and the full trace.
 export default function DirectorDesk({ creative }) {
   const [open, setOpen] = useState(null);
@@ -44,7 +46,7 @@ export default function DirectorDesk({ creative }) {
     <div className="rounded-card border border-white/10 bg-white/[0.02] p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 t-caption uppercase tracking-[0.14em] text-ink-muted">
-          <Clapperboard size={13} /> Opus director
+          <Clapperboard size={13} /> Director{MODEL_NAME[agent.model] ? ` · ${MODEL_NAME[agent.model]}` : ''}
         </span>
         <div className="flex items-center gap-1.5">
           {result ? (

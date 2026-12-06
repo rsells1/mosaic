@@ -35,7 +35,7 @@ export default async function (req) {
     }
 
     // An edit may have changed the models, so the price is worked out again.
-    const priced = picked.map((row) => ({ ...row, credits: creativeCost(row, agentReady()).credits }));
+    const priced = picked.map((row) => ({ ...row, credits: creativeCost(row, agentReady(), campaign.quality).credits }));
     await Promise.all(
       priced
         .filter((row, i) => row.credits !== picked[i].credits)

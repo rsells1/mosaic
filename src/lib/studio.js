@@ -7,17 +7,17 @@ export const QUALITY = [
   {
     id: 'draft',
     label: 'Draft',
-    desc: 'Fast, low-cost models to find the winning angle.',
+    desc: 'Haiku directs, one grading pass. The cheapest way to find the winning angle.',
   },
   {
     id: 'pro',
     label: 'Pro',
-    desc: 'The best model for each shot at sensible cost.',
+    desc: 'Sonnet directs, two grading passes. Near-Opus results at a fraction of the cost.',
   },
   {
     id: 'cinematic',
     label: 'Cinematic',
-    desc: 'Flagship models on every shot. Native audio, 1080p.',
+    desc: 'Opus directs, three grading passes, flagship render models. For hero work.',
   },
 ];
 
@@ -153,11 +153,12 @@ export function estimateCredits({ images, videos, quality, imageModel, videoMode
     perVideo = Math.max(12, Math.ceil(usd / 0.1));
   }
   if (catalog?.agent?.on) {
-    // The Opus director builds every ad: room for its redraws and retakes, plus
+    // The Claude director builds every ad (Haiku, Sonnet or Opus by tier): room for its redraws and retakes, plus
     // its own time (see agentCost in studioModels.ts).
     const imageUsd = imgModel?.usd || 0.04;
-    perImage = Math.max(12, Math.ceil((imageUsd * 2.5 + (catalog.agent.usd?.image || 0.8)) / 0.1));
-    perVideo = Math.max(40, perVideo + Math.ceil((catalog.agent.usd?.video || 3) / 0.1));
+    const director = catalog.agent.usd?.[quality] || catalog.agent.usd?.pro || { image: 0.35, video: 1.2 };
+    perImage = Math.max(4, Math.ceil((imageUsd * 2.5 + director.image) / 0.1));
+    perVideo = Math.max(15, perVideo + Math.ceil(director.video / 0.1));
   }
   return Math.round(images * perImage + videos * perVideo);
 }
