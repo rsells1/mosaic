@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 // Reads a brand's real assets out of its website: logos, icons, colours and
 // fonts from the HTML and stylesheets, products from the store catalog. The LLM
 // only writes about the brand; it never picks a file or a colour.
@@ -73,13 +75,20 @@ export function wallOf(status, headers, body) {
 
 // One polite request: a busy site (429/503) is asked again after the wait it
 // names (a few seconds at most), and a dropped connection is tried once more.
-export async function fetchPage(url, { limit = MAX_HTML, accept = 'text/html,application/xhtml+xml,*/*;q=0.8', timeout = PAGE_TIMEOUT } = {}) {
+export async function fetchPage(url, options = {}) {
+  // Scanning an archived copy: the site's own pages come from the archive.
+  const archive = archiveContext.getStore();
+  if (archive && archive.covers(url)) return archive.read(url, options);
+  return livePage(url, options);
+}
+
+async function livePage(url, { limit = MAX_HTML, accept = 'text/html,application/xhtml+xml,*/*;q=0.8', timeout = PAGE_TIMEOUT, headers = {} } = {}) {
   let lastError = null;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const began = Date.now();
     try {
       const res = await fetch(url, {
-        headers: { ...HEADERS, Accept: accept },
+        headers: { ...HEADERS, Accept: accept, ...headers },
         redirect: 'follow',
         signal: AbortSignal.timeout(timeout),
       });
@@ -1100,6 +1109,8 @@ const PRODUCT_SITEMAP = /(product|pdp|item|catalog|shop)/i;
 const NOT_PRODUCT_SITEMAP = /(blog|article|news|help|faq|store-?locator|stores|landing|page-|pages|collection|category|categories|video|image-sitemap)/i;
 
 async function readSitemap(url, enough = 60) {
+  // An archived scan leaves sitemaps alone: the live site already turned us away.
+  if (archiveContext.getStore()) return '';
   try {
     const res = await fetch(url, {
       headers: { ...HEADERS, Accept: 'application/xml,text/xml,*/*;q=0.8' },
@@ -1187,6 +1198,182 @@ export async function sitemapProducts(origin, sitemaps, rules, wanted = 8) {
     });
   }
   return { products, pagesRead: reads };
+}
+
+/* ---------- archived copies ---------- */
+// When a site's firewall turns bots away, the same pages are usually public in
+// a web archive: the Internet Archive's Wayback Machine, or Common Crawl's
+// monthly crawl. Both are free, both honour sites that ask to be left out, and
+// both say when the copy was made, so the kit can say how old it is. The scan
+// runs as usual, with the site's own addresses read from the archive.
+
+const archiveContext = new AsyncLocalStorage();
+const WAYBACK = 'https://web.archive.org/web/';
+const COMMON_CRAWL_INDEXES = 'https://index.commoncrawl.org/collinfo.json';
+const COMMON_CRAWL_DATA = 'https://data.commoncrawl.org/';
+// Older than this and a brand has likely moved on from what the copy shows.
+const MAX_ARCHIVE_AGE_DAYS = 548;
+// Common Crawl answers one look-up at a time and slowly: the homepage, its
+// robots.txt and its stylesheets are enough for a logo, colours and fonts.
+const MAX_COMMON_CRAWL_READS = 8;
+
+const bareHost = (host) => String(host || '').toLowerCase().replace(/^www\./, '');
+const sameSite = (url, host) => {
+  const parsed = safeUrl(url);
+  return Boolean(parsed) && bareHost(parsed.hostname) === bareHost(host);
+};
+
+// "20260914083012" → a Date.
+const stampDate = (stamp) => {
+  const m = String(stamp || '').match(/^(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?(\d{2})?/);
+  return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0))) : null;
+};
+const freshEnough = (date) => date && Date.now() - date.getTime() < MAX_ARCHIVE_AGE_DAYS * 86400000;
+
+// The original address inside an archive address.
+const unwrapWayback = (url) => String(url || '').replace(/^https?:\/\/web\.archive\.org\/web\/\d+[a-z_]*\//i, '');
+export const waybackFile = (url, stamp) => `${WAYBACK}${stamp}im_/${url}`;
+
+function waybackReader(host, stamp) {
+  return {
+    kind: 'wayback',
+    source: 'the Internet Archive',
+    stamp,
+    date: stampDate(stamp),
+    covers: (url) => sameSite(url, host),
+    async read(url, options = {}) {
+      // "id_" asks for the page exactly as it was captured, without the archive's toolbar.
+      const page = await livePage(`${WAYBACK}${stamp}id_/${url}`, options);
+      return { ...page, url: unwrapWayback(page.url) || url };
+    },
+  };
+}
+
+async function waybackSnapshot(site) {
+  const index = await livePage(`https://archive.org/wayback/available?url=${encodeURIComponent(site.href)}`, { accept: 'application/json' });
+  if (!index.ok) return null;
+  let closest = null;
+  try {
+    closest = JSON.parse(index.text)?.archived_snapshots?.closest;
+  } catch (error) {
+    return null;
+  }
+  if (!closest?.available || String(closest.status || '200') !== '200') return null;
+  const reader = waybackReader(site.hostname, closest.timestamp);
+  return freshEnough(reader.date) ? reader : null;
+}
+
+// One Common Crawl record: its place in the crawl's archive files.
+async function commonCrawlRecord(indexes, url) {
+  for (const api of indexes) {
+    const query = `${api}?url=${encodeURIComponent(url)}&output=json&filter=status:200&limit=5`;
+    const found = await livePage(query, { accept: 'application/json', limit: 200000 });
+    if (!found.ok) continue;
+    const records = found.text
+      .split('\n')
+      .map((line) => {
+        try {
+          return JSON.parse(line);
+        } catch (error) {
+          return null;
+        }
+      })
+      .filter((record) => record?.filename && record.offset && record.length);
+    if (records.length) return records.sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp)))[0];
+  }
+  return null;
+}
+
+// A record is one gzip member of a WARC file: the crawler's own headers, then
+// the site's HTTP headers, then the page.
+async function commonCrawlBody(record, limit) {
+  const start = Number(record.offset);
+  const end = start + Number(record.length) - 1;
+  try {
+    const res = await fetch(`${COMMON_CRAWL_DATA}${record.filename}`, {
+      headers: { ...HEADERS, Range: `bytes=${start}-${end}` },
+      signal: AbortSignal.timeout(PAGE_TIMEOUT * 2),
+    });
+    if (![200, 206].includes(res.status) || !res.body) return null;
+    const text = await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).text();
+    const afterWarc = text.indexOf('\r\n\r\n');
+    const afterHttp = text.indexOf('\r\n\r\n', afterWarc + 4);
+    if (afterWarc < 0 || afterHttp < 0) return null;
+    return { head: text.slice(afterWarc + 4, afterHttp), body: text.slice(afterHttp + 4, afterHttp + 4 + limit) };
+  } catch (error) {
+    return null;
+  }
+}
+
+function commonCrawlReader(host, indexes, stamp, known = {}) {
+  let reads = 0;
+  const records = new Map(Object.entries(known));
+  return {
+    kind: 'commoncrawl',
+    source: 'Common Crawl',
+    stamp,
+    date: stampDate(stamp),
+    covers: (url) => sameSite(url, host),
+    async read(url, { limit = MAX_HTML } = {}) {
+      const missing = { ok: false, status: 404, text: '', url, wall: '' };
+      let record = records.get(url);
+      if (!record) {
+        if (reads >= MAX_COMMON_CRAWL_READS) return missing;
+        reads += 1;
+        record = await commonCrawlRecord(indexes, url);
+      }
+      const file = record ? await commonCrawlBody(record, limit) : null;
+      if (!file) return missing;
+      const type = file.head.match(/^content-type:\s*(.+)$/im)?.[1] || record.mime || '';
+      const headers = new Headers({ 'content-type': type });
+      const wall = /html|^$/i.test(type) ? wallOf(200, headers, file.body) : '';
+      return { ok: !wall, status: 200, text: wall ? '' : file.body, url: record.url || url, wall };
+    },
+  };
+}
+
+async function commonCrawlSnapshot(site) {
+  const list = await livePage(COMMON_CRAWL_INDEXES, { accept: 'application/json' });
+  if (!list.ok) return null;
+  let indexes = [];
+  try {
+    indexes = JSON.parse(list.text)
+      .map((entry) => entry?.['cdx-api'])
+      .filter((api) => /^https:\/\/index\.commoncrawl\.org\//.test(String(api || '')))
+      .slice(0, 3);
+  } catch (error) {
+    return null;
+  }
+  if (!indexes.length) return null;
+  for (const href of [site.href, `${site.origin}/`]) {
+    const record = await commonCrawlRecord(indexes, href);
+    if (!record) continue;
+    const reader = commonCrawlReader(site.hostname, indexes, record.timestamp, { [site.href]: record });
+    return freshEnough(reader.date) ? reader : null;
+  }
+  return null;
+}
+
+// The site read from an archived copy, or null when no archive has a usable
+// one. The result is scanSite()'s, with `archived` saying where and when from.
+export async function scanArchived(site, options = {}) {
+  for (const find of [waybackSnapshot, commonCrawlSnapshot]) {
+    const reader = await find(site).catch(() => null);
+    if (!reader) continue;
+    const scan = await archiveContext.run(reader, () => scanSite(site, options)).catch(() => null);
+    if (!scan || (!scan.logos.length && !scan.palette.length)) continue;
+    // Files on the site's own host come through the archive too; the stored
+    // copy is ours, so the kit never links back to the archive.
+    const through = (url) => (reader.kind === 'wayback' && url && sameSite(url, site.hostname) ? waybackFile(url, reader.stamp) : url);
+    scan.logos = scan.logos.map((logo) => ({ ...logo, url: through(logo.url) }));
+    scan.icons = scan.icons.map((icon) => ({ ...icon, url: icon.url.startsWith('data:') ? icon.url : through(icon.url) }));
+    scan.images = scan.images.map((image) => ({ ...image, url: through(image.url) }));
+    scan.products = scan.products.map((product) => ({ ...product, images: (product.images || []).map(through) }));
+    scan.fonts = scan.fonts.map((font) => ({ ...font, file_url: through(font.file_url) }));
+    scan.archived = { source: reader.source, date: reader.date ? reader.date.toISOString().slice(0, 10) : '' };
+    return scan;
+  }
+  return null;
 }
 
 /* ---------- robots ---------- */

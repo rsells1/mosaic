@@ -1,6 +1,6 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
-import { BOT_NAME, safeUrl, scanSite, storeAsset } from '../../shared/brandScan.ts';
-import { brandData, brandDataReady } from '../../shared/brandData.ts';
+import { BOT_NAME, safeUrl, scanArchived, scanSite, storeAsset } from '../../shared/brandScan.ts';
+import { wikiBrand } from '../../shared/brandWiki.ts';
 
 const WRITING_SCHEMA = {
   type: 'object',
@@ -80,48 +80,36 @@ const dedupeBy = (list, key) => {
   });
 };
 
-// A kit read from Brandfetch alone, in the shape scanSite() returns.
-function scanFromBrandData(site, fill) {
-  return {
-    url: site.href,
-    host: fill.host,
-    platform: '',
-    pagesRead: 0,
-    orgName: fill.name,
-    title: fill.name,
-    description: fill.description,
-    text: fill.description,
-    productTexts: [],
-    logos: fill.logos,
-    icons: fill.icons,
-    palette: fill.palette,
-    fonts: fill.fonts,
-    products: [],
-    images: fill.images,
-    videos: [],
-    socials: fill.socials,
-  };
-}
-
-// What a scan could not find, taken from Brandfetch: a real logo, colours, fonts.
-function fillGaps(scan, fill) {
-  const filled = [];
+// A scan found no real logo (only the app icon, or nothing): the brand's
+// Wikidata entry has its official one, and sometimes its colour.
+async function fillFromWiki(scan) {
   const onlyIcon = !scan.logos.length || scan.logos.every((logo) => logo.origin === 'app icon');
-  if (onlyIcon && fill.logos.length) {
-    scan.logos = fill.logos;
+  if (!onlyIcon && scan.palette.length) return [];
+  const wiki = await wikiBrand(scan.host, scan.orgName).catch(() => null);
+  if (!wiki) return [];
+  const filled = [];
+  if (onlyIcon && wiki.logo) {
+    scan.logos = [wiki.logo, ...scan.logos];
     filled.push('logo');
   }
-  if (scan.palette.length < 3 && fill.palette.length) {
-    scan.palette = [...scan.palette, ...fill.palette.filter((colour) => !scan.palette.some((own) => own.hex === colour.hex))].slice(0, 6);
-    filled.push('colours');
+  const fresh = wiki.colours.filter((hex) => !scan.palette.some((own) => own.hex === hex));
+  if (scan.palette.length < 3 && fresh.length) {
+    const roles = new Set(scan.palette.map((colour) => colour.role));
+    scan.palette = [
+      ...scan.palette,
+      ...fresh.map((hex, index) => ({ hex, role: index === 0 && !roles.has('primary') ? 'primary' : 'accent', source: 'wikidata' })),
+    ].slice(0, 6);
+    filled.push('brand colour');
   }
-  if (!scan.fonts.length && fill.fonts.length) {
-    scan.fonts = fill.fonts;
-    filled.push('fonts');
-  }
-  if (!scan.socials.length && fill.socials.length) scan.socials = fill.socials;
   return filled;
 }
+
+const archiveDate = (iso) => {
+  const date = iso ? new Date(`${iso}T00:00:00Z`) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+    : 'a recent date';
+};
 
 const ownSiteHelp = (wall) =>
   `If it is your site, allow the "${BOT_NAME}" bot${wall && !/stand-in|stalled|refusal|robots/.test(wall) ? ` in your ${wall} settings` : ''} and sync again, or add your logo, colours and fonts by hand.`;
@@ -158,28 +146,27 @@ export default async function (req) {
       .map((url) => url.href)
       .slice(0, 4);
 
-    // The site first. When it turns the scan away, the brand's published kit on
-    // Brandfetch stands in; when the scan misses a logo, colours or fonts,
-    // Brandfetch fills just those.
+    // The site first. When its firewall turns the scan away, a public web
+    // archive's copy of the same pages stands in (a site that asks bots to stay
+    // out in robots.txt is left alone). A missing logo comes from Wikidata.
     let scan;
     let scanNote = '';
+    let origin = 'site';
     try {
       scan = await scanSite(site, { productPages });
     } catch (error) {
-      if (!error.blocked) throw error;
-      const fill = await brandData(site.hostname);
-      if (!fill || (!fill.logos.length && !fill.palette.length)) {
-        error.message = `${error.message} ${brandDataReady() ? 'Brandfetch has no kit for it either. ' : ''}${ownSiteHelp(error.blocked)}`;
+      if (!error.blocked || error.blocked === 'robots.txt') throw error;
+      scan = await scanArchived(site, { productPages }).catch(() => null);
+      if (!scan) {
+        error.message = `${error.message} No public web archive has a readable copy of it either. ${ownSiteHelp(error.blocked)}`;
         throw error;
       }
-      scan = scanFromBrandData(site, fill);
-      scanNote = `${error.message} The logo, colours and fonts came from the brand's Brandfetch profile instead; products were not read. ${ownSiteHelp(error.blocked)}`;
+      origin = 'archive';
+      scanNote = `${error.message} This kit was read from ${scan.archived.source}'s copy of the site from ${archiveDate(scan.archived.date)}, so it may be a little out of date${scan.products.length ? '' : ', and no products were in it'}. ${ownSiteHelp(error.blocked)}`;
     }
-    if (!scanNote) {
-      const missing = !scan.logos.length || scan.logos.every((logo) => logo.origin === 'app icon') || scan.palette.length < 3 || !scan.fonts.length;
-      const fill = missing ? await brandData(scan.host) : null;
-      const filled = fill ? fillGaps(scan, fill) : [];
-      if (filled.length) scanNote = `The ${filled.join(' and ')} came from the brand's Brandfetch profile: the site did not show ${filled.length > 1 ? 'them' : 'it'}.`;
+    const filled = await fillFromWiki(scan);
+    if (filled.length) {
+      scanNote = `${scanNote ? `${scanNote} ` : ''}The ${filled.join(' and ')} came from the brand's Wikidata entry: the site did not show ${filled.length > 1 ? 'them' : 'it'}.`;
     }
     const writing = await writeAboutBrand(client, scan).catch(() => null);
 
@@ -196,7 +183,7 @@ export default async function (req) {
             name: index === 0 || logo.on_dark ? base : `${base} ${index + 1}`,
             format: logo.format || '',
             on_dark: Boolean(logo.on_dark),
-            source: logo.origin === 'brandfetch' ? 'brandfetch' : 'site',
+            source: logo.origin === 'wikidata' ? 'wikidata' : origin,
           };
         })
       )
@@ -215,7 +202,7 @@ export default async function (req) {
             url,
             format: stored ? stored.toLowerCase() : icon.format,
             source_url: inline ? '' : icon.url,
-            source: icon.source || 'site',
+            source: icon.source || origin,
           };
         })
       )
