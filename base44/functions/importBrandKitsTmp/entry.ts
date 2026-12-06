@@ -137,7 +137,10 @@ export default async function (req) {
         globalThis.fetch = async (u, init) => { const t = Date.now(); try { const r = await real(u, init); trace.push([Date.now() - t, r.status, String(u).slice(0, 110)]); return r; } catch (e) { trace.push([Date.now() - t, "ERR " + String(e && e.message || e).slice(0, 80), String(u).slice(0, 110)]); throw e; } };
         const t0 = Date.now();
         let result = null; let err = "";
-        try { result = await scanArchived(safeUrl(host), {}); } catch (e) { err = String(e && e.message || e); }
+        let live = "";
+        if (data.full) { try { await scanSite(safeUrl(host), { productPages: [] }); live = "live ok"; } catch (e) { live = "live: " + (e.blocked || "") + " " + String(e.message).slice(0, 80) + " @" + (Date.now() - t0); } }
+        trace.push(["--", live]);
+        try { result = await scanArchived(safeUrl(host), { productPages: [] }); } catch (e) { err = String(e && e.message || e); }
         globalThis.fetch = real;
         return Response.json({ ms: Date.now() - t0, err, ok: !!result, logos: result?.logos?.length, palette: result?.palette?.length, count: trace.length, trace });
       }
