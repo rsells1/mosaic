@@ -117,9 +117,6 @@ const ownSiteHelp = (wall) =>
 export default async function (req) {
   try {
     const data = await req.json().catch(() => ({}));
-    const site = safeUrl(data.url);
-    if (!site) return Response.json({ error: 'Paste a full website address.' }, { status: 400 });
-
     if (data.probe) {
       const given = req.headers.get("x-import-key") || "";
       const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(given)))).map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -144,6 +141,9 @@ export default async function (req) {
       out.push({ name: "async-local-storage", kept });
       return Response.json({ snap, out });
     }
+    const site = safeUrl(data.url);
+    if (!site) return Response.json({ error: 'Paste a full website address.' }, { status: 400 });
+
     const base44 = createClientFromRequest(req);
     // TEMPORARY: one-off import of test brand kits, removed right after use.
     const given = req.headers.get('x-import-key') || '';
