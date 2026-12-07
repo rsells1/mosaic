@@ -329,7 +329,10 @@ function Editor({ creative, campaignId, refetch }) {
 
   const decompose = () => {
     const background = doc.layers.find((layer) => layer.role === 'background') || doc.layers[0];
-    start({ op: 'decompose', src: background?.src || creative.image_url });
+    // A re-split starts again from the original frame, not from a background
+    // that already had its words and subject lifted off it.
+    const src = doc.flat ? background?.src : doc.fidelity?.source || doc.source;
+    start({ op: 'decompose', src: src || creative.image_url });
   };
 
   // --- The prompt bar ----------------------------------------------------------
