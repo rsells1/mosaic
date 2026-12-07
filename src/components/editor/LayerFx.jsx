@@ -29,6 +29,7 @@ const STEP_LABELS = {
     heal: 'Healing what was behind it',
   }),
   element: () => ({ make: 'Making the element', cutout: 'Cutting it out' }),
+  backdrop: () => ({ make: 'Generating the background' }),
 };
 
 export function stepsOf(job) {

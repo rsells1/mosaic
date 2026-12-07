@@ -1,0 +1,49 @@
+{
+  "name": "Background",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "title": "Name"
+    },
+    "url": {
+      "type": "string",
+      "title": "Image"
+    },
+    "kind": {
+      "type": "string",
+      "title": "Where it came from",
+      "enum": ["upload", "generated", "ad", "brand"],
+      "default": "upload"
+    },
+    "aspect": {
+      "type": "string",
+      "title": "Shape it was made for"
+    },
+    "prompt": {
+      "type": "string",
+      "title": "Prompt it was generated from"
+    },
+    "brand_id": {
+      "type": "string",
+      "title": "Brand"
+    },
+    "campaign_id": {
+      "type": "string",
+      "title": "Campaign"
+    }
+  },
+  "required": ["url"],
+  "rls": {
+    "read": {
+      "created_by_id": "{{user.id}}"
+    },
+    "create": {},
+    "update": {
+      "created_by_id": "{{user.id}}"
+    },
+    "delete": {
+      "created_by_id": "{{user.id}}"
+    }
+  }
+}

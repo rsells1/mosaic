@@ -14,13 +14,14 @@ import { getBalance, isUnlimited } from '../../shared/credits.ts';
 
 const BUDGET_MS = 40000;
 const STALE_MS = 6 * 60 * 1000;
-const OPS = ['decompose', 'edit', 'element', 'extract'];
+const OPS = ['decompose', 'edit', 'element', 'extract', 'backdrop'];
 
 // The studio's layer engine. action "start" begins one operation on an ad —
 //   decompose: extract every element of the frame (subject, objects, type) onto its own layer
 //   edit:      change one layer from a prompt (other layers can be referenced)
 //   element:   generate a new cut-out element
 //   extract:   lift a named object out of a layer into its own layer
+//   backdrop:  generate an empty, on-brand background for the ad's shape
 // — and action "poll" moves the running job forward and returns it.
 export default async function (req) {
   try {
@@ -52,6 +53,9 @@ export default async function (req) {
       if (op === 'element' && !String(data.prompt || '').trim()) {
         return Response.json({ error: 'Describe the element to make.' }, { status: 400 });
       }
+      if (op === 'backdrop' && !String(data.prompt || '').trim()) {
+        return Response.json({ error: 'Describe the background to make.' }, { status: 400 });
+      }
       if (op === 'edit' && (!String(data.prompt || '').trim() || !data.src)) {
         return Response.json({ error: 'Pick a layer and say what to change.' }, { status: 400 });
       }
@@ -66,6 +70,12 @@ export default async function (req) {
       }
 
       let fonts = [];
+      let world = '';
+      if (op === 'backdrop') {
+        // The campaign's brand world, so a new background sits on the brand's feed.
+        const campaign = creative.campaign_id ? await db.AdCampaign.get(creative.campaign_id).catch(() => null) : null;
+        world = String(campaign?.strategy?.brand_world || '');
+      }
       if (op === 'decompose') {
         // The brand's own typefaces, so the words are matched to them.
         const campaign = creative.campaign_id ? await db.AdCampaign.get(creative.campaign_id).catch(() => null) : null;
@@ -77,7 +87,7 @@ export default async function (req) {
       // for the segmentation boxes.
       const [read, size] =
         op === 'decompose' ? await Promise.all([readFrame(client, frame, fonts), imageSize(frame)]) : [null, null];
-      job = buildJob({ op, creative, params: { ...data, fonts, size }, read });
+      job = buildJob({ op, creative, params: { ...data, fonts, size, world }, read });
       if (!unlimited) await reserveLayerCredits(db, creative, job);
       else job.credits = 0;
     } else if (!job) {

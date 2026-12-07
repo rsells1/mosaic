@@ -30,7 +30,7 @@ const num = (value, min, max, fallback) => {
 };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export const LAYER_CREDITS = { decompose: 4, edit: 2, element: 2, extract: 3 };
+export const LAYER_CREDITS = { decompose: 4, edit: 2, element: 2, extract: 3, backdrop: 2 };
 
 const EDIT_CHAIN = ['nano_banana_pro', 'nano_banana', 'seedream_45'];
 const MAKE_CHAIN = ['nano_banana_pro', 'flux_2_pro', 'nano_banana'];
@@ -368,6 +368,25 @@ export function buildJob({ op, creative, params, read }) {
     };
   }
 
+  if (op === 'backdrop') {
+    // An empty scene for the ad, in its brand's world, with room for the product.
+    const want = clip(params.prompt, 600);
+    const prompt = [
+      `A photographic background plate for a ${aspect} social ad: ${want || 'a clean, on-brand setting'}.`,
+      params.world ? `It belongs to the brand's world: ${clip(params.world, 500)}.` : '',
+      'One real, believable place shot as a single photograph: one light direction, consistent perspective at a natural eye-level product-shot angle, real textures.',
+      'Leave a clear, uncluttered surface in the lower middle of the frame where a product can stand, and calm space near the top for a headline.',
+      'Empty set: no people, no products, no packaging, no text, no logos, no watermarks.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    return {
+      ...base,
+      params: { prompt: want },
+      steps: [step('make', 'make', { from: [], aspect, prompt })],
+    };
+  }
+
   throw new Error('Unknown layer operation.');
 }
 
@@ -571,6 +590,7 @@ export function jobResult(job, creative) {
   if (job.op === 'element') {
     return { src: out(job, 'cutout') || out(job, 'make'), name: job.params.name || job.params.prompt, person: Boolean(job.params.person) };
   }
+  if (job.op === 'backdrop') return { src: out(job, 'make'), prompt: job.params.prompt };
   if (job.op === 'extract') {
     // The editor cuts the layer's own pixels with the mask.
     return {

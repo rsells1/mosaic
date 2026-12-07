@@ -1,11 +1,11 @@
 import { useRef } from 'react';
-import { Box, Image as ImageIcon, Sparkles, Type, UserPlus } from 'lucide-react';
+import { Box, Image as ImageIcon, Mountain, Sparkles, Type, UserPlus } from 'lucide-react';
 import { SHAPES } from '@/lib/layers';
 
 const TILE =
   'group flex flex-col items-center justify-center gap-1.5 rounded-xl border border-white/[0.07] bg-white/[0.03] py-3 text-[11px] text-white/70 transition-all hover:-translate-y-0.5 hover:border-[#7d97ff]/50 hover:bg-white/[0.06] hover:text-white';
 
-export default function AddMenu({ onText, onText3d, onShape, onElement, onUpload, onCreator }) {
+export default function AddMenu({ onText, onText3d, onShape, onElement, onUpload, onCreator, onBackgrounds }) {
   const file = useRef(null);
   return (
     <div className="border-b border-white/[0.06] px-3 pb-3 pt-4">
@@ -25,6 +25,9 @@ export default function AddMenu({ onText, onText3d, onShape, onElement, onUpload
         </button>
         <button type="button" className={TILE} onClick={() => file.current?.click()}>
           <ImageIcon className="h-4 w-4" /> Image
+        </button>
+        <button type="button" className={TILE} onClick={onBackgrounds}>
+          <Mountain className="h-4 w-4 text-[#8ee6c4]" /> Backgrounds
         </button>
         <div className="col-span-3 rounded-xl border border-white/[0.07] bg-gradient-to-br from-[#2f5bff]/15 to-[#7c3aed]/10 p-1.5">
           <div className="mb-1 flex items-center gap-1 px-1 text-[10px] text-white/55">

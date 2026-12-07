@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   Check,
@@ -35,18 +35,28 @@ import LayersPanel from '@/components/editor/LayersPanel';
 import Inspector, { DIRECTOR } from '@/components/editor/Inspector';
 import PromptBar from '@/components/editor/PromptBar';
 import AddMenu from '@/components/editor/AddMenu';
+import BackgroundLibrary, { keepBackground } from '@/components/editor/BackgroundLibrary';
 import CreatorDialog from '@/components/editor/CreatorDialog';
 import { EditFocus, FinalizeCanvas, SplitCanvas, SplitSteps } from '@/components/editor/LayerFx';
 import { fetchCampaign } from '@/lib/studio';
 import { extractFromLayer, faithfulDoc } from '@/lib/faithful';
 
 const POLL_MS = 2500;
+// The frame's shape, as a ratio label ("4:5", "9:16", "1:1").
+const aspectOf = (doc) => {
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const w = Math.round(doc?.width || 1080);
+  const h = Math.round(doc?.height || 1080);
+  const d = gcd(w, h) || 1;
+  return `${w / d}:${h / d}`;
+};
 const JOB_LABEL = {
   decompose: 'Splitting into layers',
   creator: 'Casting the creator',
   edit: 'Re-imagining the layer',
   element: 'Making the element',
   extract: 'Lifting the object out',
+  backdrop: 'Making the background',
 };
 
 const LAYER_PATCH_SCHEMA = {
@@ -144,6 +154,8 @@ function Editor({ creative, campaignId, refetch }) {
   const busy = Boolean(job && job.status === 'running');
   const [thinking, setThinking] = useState('');
   const [casting, setCasting] = useState(false);
+  const [library, setLibrary] = useState(false);
+  const queryClient = useQueryClient();
   // A change asked for but not yet started on the server ({ op, layer_id }),
   // and the after-effect of one that just landed ({ kind: 'finalize' | 'applied' }).
   const [pending, setPending] = useState(null);
@@ -253,6 +265,35 @@ function Editor({ creative, campaignId, refetch }) {
     // Once, for the document the editor opened with.
   }, []);
 
+  // --- Backgrounds ------------------------------------------------------------
+  // The picture behind everything: the layer the split called the background,
+  // else a full-frame picture at the bottom of the stack. A new one replaces
+  // its picture in place, so every layer above keeps its spot.
+  const backgroundOf = (current) =>
+    current.layers.find((layer) => layer.role === 'background' && layer.type === 'image') ||
+    (current.layers[0]?.type === 'image' && current.layers[0].w >= 0.98 && current.layers[0].h >= 0.98 ? current.layers[0] : null);
+  const placeBackground = useCallback(
+    (src) => {
+      const current = getDoc();
+      const behind = backgroundOf(current);
+      const layers = behind
+        ? current.layers.map((layer) => (layer.id === behind.id ? { ...layer, src, hidden: false } : layer))
+        : [imageLayer({ src, name: 'Background', role: 'background' }), ...current.layers];
+      commit({ ...current, layers });
+    },
+    [commit, getDoc]
+  );
+  const flatWarning = () =>
+    toast({ title: 'Split into layers first', description: 'This ad is one flat picture, so a new background would cover the copy and the product. Split it, then pick a background.' });
+  const chooseBackground = (src) => {
+    if (doc.flat) {
+      flatWarning();
+      return;
+    }
+    placeBackground(src);
+    setLibrary(false);
+  };
+
   // --- Layer jobs ------------------------------------------------------------
   const apply = useCallback(
     async (done, layersDoc) => {
@@ -293,6 +334,11 @@ function Editor({ creative, campaignId, refetch }) {
         const made = imageLayer({ src: result.src, name: name.replace(/^\w/, (c) => c.toUpperCase()), role: 'element', x: 0.25, y: 0.5 - h / 2, w, h });
         addLayer(made);
         setFx({ kind: 'applied', id: made.id, fresh: true, at: Date.now() });
+      } else if (done.op === 'backdrop' && result.src) {
+        placeBackground(result.src);
+        await keepBackground({ kind: 'generated', url: result.src, prompt: String(result.prompt || '').slice(0, 400), name: 'Generated', aspect: aspectOf(current), campaign_id: campaignId });
+        queryClient.invalidateQueries({ queryKey: ['background-library'] });
+        toast({ title: 'New background in', description: 'Saved to your library too. Undo to go back.' });
       } else if (done.op === 'extract' && (result.mask || result.src)) {
         const source = current.layers.find((layer) => layer.id === result.layer_id);
         let lifted;
@@ -322,7 +368,7 @@ function Editor({ creative, campaignId, refetch }) {
       }
       await base44.entities.AdCreative.update(creative.id, { layer_job: { ...done, applied: true } }).catch(() => {});
     },
-    [addLayer, commit, creative.id, getDoc, patchLayer, rebuild, replace, setSelected, toast]
+    [addLayer, campaignId, commit, creative.id, getDoc, patchLayer, placeBackground, queryClient, rebuild, replace, setSelected, toast]
   );
 
   // An after-effect plays once, then clears.
@@ -651,6 +697,42 @@ function Editor({ creative, campaignId, refetch }) {
         }}
       />
 
+      <BackgroundLibrary
+        open={library}
+        busy={busy}
+        onClose={() => setLibrary(false)}
+        doc={doc}
+        creative={creative}
+        campaignId={campaignId}
+        current={backgroundOf(doc)?.src || ''}
+        onApply={chooseBackground}
+        onUpload={async (file) => {
+          try {
+            const url = await upload(file);
+            await keepBackground({ kind: 'upload', url, name: file.name.replace(/\.\w+$/, '').slice(0, 40) || 'Upload', aspect: aspectOf(doc), campaign_id: campaignId });
+            queryClient.invalidateQueries({ queryKey: ['background-library'] });
+            chooseBackground(url);
+          } catch (error) {
+            fail(error, 'Upload failed');
+          }
+        }}
+        onGenerate={async (prompt) => {
+          if (doc.flat) {
+            flatWarning();
+            return;
+          }
+          setLibrary(false);
+          await start({ op: 'backdrop', prompt });
+        }}
+        onSaveCurrent={async () => {
+          const url = backgroundOf(doc)?.src;
+          if (!url) return;
+          const kept = await keepBackground({ kind: 'ad', url, name: (creative.headline || 'From an ad').slice(0, 40), aspect: aspectOf(doc), campaign_id: campaignId });
+          queryClient.invalidateQueries({ queryKey: ['background-library'] });
+          toast({ title: kept ? 'Kept in your library' : 'Could not keep it', description: kept ? 'Pick it for any ad from Backgrounds.' : 'Try again in a moment.' });
+        }}
+      />
+
       <div className="flex min-h-0 flex-1">
         {/* Left rail */}
         <aside className="relative z-10 flex w-[272px] shrink-0 flex-col border-r border-white/[0.06] bg-[#0a0a10]/80 backdrop-blur-xl">
@@ -661,6 +743,7 @@ function Editor({ creative, campaignId, refetch }) {
             onElement={focusElement}
             onUpload={uploadLayer}
             onCreator={() => setCasting(true)}
+            onBackgrounds={() => setLibrary(true)}
           />
           <LayersPanel editor={editor} activity={activity} />
           {doc.flat ? (
