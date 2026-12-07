@@ -672,6 +672,11 @@ function Editor({ creative, campaignId, refetch }) {
       } else if ((event.key === 'Delete' || event.key === 'Backspace') && layer && !layer.locked) {
         event.preventDefault();
         removeLayer(layer.id);
+      } else if (mod && layer && (event.code === 'BracketRight' || event.code === 'BracketLeft')) {
+        // ⌘] forward, ⌘[ backward; with ⇧, all the way to the front or back.
+        event.preventDefault();
+        const up = event.code === 'BracketRight';
+        editor.orderLayer(layer.id, event.shiftKey ? (up ? 'front' : 'back') : up ? 'forward' : 'backward');
       } else if (event.key === 'Escape') {
         setSelected('');
       } else if (layer && !layer.locked && event.key.startsWith('Arrow')) {
@@ -684,7 +689,7 @@ function Editor({ creative, campaignId, refetch }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [duplicateLayer, getDoc, patchLayer, redo, removeLayer, selected, setSelected, undo]);
+  }, [duplicateLayer, editor, getDoc, patchLayer, redo, removeLayer, selected, setSelected, undo]);
 
   const status = busy ? (job.params?.person ? JOB_LABEL.creator : JOB_LABEL[job.op]) || 'Working' : thinking || (pending ? 'Initializing' : '');
 

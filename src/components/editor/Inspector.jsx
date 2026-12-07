@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, FlipHorizontal2, Loader2, RotateCcw, Sparkles, Upload, Wand2 } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine, FlipHorizontal2, Loader2, RotateCcw, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { cn } from '@/lib/utils';
 import { ADJUST_DEFAULTS, BLEND_MODES, FONTS, MATERIALS, SHAPES, isAdjusted } from '@/lib/layers';
@@ -123,7 +123,7 @@ function Pills({ value, options, onChange }) {
 }
 
 export default function Inspector({ editor, creative, onUpload, onFit, fitting = false }) {
-  const { doc, selected, patchLayer, endGesture } = editor;
+  const { doc, selected, patchLayer, endGesture, orderLayer } = editor;
   const layer = doc.layers.find((item) => item.id === selected);
   const fileRef = useRef(null);
   const [rewriting, setRewriting] = useState(false);
@@ -141,6 +141,7 @@ export default function Inspector({ editor, creative, onUpload, onFit, fitting =
     );
   }
 
+  const index = doc.layers.indexOf(layer);
   const live = (patch) => patchLayer(layer.id, patch, { transient: true });
   const set = (patch) => patchLayer(layer.id, patch);
   const W = doc.width;
@@ -194,6 +195,32 @@ export default function Inspector({ editor, creative, onUpload, onFit, fitting =
         <Row label="Blend">
           <Select value={layer.blend || 'normal'} options={BLEND_MODES} onChange={(v) => set({ blend: v })} />
         </Row>
+        <div className="flex items-center gap-3">
+          <span className="w-16 shrink-0 text-[12px] text-white/55">Order</span>
+          <div className="flex flex-1 items-center gap-1">
+            {[
+              ['back', 'Send to back (⇧⌘[)', ArrowDownToLine, index === 0],
+              ['backward', 'Send backward (⌘[)', ArrowDown, index === 0],
+              ['forward', 'Bring forward (⌘])', ArrowUp, index === doc.layers.length - 1],
+              ['front', 'Bring to front (⇧⌘])', ArrowUpToLine, index === doc.layers.length - 1],
+            ].map(([where, label, Icon, off]) => (
+              <button
+                key={where}
+                type="button"
+                title={label}
+                aria-label={label}
+                disabled={off}
+                onClick={() => orderLayer(layer.id, where)}
+                className="flex h-7 flex-1 items-center justify-center rounded-md bg-white/5 text-white/70 hover:bg-white/10 hover:text-white disabled:opacity-30"
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
+          </div>
+          <span className="w-10 shrink-0 text-right font-mono text-[11px] text-white/40">
+            {index + 1}/{doc.layers.length}
+          </span>
+        </div>
       </Section>
 
       {layer.type === 'image' ? (

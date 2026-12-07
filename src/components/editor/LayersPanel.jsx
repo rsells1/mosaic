@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Box, ChevronDown, ChevronUp, Copy, Eye, EyeOff, Image as ImageIcon, Lock, Trash2, Type, Unlock } from 'lucide-react';
+import { Box, ChevronDown, ChevronUp, Copy, Eye, EyeOff, GripVertical, Image as ImageIcon, Lock, Trash2, Type, Unlock } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { mentionKey } from '@/lib/layers';
 
@@ -31,7 +31,21 @@ function Thumb({ layer }) {
 export default function LayersPanel({ editor, activity = {} }) {
   const { doc, selected, setSelected, patchLayer, removeLayer, duplicateLayer, moveLayer } = editor;
   const [renaming, setRenaming] = useState('');
+  // Drag to reorder: the row being dragged, and where it would land.
+  const [dragging, setDragging] = useState('');
+  const [drop, setDrop] = useState(null);
   const top = [...doc.layers].reverse();
+
+  // Puts the dragged layer just above (in front of) or below (behind) another.
+  const place = (id, targetId, above) => {
+    const from = doc.layers.findIndex((layer) => layer.id === id);
+    if (from < 0 || id === targetId) return;
+    const rest = doc.layers.filter((layer) => layer.id !== id);
+    const at = rest.findIndex((layer) => layer.id === targetId);
+    if (at < 0) return;
+    const to = above ? at + 1 : at;
+    if (to !== from) moveLayer(from, to);
+  };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -50,10 +64,34 @@ export default function LayersPanel({ editor, activity = {} }) {
               key={layer.id}
               role="button"
               tabIndex={0}
+              draggable={renaming !== layer.id}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', layer.id);
+                setDragging(layer.id);
+              }}
+              onDragEnd={() => {
+                setDragging('');
+                setDrop(null);
+              }}
+              onDragOver={(event) => {
+                if (!dragging || dragging === layer.id) return;
+                event.preventDefault();
+                const box = event.currentTarget.getBoundingClientRect();
+                const above = event.clientY < box.top + box.height / 2;
+                if (drop?.id !== layer.id || drop.above !== above) setDrop({ id: layer.id, above });
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (dragging && drop) place(dragging, drop.id, drop.above);
+                setDragging('');
+                setDrop(null);
+              }}
               onClick={() => setSelected(layer.id)}
               onKeyDown={(event) => event.key === 'Enter' && setSelected(layer.id)}
               className={cn(
-                'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors',
+                'group relative flex cursor-grab items-center gap-2 rounded-lg py-1.5 pl-0.5 pr-2 transition-colors active:cursor-grabbing',
+                dragging === layer.id && 'opacity-40',
                 active ? 'bg-[#2f5bff]/20 ring-1 ring-[#7d97ff]/60' : 'hover:bg-white/5',
                 !layer.visible && 'opacity-50',
                 busy && 'layerfx-row-busy',
@@ -61,6 +99,10 @@ export default function LayersPanel({ editor, activity = {} }) {
               )}
               style={fresh ? { animationDelay: `${row * 120}ms` } : undefined}
             >
+              {drop?.id === layer.id ? (
+                <span className={cn('pointer-events-none absolute inset-x-1 h-0.5 rounded bg-[#7d97ff]', drop.above ? '-top-[3px]' : '-bottom-[3px]')} />
+              ) : null}
+              <GripVertical className="h-3.5 w-3.5 shrink-0 text-white/20 group-hover:text-white/50" aria-hidden />
               <Thumb layer={layer} />
               <div className="min-w-0 flex-1">
                 {renaming === layer.id ? (

@@ -131,6 +131,19 @@ export function useDoc(initial) {
     [commit]
   );
 
+  // Moves a layer in the stack: 'front', 'forward', 'backward' or 'back'.
+  const orderLayer = useCallback(
+    (id, where) => {
+      const layers = current.current.layers;
+      const from = layers.findIndex((layer) => layer.id === id);
+      if (from < 0) return;
+      const last = layers.length - 1;
+      const to = { front: last, forward: Math.min(last, from + 1), backward: Math.max(0, from - 1), back: 0 }[where] ?? from;
+      if (to !== from) moveLayer(from, to);
+    },
+    [moveLayer]
+  );
+
   const undo = useCallback(() => {
     if (!past.current.length) return;
     future.current = [clone(current.current), ...future.current];
@@ -162,6 +175,7 @@ export function useDoc(initial) {
     removeLayer,
     duplicateLayer,
     moveLayer,
+    orderLayer,
     undo,
     redo,
     canUndo: past.current.length > 0,
