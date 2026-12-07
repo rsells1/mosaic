@@ -18,6 +18,7 @@ import { falNow } from './fal.ts';
 import { DIRECTIONS, VIDEO_MODELS, fitSeconds, imageCost, videoModel } from './studioModels.ts';
 import { direct } from './studioDirector.ts';
 import { reviewLock } from './studioProducts.ts';
+import { SCENE_CHECK, sceneBrief } from './studioScene.ts';
 
 export const MAX_FRAME_TAKES = 3; // the first frame plus two re-shoots
 export const MAX_FILM_TAKES = 2; // the first take plus one retake
@@ -53,6 +54,7 @@ function brief(creative, ctx) {
     ctx.product?.title ? `Product: ${ctx.product.title}${ctx.product.description ? ` — ${clip(ctx.product.description, 240)}` : ''}.` : '',
     `Headline: ${creative.headline || '—'}. Post copy: ${clip(creative.primary_text, 220) || '—'}.`,
     `Shot intent: ${creative.motion_prompt || 'a hero beat on the product'}.`,
+    sceneBrief(creative, ctx.campaign),
     ctx.product ? reviewLock(ctx.product, ctx.otherProducts) : '',
     creative.spoken_line ? `Spoken line planned: "${creative.spoken_line}".` : 'No dialogue planned.',
   ]
@@ -111,6 +113,7 @@ export async function reviewFrame(client, creative, ctx) {
     '- it is the only product in the frame: any other product, a second different item, an invented variant or a product from another brand is a reshoot;',
     '- the creator, if any, is clearly the same person as their reference, with natural hands and anatomy;',
     '- nothing written in the frame: words in a keyframe smear when animated;',
+    `- ${SCENE_CHECK} Any of these is a reshoot;`,
     '- the composition leaves room for the planned action and camera move, the subject is not cut off, and the pose is a believable mid-moment, not a frozen stock photo;',
     '- it would stop a scroll in the first second, and suits the format and platform.',
     `Score it 1–10. ${
@@ -176,16 +179,18 @@ export async function reviewStill(client, creative, ctx) {
     'You are the creative director checking a finished still ad before it ships. Image 1 is the ad.',
     refs.length ? `The other images are references: ${refs.map((ref, i) => `image ${i + 2} is ${ref.what}`).join('; ')}.` : '',
     `AD: ${creative.title}. ${creative.aspect_ratio} for ${creative.platform}. Headline: ${creative.headline || '—'}.`,
+    sceneBrief(creative, ctx.campaign),
     ctx.product ? reviewLock(ctx.product, ctx.otherProducts) : '',
     '',
     'Check, harshly:',
     '- the product in the ad is the real product of the reference — the same object, shape, proportions, colour, label and logo, not a similar-looking one; garbled or invented text on it is a defect;',
     '- it is the only product in the ad: any other product, a second different item, an invented variant (another colour, flavour, size or pack), or another brand\'s goods is a defect;',
     words.length ? `- the words in the frame are exactly: ${words.map((w) => `"${w}"`).join(' / ')} — spelt right, nothing else written;` : '- there are no words in the frame other than the product\'s own label;',
+    `- ${SCENE_CHECK}`,
     '- hands, faces and anatomy are natural.',
     `Score it 1–10. ${
       canReshoot
-        ? 'Verdict "reshoot" for any product problem or garbled text, and give frame_prompt: the complete rewritten image prompt (60–120 words, no quoted text) that fixes it — describe the one product exactly and keep everything else that worked. Otherwise "approve".'
+        ? 'Verdict "reshoot" for any product problem, garbled text or a background that fails the check, and give frame_prompt: the complete rewritten image prompt (60–120 words, no quoted text) that fixes it — describe the one product exactly, set it in the one place the ad\'s story happens, and keep everything else that worked. Otherwise "approve".'
         : 'This is the last take: verdict "approve", and say in note what is still wrong, if anything.'
     }`,
     'note: one sentence for the client on what you saw.',

@@ -22,6 +22,7 @@ import {
 import { agentReady } from './studioAgent.ts';
 import { askOpus } from './opus.ts';
 import { pictureLock, productName, productPhotos, productSheet } from './studioProducts.ts';
+import { SCENE_RULE, scenePicture } from './studioScene.ts';
 
 export const DIRECTOR_MODEL = 'claude_opus_5_5';
 
@@ -280,8 +281,9 @@ export function strategySchema(directions, productIds = []) {
           tone: { type: 'string' },
           guardrails: { type: 'array', items: { type: 'string' } },
           routing: { type: 'string' },
+          brand_world: { type: 'string' },
         },
-        required: ['big_idea', 'audience_insight', 'positioning'],
+        required: ['big_idea', 'audience_insight', 'positioning', 'brand_world'],
       },
       concepts: {
         type: 'array',
@@ -294,11 +296,13 @@ export function strategySchema(directions, productIds = []) {
             insight: { type: 'string' },
             hook: { type: 'string' },
             visual_world: { type: 'string' },
+            scene: { type: 'string' },
+            scene_logic: { type: 'string' },
             creator_id: { type: 'string' },
             ...(several ? { product_id: { type: 'string', enum: productIds } } : {}),
             why: { type: 'string' },
           },
-          required: ['name', 'direction', 'angle', 'hook', 'visual_world', ...(several ? ['product_id'] : [])],
+          required: ['name', 'direction', 'angle', 'hook', 'visual_world', 'scene', ...(several ? ['product_id'] : [])],
         },
       },
     },
@@ -335,12 +339,13 @@ export function strategyPrompt(ctx) {
     benchSheet(campaign),
     '',
     'Write:',
-    '1. strategy — big_idea (one sentence the whole batch hangs on), audience_insight (the true, specific thing about the buyer this campaign exploits), tension (what stops them buying today), positioning (why this product, in one line), proof_points (only real ones from the facts), tone, guardrails (what no ad may do, including brief mandatories and banned words), routing (two sentences on how you will spend the model bench across this batch and why).',
-    `2. concepts — exactly ${concepts} distinct concepts. Each is a different reason to buy or a different emotional door, not the same idea reworded. Give each a short name, one direction key from the list, the angle, the insight it rides on, a scroll-stopping hook line, the visual_world (setting, light, palette, camera, wardrobe, props — concrete enough to shoot), creator_id from the cast when a person is on screen (or empty), and why it will convert.`,
+    '1. strategy — big_idea (one sentence the whole batch hangs on), audience_insight (the true, specific thing about the buyer this campaign exploits), tension (what stops them buying today), positioning (why this product, in one line), proof_points (only real ones from the facts), tone, guardrails (what no ad may do, including brief mandatories and banned words), routing (two sentences on how you will spend the model bench across this batch and why), brand_world (60–110 words: the brand\'s visual world as its own imagery and kit show it — the kinds of places it shoots in, the light, how its palette shows up in sets, surfaces and props, the props it uses, the mood; concrete enough that a photographer could shoot a new scene that sits on the brand\'s feed. When brand images are attached, read it from them).',
+    `2. concepts — exactly ${concepts} distinct concepts. Each is a different reason to buy or a different emotional door, not the same idea reworded. Give each a short name, one direction key from the list, the angle, the insight it rides on, a scroll-stopping hook line, the scene (the ONE real place the story happens in, in 15–40 words: location, surfaces, time of day — inside the brand world), the scene_logic (one sentence: why this place makes the hook land, e.g. the moment the problem is felt), the visual_world (light, palette, camera, wardrobe, props in that one scene — concrete enough to shoot), creator_id from the cast when a person is on screen (or empty), and why it will convert.`,
     'Cover the funnel: at least one concept that names the problem, one that proves the product, and one that sells the offer or the outcome. Mix people-led and product-led concepts unless the directions say otherwise.',
     products.length > 1
       ? `Every concept sells exactly one product: set its product_id from the PRODUCTS list. Give every product at least one concept, and write each concept's hook, angle and visual_world about that product alone — never two products in one concept.`
       : '',
+    SCENE_RULE,
     'Never invent claims, prices, numbers, reviews, awards or results. Respect every guardrail.',
   ].join('\n');
 }
@@ -385,6 +390,8 @@ export function normaliseStrategy(raw, campaign, productIds = []) {
       insight: clip(concept?.insight, 240),
       hook: clip(concept?.hook, 120),
       visual_world: clip(concept?.visual_world, 500),
+      scene: clip(concept?.scene, 400),
+      scene_logic: clip(concept?.scene_logic, 240),
       creator_id: clip(concept?.creator_id, 64),
       product_id: clip(concept?.product_id, 64),
       why: clip(concept?.why, 240),
@@ -402,6 +409,7 @@ export function normaliseStrategy(raw, campaign, productIds = []) {
       tone: clip(strategy.tone, 120),
       guardrails: list(strategy.guardrails).slice(0, 8).map((item) => clip(item, 200)),
       routing: clip(strategy.routing, 500),
+      brand_world: clip(strategy.brand_world, 700),
     },
     concepts: assignProducts(concepts, productIds),
   };
@@ -510,7 +518,7 @@ const AD_RULES = [
   '- primary_text: the post copy above the ad, native to the platform, 1–3 short sentences, max 220 characters, hook first. No hashtags unless TikTok. No emoji spam (one at most).',
   `- cta: one of ${CTAS.join(', ')}`,
   '- overlay_lines: IMAGE ads only — 0 to 3 short lines of type set inside the picture (each max 32 characters), e.g. a hook, a proof line, the offer. Empty for clean photographic ads. Always empty for video ads.',
-  '- image_prompt: the frame, written like a shot list for a world-class photographer: subject and action, product placement, setting, light quality and direction, lens and camera height, composition with room for the overlay type and platform UI, colour palette, texture. 50–110 words. Never put words in quotes here — type belongs in overlay_lines.',
+  '- image_prompt: the frame, written like a shot list for a world-class photographer: subject and action, product placement (resting on a named surface or in a hand, at true scale), the setting — the concept\'s scene, one place seen as one photograph —, light quality and direction, lens and camera height, composition with room for the overlay type and platform UI, colour palette, texture. 50–110 words. Never put words in quotes here — type belongs in overlay_lines.',
   '- motion_prompt: VIDEO ads only — the shot plan: one clear action that sells the product, one camera move, the beats in order with rough timings, the end frame a CTA can sit on, and (for models with sound) the sound. 40–90 words. One continuous shot unless the model cuts. After the keyframe is rendered the director looks at it and rewrites this in the video model\'s own prompt style, so make the intent unmistakable. Empty for image ads.',
   '- For VIDEO ads the image_prompt is FRAME ONE of that shot, not a poster: the subject caught at the start of the action, room in the direction of movement, the product in focus and unobstructed, hands natural, and never any words in the frame.',
   '- spoken_line: VIDEO ads only, and only when a person talks to camera and the chosen video model has native audio — the exact words, natural and conversational, max 22 words for 8 seconds. Empty otherwise.',
@@ -518,7 +526,9 @@ const AD_RULES = [
   '- image_model and video_model: the bench key that will make this ad best. Text in frame → a model strong at typography. A real person → identity-locked models. Talking to camera → a video model with native audio. Product physics or camera moves → a silent motion specialist. Spend cinematic models on hero concepts. video_model empty for image ads.',
   '- model_reason: why those models, max 18 words.',
   '- creator_id: the cast id for the person on screen, or empty.',
-  'Every ad in the batch must be visibly different from the others: new hook, new frame, new setting or moment. Stay inside the slot\'s concept and the strategy. Respect every guardrail. Never invent a price, number, review or claim.',
+  SCENE_RULE,
+  'The background is the story\'s place, not decoration: if the hook is a moment (a 3pm slump, a gym bag, a picnic), the frame is that moment\'s place. Room for overlay type comes from a calm part of that same scene, not from a second backdrop.',
+  'Every ad in the batch must be visibly different from the others: new hook, new frame, new moment or angle within the concept\'s world. Stay inside the slot\'s concept and the strategy. Respect every guardrail. Never invent a price, number, review or claim.',
 ];
 
 export function batchPrompt(ctx, slots) {
@@ -537,12 +547,13 @@ export function batchPrompt(ctx, slots) {
     `BIG IDEA: ${strategy.big_idea || ''}`,
     strategy.audience_insight ? `AUDIENCE INSIGHT: ${strategy.audience_insight}` : '',
     strategy.positioning ? `POSITIONING: ${strategy.positioning}` : '',
+    strategy.brand_world ? `BRAND WORLD (every scene lives in it): ${strategy.brand_world}` : '',
     list(strategy.guardrails).length ? `GUARDRAILS: ${list(strategy.guardrails).join(' | ')}` : '',
     '',
     'CONCEPTS:',
     ...concepts.map(
       (concept) =>
-        `[${concept.index}] ${concept.name}${several ? ` — sells ${nameOf(concept.product_id)}` : ''} — direction ${concept.direction}. Angle: ${concept.angle}. Hook: ${concept.hook}. World: ${concept.visual_world}${concept.creator_id ? ` Creator: ${concept.creator_id}.` : ''}`
+        `[${concept.index}] ${concept.name}${several ? ` — sells ${nameOf(concept.product_id)}` : ''} — direction ${concept.direction}. Angle: ${concept.angle}. Hook: ${concept.hook}.${concept.scene ? ` Scene: ${concept.scene}${concept.scene_logic ? ` (${concept.scene_logic})` : ''}.` : ''} World: ${concept.visual_world}${concept.creator_id ? ` Creator: ${concept.creator_id}.` : ''}`
     ),
     '',
     benchSheet(campaign),
@@ -696,7 +707,7 @@ export function frameRefs({ creative, product, creator, stillUrl }) {
   return refs;
 }
 
-export function framePrompt({ creative, product, brand, creator, refs }) {
+export function framePrompt({ creative, product, brand, creator, refs, campaign = null }) {
   const palette = Array.isArray(brand?.palette)
     ? brand.palette.map((item) => item?.hex).filter(Boolean).slice(0, 4)
     : [];
@@ -712,6 +723,7 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
   return [
     `A ${creative.aspect_ratio} ${creative.kind === 'video' ? 'opening frame of a video' : 'still'} ad for ${creative.platform || 'social feeds'}${name ? `, advertising ${name}` : ''}.`,
     creative.image_prompt,
+    scenePicture(creative, campaign, { overlay: overlay.length > 0 }),
     creative.kind === 'video'
       ? `This image is the FIRST FRAME of a video shot that continues: ${clip(creative.motion_prompt, 400) || 'a slow hero move on the product'}. Compose for that motion — the subject caught at the start of the action with room to move, the product unobstructed and in sharp focus, natural hands and pose, real depth and light that a camera can travel through. Absolutely no words, captions or graphics.`
       : '',
@@ -730,7 +742,9 @@ export function framePrompt({ creative, product, brand, creator, refs }) {
     overlay.length
       ? `Set these exact words as crisp, professional ad typography, spelled exactly as written, with strong contrast and clear hierarchy (first line largest)${font ? `, in a typeface like ${font}` : ''}: ${overlay.map((line) => `"${line}"`).join(' / ')}. No other words anywhere in the image.`
       : 'No text, captions, watermarks or added logos anywhere in the frame.',
-    palette.length ? `Let the brand palette lead the colour: ${palette.join(', ')}.` : '',
+    palette.length
+      ? `Let the brand palette (${palette.join(', ')}) show up naturally in the scene — its surfaces, props, wardrobe and light — rather than as flat blocks of colour.`
+      : '',
     SAFE_ZONE[creative.aspect_ratio] || SAFE_ZONE['9:16'],
     'Award-winning advertising photography: intentional light, real textures, true-to-life colour, sharp focus on the product, no AI artefacts, no extra fingers, no duplicated product.',
   ]

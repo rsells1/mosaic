@@ -10,7 +10,7 @@ const VERDICT = {
 };
 
 const LIVE = {
-  still_review: 'Checking the product',
+  still_review: 'Checking the frame',
   frame_review: 'Looking at the frame',
   film_review: 'Watching the take',
   board: 'Writing the storyboard',

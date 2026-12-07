@@ -294,7 +294,7 @@ export const DIRECTIONS = {
   },
   problem_solution: {
     label: 'Problem / solution',
-    hint: 'Open on the pain, show the product as the fix.',
+    hint: 'Open on the pain in the place it happens, show the product as the fix in that same place.',
     people: true,
     speaks: true,
   },
@@ -342,7 +342,7 @@ export const DIRECTIONS = {
   },
   before_after: {
     label: 'Before / after',
-    hint: 'The visible change the product makes, side by side or as a cut.',
+    hint: 'The visible change the product makes, shown as a cut between two moments in time (video) or one frame of the after with the before told in words — never two scenes glued into one picture.',
     people: true,
     speaks: false,
   },

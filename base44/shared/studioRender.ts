@@ -172,7 +172,7 @@ export async function queueCreatives({ client, db, unlimited, creatives }) {
 function submitStill(creative, ctx, model, tried) {
   const creator = ctx.creators.get(creative.creator_id) || null;
   const refs = frameRefs({ creative, product: ctx.product, creator });
-  const prompt = framePrompt({ creative, product: ctx.product, brand: ctx.brand, creator, refs });
+  const prompt = framePrompt({ creative, product: ctx.product, brand: ctx.brand, creator, refs, campaign: ctx.campaign });
 
   let key = model;
   const seen = [...tried];
@@ -260,12 +260,12 @@ async function finishStage(creative, ctx, polled) {
   if (render.stage === 'keyframe') {
     const stored = await storeFile(ctx.client, polled.url, `${creative.id}-frame-${Date.now()}`, 'png');
     const next = { ...creative, image_url: stored, cost_usd: cost, used_models: used };
-    if (creative.kind !== 'video' && productPhotos(ctx.product).length) {
-      // A still with a real product is checked before it ships: the right
-      // product, and no other.
+    if (creative.kind !== 'video' && (productPhotos(ctx.product).length || ctx.review)) {
+      // A still is checked before it ships: the right product and no other,
+      // and one believable, on-brand place that serves the story.
       return {
         status: 'keyframe',
-        stage_label: 'Checking the product',
+        stage_label: 'Checking the frame',
         image_url: stored,
         cost_usd: cost,
         used_models: used,
@@ -664,6 +664,7 @@ export async function tickCampaign({ client, db, campaign, deadline, labels, unl
 
   const ctx = {
     client,
+    campaign,
     product,
     products,
     brand,

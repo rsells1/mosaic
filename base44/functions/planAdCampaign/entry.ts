@@ -180,7 +180,16 @@ export default async function (req) {
       const result = await direct(client, {
         prompt: strategyPrompt(ctx),
         schema: strategySchema(directions, ids),
-        fileUrls: (campaign.brief_files || []).slice(0, 3),
+        // The brand's own photography shows the planner its world: the places,
+        // light and palette every scene is set in.
+        fileUrls: [
+          ...(campaign.brief_files || []).slice(0, 3),
+          ...(Array.isArray(ownBrand?.images) ? ownBrand.images : [])
+            .filter((image) => image?.kind !== 'logo' && image?.kind !== 'icon')
+            .map((image) => String(image?.url || ''))
+            .filter((url) => /^https:\/\/.+\.(png|jpe?g|webp)(\?|$)/i.test(url))
+            .slice(0, 4),
+        ],
       });
       usedModel = result.model;
       strategy = normaliseStrategy(result.out, campaign, ids);

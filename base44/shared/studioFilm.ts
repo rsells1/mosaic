@@ -40,6 +40,7 @@ import {
 } from './studioModels.ts';
 import { direct } from './studioDirector.ts';
 import { pictureLock, reviewLock } from './studioProducts.ts';
+import { SCENE_CHECK, SCENE_RULE, sceneBrief } from './studioScene.ts';
 
 export const FILM_STAGES = ['board', 'frames', 'board_review', 'voice', 'clips', 'clip_review', 'cut', 'captions'];
 // The stages that wait on an Opus call.
@@ -92,6 +93,8 @@ function brief(creative, ctx) {
     ctx.brand?.name ? `BRAND: ${ctx.brand.name}${ctx.brand.voice ? `, voice: ${clip(ctx.brand.voice, 160)}` : ''}.` : '',
     creator ? `CREATOR ON SCREEN: ${creator.name || 'the creator'}${creator.description ? ` — ${clip(creator.description, 160)}` : ''}.` : 'No creator: product and hands only, or no people.',
     `HEADLINE: ${creative.headline || '—'}. POST COPY: ${clip(creative.primary_text, 240) || '—'}. CTA: ${creative.cta || '—'}.`,
+    sceneBrief(creative, ctx.campaign),
+    SCENE_RULE,
     `THE WRITER'S SHOT IDEA: ${clip(creative.image_prompt, 500) || '—'} / ${clip(creative.motion_prompt, 400) || '—'}.`,
     creative.spoken_line ? `THE WRITER'S LINE: "${clip(creative.spoken_line, 300)}".` : '',
   ]
@@ -169,7 +172,7 @@ export async function writeBoard(client, creative, ctx) {
     ...CRAFT.map((rule) => `- ${rule}`),
     '',
     'FIELDS',
-    '- continuity: one paragraph that is added to every frame: the creator\'s look and exact wardrobe, the one location, time of day and light, colour palette, and the camera feel (phone-shot UGC or cinematic). Specific enough that every frame matches.',
+    '- continuity: one paragraph that is added to every frame: the creator\'s look and exact wardrobe, the one location (the concept\'s place, as described above, in the brand world), time of day and light, colour palette, and the camera feel (phone-shot UGC or cinematic). Specific enough that every frame matches.',
     '- story: one sentence on how the ad plays.',
     '- shots[].role: hook, problem, demo, proof, product, payoff or cta.',
     '- shots[].frame_prompt: 60–110 words describing the still frame as a photograph — the exact moment, subject, pose, hands, where the product is and which way its label faces, framing and lens, background. It is the FIRST frame of the clip, so it shows the start of the action with room for it. Never put quoted words in it.',
@@ -271,6 +274,7 @@ function framePromptFor(shot, film, creative, refs, product) {
         ? 'Match the earlier frame of this ad exactly: the same person, hair, wardrobe, location and light — only the moment and framing change.'
         : 'Match the earlier frame of this ad for location, surfaces, colour and light only; no person in this frame unless described above.'
       : '',
+    'One continuous real place photographed in a single exposure — never split into halves, panels or a collage, never two backgrounds joined. Anything in the shot rests on a real surface or in a hand, at true scale, with a contact shadow from the scene\'s own light.',
     'A natural mid-moment, real light, natural hands. No captions, titles, watermarks, signs, screens or added text anywhere in the frame; no mirrors or reflections; no second person.',
   ]
     .filter(Boolean)
@@ -419,6 +423,7 @@ export async function reviewSheet(client, film, creative, ctx) {
     '- natural hands and anatomy, one person only, no mirrors or reflections;',
     '- no added text: captions, titles, signs, screens, watermarks;',
     '- the location, light and palette match across the shots so they cut together;',
+    `- ${SCENE_CHECK} Any of these is a redraw;`,
     '- the frame shows what its line says, has room for its action, and shot 1 would stop a scroll;',
     'Then read the frames in order as the ad: does it tell the story clearly?',
     '',

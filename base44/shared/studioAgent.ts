@@ -23,6 +23,7 @@ import { VOICES, voiceFor } from './render.ts';
 import { ASPECT_SPECS, DIRECTIONS, IMAGE_MODELS, VIDEO_MODELS } from './studioModels.ts';
 import { kitColours, kitFonts, kitLogos } from './brandKit.ts';
 import { reviewLock } from './studioProducts.ts';
+import { SCENE_CHECK, sceneBrief } from './studioScene.ts';
 
 const MODEL = 'claude-opus-5-5';
 const AGENT_NAME = 'Mosaic Ad Director';
@@ -127,6 +128,13 @@ Each ad sells exactly the one product named in its brief, and that product is th
 - The brand imagery under /mnt/session/uploads/brand/ is a reference for the look only. The products in it are NOT this ad's product: never copy them into a frame or pass that imagery to a model in a way that brings its products along.
 - When the brief names other products of the same campaign, those belong to other ads: keep them out of this one.
 - When you look at a frame or a take, a wrong or extra product is a defect like a misspelt label: redraw or retake it.
+
+# The scene makes sense
+Every frame is one photograph of ONE real, believable place: the place the brief gives for this concept, where its story and hook happen, styled like the brand world in the brief and the brand imagery.
+- One location, one light direction, one continuous space with consistent perspective from front to back. Never a frame split into two scenes (a room on top and a coloured studio below), a collage, a picture-in-picture or a "before | after" made of two pictures. Contrast between moments is told across shots of a video, or by your layout on a flat, solid brand-colour panel.
+- Generate the product IN the scene with an edit model that takes the product photos as references, so the scene's light falls on it. Composite the real product cut-out only when a model cannot keep the label right, and then match it to the scene: same perspective and camera height, true scale against the hands and props around it, a soft contact shadow on the surface it rests on, light from the scene's direction, and the scene's colour grade. A product that floats, is pasted on, is out of scale or sits in a fake spotlight on a different backdrop is a defect.
+- Do not generate an empty backdrop and drop the product on it, and do not fill spare space with a second, unrelated picture: room for type comes from a calm part of the same scene, or from a flat brand-colour panel of your layout.
+- If the planner's visual idea would break these rules, keep its story and fix the picture.
 
 # The brand kit is law
 Every ad is built from the client's brand kit, given in the brief with its files under /mnt/session/uploads/brand/. Off-brand work is wrong work, however good it looks.
@@ -368,6 +376,8 @@ function briefFor(group, ctx, refs) {
   text += line('Concept', [lead.concept_name, group.length === 1 ? lead.title : ''].filter(Boolean).join(' — '));
   text += line('Creative direction', direction ? `${direction.label} — ${direction.hint}` : lead.direction);
   text += line(group.length === 1 ? 'fal budget for this ad' : 'fal budget for the whole set', `about $${falBudget}`);
+  const scene = sceneBrief(lead, ctx.campaign);
+  if (scene) text += line('The scene (one place, every frame — see your scene rules)', scene);
   text += group.map((creative, index) => adSection(creative, index, group.length)).join('');
 
   text += `\n# The product (the only product in ${group.length === 1 ? 'this ad' : 'these ads'})\n`;
@@ -467,6 +477,7 @@ function rubricFor(group, brand, product = null, others = []) {
       (others || []).length ? `, and none of the campaign's other products (${others.map((other) => other.title || 'another product').join(', ')})` : ''
     }.`,
     `Every word visible in ${many ? 'any ad' : 'the ad'} is spelt correctly and reads cleanly; there is no garbled or nonsense text anywhere (signs, packaging, captions).`,
+    `${SCENE_CHECK.replace(/^BACKGROUND: /, `Background${many ? ' (every ad)' : ''}: `)}`,
     `People look real and whole: natural hands with the right number of fingers, eyes, teeth and limbs; the product is held or placed believably, at a believable scale.`,
     `${many ? 'Every ad follows' : 'The ad follows'} the brief's concept and creative direction and would make sense to a viewer seeing it once with the sound off.`,
     ...(many ? ['Each ad is composed for its own shape: nothing important cut off, stretched or letterboxed.'] : []),
