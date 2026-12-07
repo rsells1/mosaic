@@ -81,6 +81,30 @@ export function loadFonts() {
   document.head.appendChild(link);
 }
 
+// Typefaces outside the editor's own list — a brand's fonts — loaded from their
+// file when the kit has one, otherwise from Google Fonts.
+const registered = new Set();
+export function registerFonts(fonts) {
+  if (typeof document === 'undefined') return;
+  for (const font of Array.isArray(fonts) ? fonts : []) {
+    const family = String(font?.family || '').trim();
+    if (!family || FONTS.includes(family) || registered.has(family)) continue;
+    registered.add(family);
+    if (/^https?:\/\//.test(String(font.url || '')) && typeof FontFace !== 'undefined') {
+      const face = new FontFace(family, `url(${font.url})`);
+      face
+        .load()
+        .then((loaded) => document.fonts.add(loaded))
+        .catch(() => {});
+    } else {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = `https://fonts.googleapis.com/css2?family=${family.replace(/ /g, '+')}:wght@300;400;500;600;700;800;900&display=swap`;
+      document.head.appendChild(link);
+    }
+  }
+}
+
 export function fontString(layer, px) {
   return `${layer.italic ? 'italic ' : ''}${layer.weight || 700} ${Math.max(1, px)}px "${layer.font || 'Inter Tight'}"`;
 }
@@ -338,6 +362,8 @@ export async function composeDoc(doc, { scale = 1 } = {}) {
         ctx.shadowOffsetY = W * 0.012 * layer.shadow;
       }
       drawCover(ctx, img, bw, bh);
+    } else if (layer.type === 'text' && layer.raster) {
+      ctx.drawImage(await loadImage(layer.raster), 0, 0, bw, bh);
     } else if (layer.type === 'text') {
       await ensureFont(layer);
       drawText(ctx, layer, bw, bh, W);

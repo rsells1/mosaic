@@ -3,6 +3,13 @@
 // out subject or product, and the words as live, editable type — and then
 // edits any one part on request without touching the others.
 //
+// A split must not change the ad. The models only supply what is hidden — the
+// scene behind the words and behind the subject. The editor then rebuilds every
+// layer from the original pixels (lib/faithful.js): the background is the
+// original with only those hidden areas filled in, the subject is cut from the
+// original, and each block of type shows its original pixels until it is
+// edited, when it is re-set as live text in the matched (brand) font.
+//
 // Every operation is a small graph of fal steps (edit, generate, cut out) that
 // can run side by side. A step that a model refuses moves on to the next model
 // in its chain. The job lives on the ad, so the browser can leave and come
@@ -65,6 +72,8 @@ const READ_SCHEMA = {
           align: { type: 'string', enum: ['left', 'center', 'right'] },
           uppercase: { type: 'boolean' },
           style: { type: 'string', enum: ['sans', 'serif', 'display', 'condensed', 'script', 'mono'] },
+          font: { type: 'string' },
+          letter_spacing: { type: 'number' },
           background: { type: 'string' },
         },
         required: ['text', 'x', 'y', 'w', 'h'],
@@ -86,10 +95,10 @@ const READ_SCHEMA = {
   required: ['texts', 'subject'],
 };
 
-const READ_PROMPT = [
+const readPrompt = (fonts) => [
   'You are a production designer taking apart a finished ad image into layers.',
   'Find every piece of graphic text laid over the picture (headlines, captions, badges, prices, call-to-action pills). Do NOT include printing that belongs to a product\'s own packaging or label.',
-  'For each text block give: the exact text (keep line breaks as "\\n"), its bounding box as fractions of the image (x, y = top-left corner, w, h; all 0–1), the number of lines, the text colour as a hex, the font weight (100–900), alignment, whether it is set in capitals, the closest style (sans, serif, display, condensed, script, mono), and the hex colour of any solid pill or box behind it (empty if none).',
+  `For each text block give: the exact text (keep line breaks as "\\n"), its bounding box as fractions of the image (x, y = top-left corner, w, h; all 0–1), the number of lines, the text colour as a hex, the font weight (100–900), alignment, whether it is set in capitals, the closest style (sans, serif, display, condensed, script, mono), font: the typeface from this list that matches it best — ${fonts.join(', ')} — (the brand's own fonts come first; prefer them when the letterforms fit), letter_spacing as a fraction of the type size (0 for normal, about 0.1 for wide tracking), and the hex colour of any solid pill or box behind it (empty if none). Measure the boxes tightly around the letters.`,
   'Then name the main subject (the person, or the product if no person) with its bounding box, list up to six other distinct objects a designer might want to move (short names, e.g. "coffee cup", "plant"), and describe the background in a few words.',
 ].join('\n');
 
@@ -102,9 +111,23 @@ const STYLE_FONTS = {
   mono: 'Space Grotesk',
 };
 
-export async function readFrame(client, imageUrl) {
+// The fonts a split can set type in: the brand's own first, then the editor's.
+const EDITOR_FONTS = ['Inter Tight', 'Archivo Black', 'Bebas Neue', 'Anton', 'Playfair Display', 'DM Serif Display', 'Instrument Serif', 'Space Grotesk', 'Syne', 'Caveat', 'Permanent Marker'];
+
+export function brandFonts(brand) {
+  const details = (Array.isArray(brand?.font_details) ? brand.font_details : []).filter((font) => font?.family);
+  const fonts = details.length ? details : (Array.isArray(brand?.fonts) ? brand.fonts : []).filter(Boolean).map((family) => ({ family: String(family) }));
+  const seen = new Set();
+  return fonts
+    .map((font) => ({ family: clip(font.family, 60), role: clip(font.role, 20), url: httpUrl(font.file_url) }))
+    .filter((font) => font.family && !seen.has(font.family.toLowerCase()) && seen.add(font.family.toLowerCase()))
+    .slice(0, 6);
+}
+
+export async function readFrame(client, imageUrl, kit = []) {
+  const candidates = [...kit.map((font) => font.family), ...EDITOR_FONTS.filter((font) => !kit.some((k) => k.family === font))];
   try {
-    const { out } = await direct(client, { prompt: READ_PROMPT, schema: READ_SCHEMA, fileUrls: [imageUrl] });
+    const { out } = await direct(client, { prompt: readPrompt(candidates), schema: READ_SCHEMA, fileUrls: [imageUrl] });
     const texts = listOf(out?.texts)
       .map((item) => ({
         text: String(item?.text || '').replace(/\\n/g, '\n').trim().slice(0, 200),
@@ -118,6 +141,8 @@ export async function readFrame(client, imageUrl) {
         align: ['left', 'center', 'right'].includes(item?.align) ? item.align : 'left',
         uppercase: Boolean(item?.uppercase),
         style: STYLE_FONTS[item?.style] ? item.style : 'sans',
+        font: candidates.find((font) => font.toLowerCase() === String(item?.font || '').trim().toLowerCase()) || '',
+        letter: num(item?.letter_spacing, -0.1, 0.4, 0),
         background: /^#[0-9a-f]{3,8}$/i.test(item?.background || '') ? item.background : '',
       }))
       .filter((item) => item.text)
@@ -176,7 +201,7 @@ export function buildJob({ op, creative, params, read }) {
         prompt: `Remove the ${read.subject.name} completely and rebuild the background behind it naturally, matching the light, perspective and texture of the rest of the scene. Change nothing else. No text.`,
       })
     );
-    return { ...base, params: { source, read }, steps };
+    return { ...base, params: { source, read, fonts: Array.isArray(params.fonts) ? params.fonts : [] }, steps };
   }
 
   if (op === 'edit') {
@@ -424,19 +449,22 @@ export function decomposedDoc(job, creative) {
       name: item.text.split('\n')[0].slice(0, 24) || `Text ${index + 1}`,
       type: 'text',
       text: item.uppercase ? item.text.toUpperCase() : item.text,
-      font: STYLE_FONTS[item.style] || 'Inter Tight',
+      font: item.font || STYLE_FONTS[item.style] || 'Inter Tight',
       size: Math.max(0.02, Math.min(0.3, size)),
       weight: item.weight,
       color: item.color,
       align: item.align,
       uppercase: item.uppercase,
       italic: false,
-      letter: 0,
+      letter: item.letter || 0,
       line: lineHeight,
       bg: item.background,
       stroke: 0,
       strokeColor: '#000000',
-      shadow: 0.2,
+      shadow: 0,
+      // Shows the original pixels of these words until the text or its style
+      // is changed (the editor fills this in from the original frame).
+      raster: '',
       x: Math.max(0, item.x - 0.01),
       y: Math.max(0, item.y - 0.005),
       w: Math.min(1, item.w + 0.02),
@@ -457,6 +485,15 @@ export function decomposedDoc(job, creative) {
     source: job.params.source,
     objects: read.objects || [],
     background: read.background || '',
+    fonts: job.params.fonts || [],
+    // What the editor needs to rebuild the layers from the original pixels.
+    fidelity: {
+      source: job.params.source,
+      clean: out(job, 'clean'),
+      plate,
+      subject,
+      done: false,
+    },
     layers,
   };
 }

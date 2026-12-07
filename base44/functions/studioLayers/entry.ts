@@ -2,6 +2,7 @@ import { createClientFromRequest } from 'npm:@base44/sdk@0.8.54';
 import {
   LAYER_CREDITS,
   advanceJob,
+  brandFonts,
   buildJob,
   jobResult,
   readFrame,
@@ -63,8 +64,15 @@ export default async function (req) {
         }
       }
 
-      const read = op === 'decompose' ? await readFrame(client, String(data.src || creative.image_url)) : null;
-      job = buildJob({ op, creative, params: data, read });
+      let fonts = [];
+      if (op === 'decompose') {
+        // The brand's own typefaces, so the words are matched to them.
+        const campaign = creative.campaign_id ? await db.AdCampaign.get(creative.campaign_id).catch(() => null) : null;
+        const brand = campaign?.brand_id ? await db.Brand.get(campaign.brand_id).catch(() => null) : null;
+        fonts = brandFonts(brand);
+      }
+      const read = op === 'decompose' ? await readFrame(client, String(data.src || creative.image_url), fonts) : null;
+      job = buildJob({ op, creative, params: { ...data, fonts }, read });
       if (!unlimited) await reserveLayerCredits(db, creative, job);
       else job.credits = 0;
     } else if (!job) {

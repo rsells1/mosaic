@@ -254,8 +254,20 @@ export default function Inspector({ editor, creative, onUpload }) {
             </div>
           </Section>
           <Section title="Type">
+            {layer.raster ? (
+              <p className="mb-2 rounded-md bg-white/5 px-2 py-1.5 text-[11px] leading-snug text-white/60">
+                Showing the original lettering. Change the words or the style and it is re-set as live text in {layer.font}.
+              </p>
+            ) : null}
             <Row label="Font">
-              <Select value={layer.font} options={FONTS.map((font) => [font, font])} onChange={(v) => set({ font: v })} />
+              <Select
+                value={layer.font}
+                options={[...new Set([...(doc.fonts || []).map((font) => font.family).filter(Boolean), ...FONTS, layer.font].filter(Boolean))].map((font) => [
+                  font,
+                  (doc.fonts || []).some((item) => item.family === font) ? `${font} (brand)` : font,
+                ])}
+                onChange={(v) => set({ font: v })}
+              />
             </Row>
             <Row label="Size">
               <Slider value={layer.size} min={0.02} max={0.25} step={0.001} format={(v) => `${Math.round(v * W)}`} onChange={(v) => live({ size: v })} onDone={endGesture} />

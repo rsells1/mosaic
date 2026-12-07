@@ -40,6 +40,14 @@ function LayerNode({ layer, frameW, frameH }) {
       </div>
     );
   }
+  if (layer.type === 'text' && layer.raster) {
+    // The words as they were in the original frame, until they are edited.
+    return (
+      <div style={style}>
+        <img src={layer.raster} alt="" crossOrigin="anonymous" draggable={false} className="h-full w-full select-none" />
+      </div>
+    );
+  }
   if (layer.type === 'text') {
     return (
       <div style={style}>

@@ -22,6 +22,7 @@ import {
   docFromCreative,
   imageLayer,
   loadFonts,
+  registerFonts,
   mentionKey,
   shape3dLayer,
   text3dLayer,
@@ -37,6 +38,7 @@ import AddMenu from '@/components/editor/AddMenu';
 import CreatorDialog from '@/components/editor/CreatorDialog';
 import { EditFocus, FinalizeCanvas, SplitCanvas, SplitSteps } from '@/components/editor/LayerFx';
 import { fetchCampaign } from '@/lib/studio';
+import { faithfulDoc } from '@/lib/faithful';
 
 const POLL_MS = 2500;
 const JOB_LABEL = {
@@ -182,14 +184,46 @@ function Editor({ creative, campaignId, refetch }) {
     return () => clearTimeout(timer);
   }, [doc, creative.id]);
 
+  // --- Faithful split ----------------------------------------------------------
+  // A split is rebuilt from the original pixels before it is shown, so the ad
+  // looks exactly as it did. If that cannot be done here (an image that will
+  // not load), the split stays as the server made it.
+  const rebuild = useCallback(
+    async (next) => {
+      registerFonts(next?.fonts);
+      if (!next?.fidelity || next.fidelity.done) return next;
+      try {
+        return await faithfulDoc(next, upload, creative.id);
+      } catch {
+        return next;
+      }
+    },
+    [creative.id]
+  );
+
+  // A split that finished while the editor was closed is rebuilt on opening.
+  useEffect(() => {
+    registerFonts(doc.fonts);
+    if (!doc.fidelity || doc.fidelity.done) return;
+    let live = true;
+    rebuild(doc).then((next) => {
+      if (live && next !== doc && next.fidelity?.done) replace(next);
+    });
+    return () => {
+      live = false;
+    };
+    // Once, for the document the editor opened with.
+  }, []);
+
   // --- Layer jobs ------------------------------------------------------------
   const apply = useCallback(
     async (done, layersDoc) => {
       const result = done.result || {};
       const current = getDoc();
       if (done.op === 'decompose') {
-        const next = layersDoc?.layers?.length ? layersDoc : result.doc;
+        let next = layersDoc?.layers?.length ? layersDoc : result.doc;
         if (next) {
+          next = await rebuild(next);
           replace(next);
           setSelected('');
           setFx({ kind: 'finalize', ids: next.layers.map((layer) => layer.id), job: done, at: Date.now() });
@@ -234,7 +268,7 @@ function Editor({ creative, campaignId, refetch }) {
       }
       await base44.entities.AdCreative.update(creative.id, { layer_job: { ...done, applied: true } }).catch(() => {});
     },
-    [addLayer, commit, creative.id, getDoc, patchLayer, replace, setSelected, toast]
+    [addLayer, commit, creative.id, getDoc, patchLayer, rebuild, replace, setSelected, toast]
   );
 
   // An after-effect plays once, then clears.

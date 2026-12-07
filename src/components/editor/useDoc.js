@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { restyles } from '@/lib/faithful';
 
 const LIMIT = 80;
 const clone = (doc) => JSON.parse(JSON.stringify(doc));
@@ -59,7 +60,15 @@ export function useDoc(initial) {
     (id, patch, options) => {
       const doc0 = current.current;
       commit(
-        { ...doc0, layers: doc0.layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer)) },
+        {
+          ...doc0,
+          layers: doc0.layers.map((layer) =>
+            layer.id !== id
+              ? layer
+              : // Re-setting the words drops the original pixels they were shown with.
+                { ...layer, ...patch, ...(layer.raster && !('raster' in patch) && restyles(patch) ? { raster: '' } : {}) }
+          ),
+        },
         options
       );
     },
