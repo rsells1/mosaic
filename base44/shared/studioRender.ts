@@ -345,7 +345,7 @@ async function directFrame(creative, ctx) {
     return startStage({ ...creative, render: { ...render, stage: 'motion' } }, ctx, 'motion', creative.video_model);
   }
   const take = Number(render.frame_takes) || 1;
-  const review = [...reviewsOf(creative), reviewEntry('frame', take, result)].slice(-12);
+  const review = [...reviewsOf(creative), reviewEntry('frame', take, result, { image: creative.image_url })].slice(-12);
 
   if (result.verdict === 'reshoot' && (await reserveExtra(ctx, creative, `frame${take + 1}`))) {
     ctx.notes.push(`${creative.title}: Opus re-shot the frame (${result.score}/10) — ${result.issues[0] || result.note}`);
@@ -410,7 +410,7 @@ async function checkStill(creative, ctx) {
     return shipStill(creative, render);
   }
   const take = Number(render.frame_takes) || 1;
-  const review = [...reviewsOf(creative), reviewEntry('still', take, result)].slice(-12);
+  const review = [...reviewsOf(creative), reviewEntry('still', take, result, { image: creative.image_url })].slice(-12);
 
   if (result.verdict === 'reshoot' && (await reserveExtra(ctx, creative, `frame${take + 1}`))) {
     ctx.notes.push(`${creative.title}: redrawn (${result.score}/10) — ${result.issues[0] || result.note}`);
@@ -449,7 +449,7 @@ async function directFilm(creative, ctx) {
     return shipFilm(creative, render);
   }
   const take = Number(render.film_takes) || 1;
-  const review = [...reviewsOf(creative), reviewEntry('film', take, result)].slice(-12);
+  const review = [...reviewsOf(creative), reviewEntry('film', take, result, { image: creative.image_url, video: creative.video_url })].slice(-12);
 
   if (result.verdict === 'retake' && (await reserveExtra(ctx, creative, `film${take + 1}`))) {
     const tried = [render.model].filter(Boolean);

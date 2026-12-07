@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -201,10 +201,48 @@ function Editor({ creative, campaignId, refetch }) {
     [creative.id]
   );
 
+  // A version picked from the director's work (?base=) becomes the starting
+  // point: one picture, like an ad not split yet. Undo returns to what was here.
+  const [params, setParams] = useSearchParams();
+  const baseUrl = params.get('base') || '';
+  useEffect(() => {
+    if (!/^(https?:\/\/|data:image\/)/.test(baseUrl)) return undefined;
+    let live = true;
+    (async () => {
+      // A copy in the app's own storage, so the picture outlives the model's link.
+      let src = baseUrl;
+      try {
+        const res = await fetch(baseUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          src = await upload(new File([blob], `${creative.id}-version-${Date.now()}.png`, { type: blob.type || 'image/png' }));
+        }
+      } catch {
+        // Kept as the model's own link.
+      }
+      if (!live) return;
+      const current = getDoc();
+      commit({
+        ...current,
+        source: src,
+        flat: true,
+        fidelity: undefined,
+        objects: [],
+        layers: [imageLayer({ src, name: 'Director version', role: 'background' })],
+      });
+      setSelected('');
+      setParams({}, { replace: true });
+      toast({ title: 'Building on the director\'s version', description: 'Split it into layers or edit it. Undo to go back to the ad as it was.' });
+    })();
+    return () => {
+      live = false;
+    };
+  }, [baseUrl]);
+
   // A split that finished while the editor was closed is rebuilt on opening.
   useEffect(() => {
     registerFonts(doc.fonts);
-    if (!doc.fidelity || doc.fidelity.done) return;
+    if (baseUrl || !doc.fidelity || doc.fidelity.done) return;
     let live = true;
     rebuild(doc).then((next) => {
       if (live && next !== doc && next.fidelity?.done) replace(next);

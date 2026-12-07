@@ -301,9 +301,13 @@ export function extraCredits(creative, stage) {
   return Math.max(2, Math.ceil((model.usd_per_sec * fitSeconds(creative.video_model, creative.duration_s)) / 0.1));
 }
 
-export function reviewEntry(stage, take, result) {
+// One step of the director's review. The image (and video) it judged are kept,
+// so every version can be browsed and built on later, not only the one shipped.
+export function reviewEntry(stage, take, result, { image = '', video = '' } = {}) {
   return {
     stage,
+    ...(/^https?:\/\//.test(String(image || '')) ? { image } : {}),
+    ...(/^https?:\/\//.test(String(video || '')) ? { video } : {}),
     take,
     verdict: result.verdict,
     score: result.score,

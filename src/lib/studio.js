@@ -261,3 +261,42 @@ export function brandKitGaps(brand) {
   if (!(brand.font_details || []).some((font) => font?.family) && !(brand.fonts || []).some(Boolean)) gaps.push('brand fonts');
   return gaps;
 }
+
+// Every picture the director made for an ad, oldest first, ending with the one
+// that shipped: frames it redrew, storyboard frames, the director's own takes.
+// Videos are left out: a version is something to build on in Studio.
+export function versionsOf(creative) {
+  const out = [];
+  const seen = new Set();
+  const isImage = (url) => /^(https?:\/\/|data:image\/)/.test(String(url || '')) && !/\.(mp4|mov|webm)(\?|$)/i.test(String(url));
+  const add = (url, label, note = '') => {
+    if (!isImage(url) || seen.has(url)) return;
+    seen.add(url);
+    out.push({ url, label, note: String(note || '').slice(0, 160) });
+  };
+  const render = creative?.render || {};
+  const reviews = Array.isArray(creative?.review) ? creative.review : [];
+  reviews.forEach((entry) => {
+    const kind = { still: 'Frame', frame: 'Frame', film: 'Take' }[entry.stage];
+    if (kind) add(entry.image, `${kind} ${entry.take || ''}`.trim(), entry.verdict === 'reshoot' || entry.verdict === 'retake' ? `Redrawn: ${entry.issues?.[0] || entry.note || ''}` : entry.note);
+  });
+  const shots = Array.isArray(render.film?.shots) ? render.film.shots : [];
+  shots.forEach((shot) => {
+    const frames = Array.isArray(shot.frames) && shot.frames.length ? shot.frames : [shot.frame_url];
+    frames.forEach((url, i) => add(url, `Shot ${shot.n}${frames.length > 1 ? ` · take ${i + 1}` : ''}`, shot.role || ''));
+  });
+  const takes = Array.isArray(render.agent?.takes) ? render.agent.takes : [];
+  takes.filter((take) => take.kind !== 'video').forEach((take, i) => add(take.url, `Director ${i + 1}`, take.note));
+  add(render.prev_frame, 'Earlier frame');
+  (Array.isArray(creative?.versions) ? creative.versions : []).forEach((url, i) => add(url, `Saved ${i + 1}`, 'An earlier saved version of this ad'));
+  if (isImage(creative?.image_url)) {
+    seen.delete(creative.image_url);
+    const at = out.findIndex((item) => item.url === creative.image_url);
+    if (at >= 0) out.splice(at, 1);
+    out.push({ url: creative.image_url, label: creative.kind === 'video' ? 'Cover' : 'Shipped', note: '', current: true });
+  }
+  return out;
+}
+
+export const studioLink = (creative, base = '') =>
+  `/studio/${creative.campaign_id}/edit/${creative.id}${base ? `?base=${encodeURIComponent(base)}` : ''}`;

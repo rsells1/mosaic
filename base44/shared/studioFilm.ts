@@ -358,6 +358,8 @@ async function stepFrames(film, creative, ctx) {
       if (!polled.done) return;
       if (!polled.url) return frameFailed(shot, film, creative, ctx);
       shot.frame_url = await storeFile(ctx.client, polled.url, `${creative.id}-shot${shot.n}-frame${shot.frame_takes + 1}`, 'png');
+      // Every drawn frame is kept, so a redrawn one can still be picked later.
+      shot.frames = [...list(shot.frames), shot.frame_url].slice(-4);
       shot.frame_req = null;
       shot.frame_takes += 1;
       film.usd = round((film.usd || 0) + (Number(shot.frame_usd) || 0));

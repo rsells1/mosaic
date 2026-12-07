@@ -28,7 +28,7 @@ const time = (iso) => {
 
 // The director at work on one ad: what it is doing, every frame and take it
 // made (redraws and retakes included), what the grader said, and the full trace.
-export default function DirectorDesk({ creative }) {
+export default function DirectorDesk({ creative, onPick }) {
   const [open, setOpen] = useState(null);
   const [showAll, setShowAll] = useState(false);
   const agent = creative.render?.agent;
@@ -87,7 +87,7 @@ export default function DirectorDesk({ creative }) {
                   key={take.url}
                   type="button"
                   title={take.note || ''}
-                  onClick={() => (video ? setOpen(playing ? null : index) : window.open(take.url, '_blank', 'noopener'))}
+                  onClick={() => (video ? setOpen(playing ? null : index) : onPick ? onPick(take.url) : window.open(take.url, '_blank', 'noopener'))}
                   className="relative h-24 w-[68px] shrink-0 overflow-hidden rounded-btn border border-white/10 bg-black/40"
                 >
                   {video ? (

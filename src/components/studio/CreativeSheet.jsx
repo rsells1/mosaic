@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy, Download, Film, Layers3, Loader2, Maximize2, RotateCw, Shuffle, Trash2, Wand2 } from 'lucide-react';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { base44 } from '@/api/base44Client';
 import { errorMessage, invoke } from '@/lib/api';
-import { ACTIVE, ASPECT_INFO, STAGE_LABELS, downloadFile, fileSafe, modelLabel } from '@/lib/studio';
+import { ACTIVE, ASPECT_INFO, STAGE_LABELS, downloadFile, fileSafe, modelLabel, studioLink, versionsOf } from '@/lib/studio';
 import ErrorLine from '@/components/create/ErrorLine';
 import CreatorSelect from '@/components/studio/CreatorSelect';
 import DirectorDesk from '@/components/studio/DirectorDesk';
 import DirectorReview from '@/components/studio/DirectorReview';
 import Storyboard from '@/components/studio/Storyboard';
+import Versions from '@/components/studio/Versions';
 
 function Area({ label, value, onChange, rows = 3, hint = '' }) {
   return (
@@ -44,6 +45,11 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [formats, setFormats] = useState([]);
+  // A version of the ad picked from the director's work, shown large.
+  const [pick, setPick] = useState('');
+  const versions = useMemo(() => (creative ? versionsOf(creative) : []), [creative]);
+  const picked = versions.find((version) => version.url === pick && !version.current) || null;
+  useEffect(() => setPick(''), [creative?.id]);
 
   useEffect(() => {
     if (!creative) return;
@@ -186,7 +192,20 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
               className="relative w-full overflow-hidden rounded-card bg-white/[0.04]"
               style={{ aspectRatio: `${info.w} / ${info.h}`, maxHeight: '78vh', maxWidth: info.w >= info.h ? '100%' : `calc(78vh * ${info.w / info.h})` }}
             >
-              {creative.video_url ? (
+              {picked ? (
+                <>
+                  <img src={picked.url} alt={picked.label} className="absolute inset-0 h-full w-full object-contain" />
+                  <div className="absolute inset-x-2 top-2 flex items-center justify-between gap-2 rounded-btn bg-black/70 px-3 py-2 backdrop-blur">
+                    <span className="min-w-0 truncate t-caption text-white">
+                      {picked.label}
+                      {picked.note ? <span className="text-white/60"> · {picked.note}</span> : null}
+                    </span>
+                    <button type="button" onClick={() => setPick('')} className="shrink-0 t-caption text-white/70 hover:text-white">
+                      Back to the ad
+                    </button>
+                  </div>
+                </>
+              ) : creative.video_url ? (
                 <video
                   src={creative.video_url}
                   poster={creative.image_url || undefined}
@@ -221,17 +240,19 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
               </SheetDescription>
             </SheetHeader>
 
-            {creative.image_url && !ACTIVE.includes(creative.status) ? (
+            {(creative.image_url || picked) && !ACTIVE.includes(creative.status) ? (
               <Link
-                to={`/studio/${creative.campaign_id}/edit/${creative.id}`}
+                to={studioLink(creative, picked?.url)}
                 className="studio-cta flex items-center justify-between gap-3 rounded-[14px] px-4 py-3 text-white"
               >
                 <span className="flex items-center gap-3">
                   <Layers3 size={18} />
                   <span>
-                    <span className="block t-label">Open in Studio</span>
+                    <span className="block t-label">{picked ? `Build on ${picked.label} in Studio` : 'Open in Studio'}</span>
                     <span className="block t-caption text-white/75">
-                      Split into layers, direct any layer with @mentions, add 3D elements
+                      {picked
+                        ? 'Opens this version as the starting point — undo in Studio to go back'
+                        : 'Split into layers, direct any layer with @mentions, add 3D elements'}
                     </span>
                   </span>
                 </span>
@@ -265,7 +286,8 @@ export default function CreativeSheet({ creative, catalog, open, onOpenChange, o
 
             <ErrorLine text={error} />
 
-            <DirectorDesk creative={creative} />
+            <Versions versions={versions} selected={pick} onSelect={setPick} />
+            <DirectorDesk creative={creative} onPick={setPick} />
             {creative.kind === 'video' ? <Storyboard creative={creative} catalog={catalog} /> : null}
             {creative.kind === 'video' ? <DirectorReview creative={creative} catalog={catalog} /> : null}
 
