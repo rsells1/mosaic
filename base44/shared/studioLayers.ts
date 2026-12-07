@@ -3,12 +3,15 @@
 // out subject or product, and the words as live, editable type — and then
 // edits any one part on request without touching the others.
 //
-// A split must not change the ad. The models only supply what is hidden — the
-// scene behind the words and behind the subject. The editor then rebuilds every
-// layer from the original pixels (lib/faithful.js): the background is the
-// original with only those hidden areas filled in, the subject is cut from the
-// original, and each block of type shows its original pixels until it is
-// edited, when it is re-set as live text in the matched (brand) font.
+// A split must not change the ad, and nothing in it is redrawn. Every element —
+// the subject, each object, each block of type — is extracted onto its own
+// layer: a segmentation model (SAM 3) draws its outline on the ORIGINAL frame,
+// and the editor cuts the original's own pixels with that outline
+// (lib/faithful.js). The only generated pixels are a "heal" plate of the scene
+// behind those elements, shown only where an element used to be, so moving or
+// hiding one leaves no hole. A block of type shows its original lettering until
+// its words or style are edited, when it is re-set as live text in the matched
+// (brand) font.
 //
 // Every operation is a small graph of fal steps (edit, generate, cut out) that
 // can run side by side. A step that a model refuses moves on to the next model
@@ -35,6 +38,23 @@ const CUTOUT_CHAIN = [
   { id: 'fal-ai/birefnet/v2', input: (url) => ({ image_url: url, output_format: 'png' }) },
   { id: 'fal-ai/bria/background/remove', input: (url) => ({ image_url: url }) },
 ];
+
+// Outlines an element on the original frame. SAM 3 takes the element's name and
+// its box; EVF-SAM takes the name alone. Both return a mask, never new pixels.
+const SEGMENT_CHAIN = [
+  {
+    id: 'fal-ai/sam-3/image',
+    input: (url, item) => ({
+      image_url: url,
+      prompt: item.prompt,
+      ...(item.box ? { box_prompts: [item.box] } : {}),
+      apply_mask: false,
+      output_format: 'png',
+    }),
+  },
+  { id: 'fal-ai/evf-sam', input: (url, item) => ({ image_url: url, prompt: item.prompt, mask_only: true, fill_holes: true }) },
+];
+const maskOf = (data) => data?.masks?.[0]?.url || data?.image?.url || '';
 
 const GREEN =
   'on a perfectly flat, plain chroma-key green (#00b140) background that fills the rest of the frame, with no shadow, no floor, no reflection and no text';
@@ -89,7 +109,14 @@ const READ_SCHEMA = {
         h: { type: 'number' },
       },
     },
-    objects: { type: 'array', items: { type: 'string' } },
+    objects: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { name: { type: 'string' }, x: { type: 'number' }, y: { type: 'number' }, w: { type: 'number' }, h: { type: 'number' } },
+        required: ['name'],
+      },
+    },
     background: { type: 'string' },
   },
   required: ['texts', 'subject'],
@@ -99,7 +126,7 @@ const readPrompt = (fonts) => [
   'You are a production designer taking apart a finished ad image into layers.',
   'Find every piece of graphic text laid over the picture (headlines, captions, badges, prices, call-to-action pills). Do NOT include printing that belongs to a product\'s own packaging or label.',
   `For each text block give: the exact text (keep line breaks as "\\n"), its bounding box as fractions of the image (x, y = top-left corner, w, h; all 0–1), the number of lines, the text colour as a hex, the font weight (100–900), alignment, whether it is set in capitals, the closest style (sans, serif, display, condensed, script, mono), font: the typeface from this list that matches it best — ${fonts.join(', ')} — (the brand's own fonts come first; prefer them when the letterforms fit), letter_spacing as a fraction of the type size (0 for normal, about 0.1 for wide tracking), and the hex colour of any solid pill or box behind it (empty if none). Measure the boxes tightly around the letters.`,
-  'Then name the main subject (the person, or the product if no person) with its bounding box, list up to six other distinct objects a designer might want to move (short names, e.g. "coffee cup", "plant"), and describe the background in a few words.',
+  'Then name the main subject (the person, or the product if no person) with its bounding box, list up to five other distinct objects a designer might want to move, each with a short name (e.g. "coffee cup", "plant") and its bounding box, and describe the background in a few words. Leave out anything that is part of the background itself (walls, floor, sky, table surface).',
 ].join('\n');
 
 const STYLE_FONTS = {
@@ -147,7 +174,7 @@ export async function readFrame(client, imageUrl, kit = []) {
       }))
       .filter((item) => item.text)
       .slice(0, 8);
-    return {
+    const read = {
       texts,
       subject: {
         name: clip(out?.subject?.name, 60) || 'subject',
@@ -156,15 +183,87 @@ export async function readFrame(client, imageUrl, kit = []) {
         w: num(out?.subject?.w, 0.05, 1, 0.6),
         h: num(out?.subject?.h, 0.05, 1, 0.6),
       },
-      objects: listOf(out?.objects).map((item) => clip(item, 40)).filter(Boolean).slice(0, 6),
+      parts: listOf(out?.objects)
+        .map((item) => (typeof item === 'string' ? { name: item } : item))
+        .map((item) => ({
+          name: clip(item?.name, 40),
+          ...(Number.isFinite(Number(item?.w)) && item?.w !== undefined && item?.w !== null
+            ? { x: num(item.x, 0, 1, 0), y: num(item.y, 0, 1, 0), w: num(item.w, 0.02, 1, 0.2), h: num(item.h, 0.02, 1, 0.2) }
+            : {}),
+        }))
+        .filter((item) => item.name)
+        .slice(0, 5),
       background: clip(out?.background, 160),
     };
+    return { ...read, objects: read.parts.map((part) => part.name) };
   } catch (error) {
-    return { texts: [], subject: { name: 'subject', x: 0.2, y: 0.2, w: 0.6, h: 0.6 }, objects: [], background: '' };
+    return { texts: [], subject: { name: 'subject', x: 0.2, y: 0.2, w: 0.6, h: 0.6 }, parts: [], objects: [], background: '' };
   }
 }
 
+// The pixel size of an image, read from its header (PNG, JPEG, WebP), so boxes
+// can be given to the segmentation model in pixels. 0×0 when unknown.
+export async function imageSize(url) {
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-262143' }, signal: AbortSignal.timeout(10000) });
+    const b = new Uint8Array(await res.arrayBuffer());
+    const u16 = (i) => (b[i] << 8) | b[i + 1];
+    const u32 = (i) => ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+    if (b[0] === 0x89 && b[1] === 0x50) return { w: u32(16), h: u32(20) };
+    if (b[0] === 0xff && b[1] === 0xd8) {
+      let i = 2;
+      while (i < b.length - 9) {
+        if (b[i] !== 0xff) break;
+        const marker = b[i + 1];
+        if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { w: u16(i + 7), h: u16(i + 5) };
+        i += 2 + u16(i + 2);
+      }
+      return { w: 0, h: 0 };
+    }
+    if (String.fromCharCode(...b.slice(8, 12)) === 'WEBP') {
+      const kind = String.fromCharCode(...b.slice(12, 16));
+      if (kind === 'VP8X') return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
+      if (kind === 'VP8 ') return { w: (b[26] | (b[27] << 8)) & 0x3fff, h: (b[28] | (b[29] << 8)) & 0x3fff };
+      if (kind === 'VP8L') {
+        const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+        return { w: (bits & 0x3fff) + 1, h: ((bits >> 14) & 0x3fff) + 1 };
+      }
+    }
+  } catch {
+    // Unknown: boxes are left out and the model works from the name alone.
+  }
+  return { w: 0, h: 0 };
+}
+
+// What a split extracts, in stacking order (bottom first): objects, the subject,
+// then the type. Each gets a SAM prompt and, when the frame's size is known, a box.
+export function splitElements(read, size = { w: 0, h: 0 }) {
+  const box = (item, pad = 0.01) =>
+    size?.w && size?.h && Number.isFinite(item?.w)
+      ? {
+          x_min: Math.max(0, Math.round((item.x - pad) * size.w)),
+          y_min: Math.max(0, Math.round((item.y - pad) * size.h)),
+          x_max: Math.min(size.w, Math.round((item.x + item.w + pad) * size.w)),
+          y_max: Math.min(size.h, Math.round((item.y + item.h + pad) * size.h)),
+        }
+      : null;
+  const parts = (read.parts || []).map((part, i) => ({ key: `part${i + 1}`, kind: 'object', name: part.name, prompt: part.name, box: box(part) }));
+  const subject = read.subject?.name
+    ? [{ key: 'subject', kind: 'subject', name: read.subject.name, prompt: read.subject.name, box: box(read.subject, 0.02) }]
+    : [];
+  const texts = (read.texts || []).map((text, i) => ({
+    key: `text${i + 1}`,
+    kind: 'text',
+    index: i,
+    name: text.text.split('\n')[0].slice(0, 24),
+    prompt: text.background ? 'button' : 'text',
+    box: box(text, 0.006),
+  }));
+  return [...parts, ...subject, ...texts];
+}
+
 // --- Jobs -------------------------------------------------------------------
+
 
 const id = () => Math.random().toString(36).slice(2, 10);
 
@@ -180,28 +279,31 @@ export function buildJob({ op, creative, params, read }) {
   const base = { id: id(), op, started_at: Date.now(), status: 'running', params: {}, credits: LAYER_CREDITS[op] || 2 };
 
   if (op === 'decompose') {
-    const words = read.texts.map((item) => `"${item.text.replace(/\n/g, ' ')}"`).join(', ');
-    const steps = [];
-    if (read.texts.length) {
+    const elements = splitElements(read, params.size);
+    // Every element is outlined on the original; nothing is redrawn.
+    const steps = elements.map((item) =>
+      step(item.key, 'segment', { from: [source], optional: true, segment: { prompt: item.prompt, box: item.box } })
+    );
+    // The scene behind them, shown only where an element used to be.
+    const gone = [
+      ...elements.filter((item) => item.kind !== 'text').map((item) => `the ${item.name}`),
+      ...(read.texts.length ? ['all of the graphic text and any pill, box or badge behind it'] : []),
+    ];
+    if (gone.length) {
       steps.push(
-        step('clean', 'edit', {
+        step('heal', 'edit', {
           from: [source],
           aspect,
-          prompt: `Remove all of the graphic text laid over this image — ${words} — together with any pill, box or badge shape behind those words, and rebuild what was behind them naturally. Change nothing else: identical framing, people, product, colours and light. Keep the printing that belongs to the product's own packaging exactly as it is.`,
+          optional: true,
+          prompt: `Remove ${gone.join(', ')} and rebuild what was behind them naturally, matching the light, perspective and texture of the rest of the scene. Change nothing else: identical framing, colours and light. No text.`,
         })
       );
     }
-    const clean = read.texts.length ? 'step:clean' : source;
-    steps.push(step('subject', 'cutout', { from: [clean] }));
-    steps.push(
-      step('plate', 'edit', {
-        from: [clean],
-        aspect,
-        optional: true,
-        prompt: `Remove the ${read.subject.name} completely and rebuild the background behind it naturally, matching the light, perspective and texture of the rest of the scene. Change nothing else. No text.`,
-      })
-    );
-    return { ...base, params: { source, read, fonts: Array.isArray(params.fonts) ? params.fonts : [] }, steps };
+    return {
+      ...base,
+      params: { source, read, elements, fonts: Array.isArray(params.fonts) ? params.fonts : [] },
+      steps,
+    };
   }
 
   if (op === 'edit') {
@@ -254,12 +356,8 @@ export function buildJob({ op, creative, params, read }) {
       ...base,
       params: { object, layer_id: clip(params.layer_id, 40) },
       steps: [
-        step('isolate', 'edit', {
-          from: [source],
-          aspect,
-          prompt: `Keep only the ${object}, exactly as it is — same position, size, angle and lighting in the frame — and replace everything else with a perfectly flat, plain chroma-key green (#00b140). No shadow, no other objects.`,
-        }),
-        step('cutout', 'cutout', { from: ['step:isolate'] }),
+        // Outlined on the layer's own pixels: the object is cut, not redrawn.
+        step('mask', 'segment', { from: [source], segment: { prompt: object, box: null } }),
         step('heal', 'edit', {
           from: [source],
           aspect,
@@ -282,6 +380,10 @@ function resolve(job, ref) {
 }
 
 function request(stepItem, inputs) {
+  if (stepItem.kind === 'segment') {
+    const model = SEGMENT_CHAIN[stepItem.tried];
+    return model ? { id: model.id, input: model.input(inputs[0], stepItem.segment || {}) } : null;
+  }
   if (stepItem.kind === 'cutout') {
     const model = CUTOUT_CHAIN[stepItem.tried];
     return model ? { id: model.id, input: model.input(inputs[0]) } : null;
@@ -361,8 +463,9 @@ export async function advanceJob({ client, job, deadline, name }) {
             pending += 1;
             return;
           }
-          if (!polled.url) throw new Error('came back empty');
-          item.url = await storeFile(client, polled.url, `${name}-${item.key}`, 'png');
+          const found = item.kind === 'segment' ? maskOf(polled.data) : polled.url;
+          if (!found) throw new Error(item.kind === 'segment' ? 'found nothing to cut out' : 'came back empty');
+          item.url = await storeFile(client, found, `${name}-${item.key}`, 'png');
           item.status = 'done';
           item.req = null;
           moved = true;
@@ -396,86 +499,55 @@ const out = (job, key) => job.steps.find((item) => item.key === key && item.stat
 export function decomposedDoc(job, creative) {
   const read = job.params.read || { texts: [], subject: {} };
   const [width, height] = FRAME[creative.aspect_ratio] || FRAME['9:16'];
-  const clean = out(job, 'clean') || job.params.source;
-  const plate = out(job, 'plate');
-  const subject = out(job, 'subject');
+  const elements = Array.isArray(job.params.elements) ? job.params.elements : [];
+  const base = { rotation: 0, opacity: 1, blend: 'normal', visible: true, locked: false };
+  const title = (name) => String(name || '').replace(/^\w/, (c) => c.toUpperCase());
 
-  const layers = [
-    {
-      id: `bg-${id()}`,
-      name: 'Background',
-      type: 'image',
-      role: 'background',
-      src: plate || clean,
-      x: 0,
-      y: 0,
-      w: 1,
-      h: 1,
-      rotation: 0,
-      opacity: 1,
-      blend: 'normal',
-      visible: true,
-      locked: false,
-    },
-  ];
+  // The original frame as the background; the editor lets the heal plate in only
+  // where an element was lifted off it.
+  const layers = [{ ...base, id: `bg-${id()}`, name: 'Background', type: 'image', role: 'background', src: job.params.source, x: 0, y: 0, w: 1, h: 1 }];
 
-  if (subject) {
-    layers.push({
-      id: `subject-${id()}`,
-      name: read.subject?.name ? read.subject.name.replace(/^\w/, (c) => c.toUpperCase()) : 'Subject',
-      type: 'image',
-      role: 'subject',
-      src: subject,
-      x: 0,
-      y: 0,
-      w: 1,
-      h: 1,
-      rotation: 0,
-      opacity: 1,
-      blend: 'normal',
-      visible: true,
-      locked: false,
-      shadow: 0,
-      // Where the subject sits in its full-frame cut-out, for the editor's highlights.
-      focus: read.subject ? { x: read.subject.x, y: read.subject.y, w: read.subject.w, h: read.subject.h } : null,
-    });
-  }
-
-  read.texts.forEach((item, index) => {
+  for (const item of elements) {
+    const mask = out(job, item.key);
+    if (item.kind !== 'text') {
+      if (!mask) continue;
+      // Full frame until the editor cuts the original with the mask and crops it.
+      layers.push({ ...base, id: `${item.kind}-${id()}`, name: title(item.name) || 'Object', type: 'image', role: item.kind === 'subject' ? 'subject' : 'extract', src: '', mask, x: 0, y: 0, w: 1, h: 1, shadow: 0 });
+      continue;
+    }
+    const text = read.texts[item.index];
+    if (!text) continue;
     const lineHeight = 1.08;
-    const size = (item.h / Math.max(1, item.lines) / lineHeight) * (height / width);
+    const size = (text.h / Math.max(1, text.lines) / lineHeight) * (height / width);
     layers.push({
+      ...base,
       id: `text-${id()}`,
-      name: item.text.split('\n')[0].slice(0, 24) || `Text ${index + 1}`,
+      name: item.name || `Text ${item.index + 1}`,
       type: 'text',
-      text: item.uppercase ? item.text.toUpperCase() : item.text,
-      font: item.font || STYLE_FONTS[item.style] || 'Inter Tight',
+      text: text.uppercase ? text.text.toUpperCase() : text.text,
+      font: text.font || STYLE_FONTS[text.style] || 'Inter Tight',
       size: Math.max(0.02, Math.min(0.3, size)),
-      weight: item.weight,
-      color: item.color,
-      align: item.align,
-      uppercase: item.uppercase,
+      weight: text.weight,
+      color: text.color,
+      align: text.align,
+      uppercase: text.uppercase,
       italic: false,
-      letter: item.letter || 0,
+      letter: text.letter || 0,
       line: lineHeight,
-      bg: item.background,
+      bg: text.background,
       stroke: 0,
       strokeColor: '#000000',
       shadow: 0,
-      // Shows the original pixels of these words until the text or its style
-      // is changed (the editor fills this in from the original frame).
+      x: Math.max(0, text.x - 0.01),
+      y: Math.max(0, text.y - 0.005),
+      w: Math.min(1, text.w + 0.02),
+      h: Math.min(1, text.h + 0.01),
+      // The original lettering, cut out by the editor, shown until the words or
+      // their style change.
+      mask,
       raster: '',
-      x: Math.max(0, item.x - 0.01),
-      y: Math.max(0, item.y - 0.005),
-      w: Math.min(1, item.w + 0.02),
-      h: Math.min(1, item.h + 0.01),
-      rotation: 0,
-      opacity: 1,
-      blend: 'normal',
-      visible: true,
-      locked: false,
     });
-  });
+  }
 
   return {
     version: 1,
@@ -486,14 +558,7 @@ export function decomposedDoc(job, creative) {
     objects: read.objects || [],
     background: read.background || '',
     fonts: job.params.fonts || [],
-    // What the editor needs to rebuild the layers from the original pixels.
-    fidelity: {
-      source: job.params.source,
-      clean: out(job, 'clean'),
-      plate,
-      subject,
-      done: false,
-    },
+    fidelity: { mode: 'extract', source: job.params.source, heal: out(job, 'heal'), done: false },
     layers,
   };
 }
@@ -507,8 +572,9 @@ export function jobResult(job, creative) {
     return { src: out(job, 'cutout') || out(job, 'make'), name: job.params.name || job.params.prompt, person: Boolean(job.params.person) };
   }
   if (job.op === 'extract') {
+    // The editor cuts the layer's own pixels with the mask.
     return {
-      src: out(job, 'cutout'),
+      mask: out(job, 'mask'),
       heal: out(job, 'heal'),
       layer_id: job.params.layer_id,
       name: job.params.object,

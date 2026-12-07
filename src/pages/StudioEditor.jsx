@@ -38,7 +38,7 @@ import AddMenu from '@/components/editor/AddMenu';
 import CreatorDialog from '@/components/editor/CreatorDialog';
 import { EditFocus, FinalizeCanvas, SplitCanvas, SplitSteps } from '@/components/editor/LayerFx';
 import { fetchCampaign } from '@/lib/studio';
-import { faithfulDoc } from '@/lib/faithful';
+import { extractFromLayer, faithfulDoc } from '@/lib/faithful';
 
 const POLL_MS = 2500;
 const JOB_LABEL = {
@@ -293,16 +293,32 @@ function Editor({ creative, campaignId, refetch }) {
         const made = imageLayer({ src: result.src, name: name.replace(/^\w/, (c) => c.toUpperCase()), role: 'element', x: 0.25, y: 0.5 - h / 2, w, h });
         addLayer(made);
         setFx({ kind: 'applied', id: made.id, fresh: true, at: Date.now() });
-      } else if (done.op === 'extract' && result.src) {
+      } else if (done.op === 'extract' && (result.mask || result.src)) {
         const source = current.layers.find((layer) => layer.id === result.layer_id);
-        const box = source ? { x: source.x, y: source.y, w: source.w, h: source.h } : { x: 0, y: 0, w: 1, h: 1 };
-        const lifted = imageLayer({ src: result.src, name: String(result.name || 'Object').slice(0, 24), role: 'extract', ...box });
-        const layers = current.layers.map((layer) => (source && result.heal && layer.id === source.id ? { ...layer, src: result.heal } : layer));
-        const at = source ? layers.findIndex((layer) => layer.id === source.id) + 1 : layers.length;
-        layers.splice(at, 0, lifted);
-        commit({ ...current, flat: false, layers });
-        setSelected(lifted.id);
-        setFx({ kind: 'applied', id: lifted.id, fresh: true, at: Date.now() });
+        let lifted;
+        let healed = result.heal || '';
+        if (result.mask && source?.src) {
+          // The object's own pixels, cut with its outline; the layer it came
+          // from is healed only where the object was.
+          try {
+            const cut = await extractFromLayer(source, result.mask, result.heal, upload, creative.id);
+            lifted = imageLayer({ src: cut.src, name: String(result.name || 'Object').slice(0, 24), role: 'extract', x: cut.x, y: cut.y, w: cut.w, h: cut.h });
+            healed = cut.healed;
+          } catch (error) {
+            toast({ title: 'Nothing to extract', description: errorMessage(error, 'That object was not found in the layer.'), variant: 'destructive' });
+          }
+        } else if (result.src) {
+          const box = source ? { x: source.x, y: source.y, w: source.w, h: source.h } : { x: 0, y: 0, w: 1, h: 1 };
+          lifted = imageLayer({ src: result.src, name: String(result.name || 'Object').slice(0, 24), role: 'extract', ...box });
+        }
+        if (lifted) {
+          const layers = current.layers.map((layer) => (source && healed && layer.id === source.id ? { ...layer, src: healed } : layer));
+          const at = source ? layers.findIndex((layer) => layer.id === source.id) + 1 : layers.length;
+          layers.splice(at, 0, lifted);
+          commit({ ...current, flat: false, layers });
+          setSelected(lifted.id);
+          setFx({ kind: 'applied', id: lifted.id, fresh: true, at: Date.now() });
+        }
       }
       await base44.entities.AdCreative.update(creative.id, { layer_job: { ...done, applied: true } }).catch(() => {});
     },

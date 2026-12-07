@@ -10,14 +10,21 @@ import { opaqueBounds } from '@/components/editor/hitTest';
 // --- Shared ---------------------------------------------------------------------
 
 const STEP_LABELS = {
-  decompose: (read) => ({
+  decompose: (read, params) => ({
+    // Older splits.
     clean: 'Lifting the copy off',
-    subject: `Cutting out the ${read?.subject?.name || 'subject'}`,
     plate: 'Rebuilding the background',
+    // Extraction: one outline per element, on the original.
+    ...Object.fromEntries(
+      (params?.elements || []).map((item) => [item.key, item.kind === 'text' ? `Extracting "${item.name}"` : `Extracting the ${item.name}`])
+    ),
+    subject: `Extracting the ${read?.subject?.name || 'subject'}`,
+    heal: 'Filling in behind them',
   }),
   edit: () => ({ edit: 'Re-imagining the layer', cutout: 'Cutting it out' }),
   extract: (read, params) => ({
     isolate: `Isolating the ${params?.object || 'object'}`,
+    mask: `Outlining the ${params?.object || 'object'}`,
     cutout: 'Cutting it out',
     heal: 'Healing what was behind it',
   }),
@@ -76,10 +83,15 @@ export function useLayerBox(layer) {
 export function SplitCanvas({ job }) {
   const read = job?.params?.read;
   const steps = Object.fromEntries(stepsOf(job).map((step) => [step.key, step]));
-  const clean = steps.clean?.status === 'done' ? steps.clean.url : '';
-  const subject = steps.subject?.status === 'done' ? steps.subject.url : '';
-  const plate = steps.plate?.status === 'done' ? steps.plate.url : '';
+  // An extraction split returns outlines, not pictures: its boxes tick off as
+  // each element is extracted. Older splits show their clean plate and cut-out.
+  const extraction = Array.isArray(job?.params?.elements);
+  const isDone = (key) => steps[key]?.status === 'done';
+  const clean = !extraction && isDone('clean') ? steps.clean.url : '';
+  const subject = isDone('subject') ? (extraction ? 'done' : steps.subject.url) : '';
+  const plate = !extraction && isDone('plate') ? steps.plate.url : '';
   const lifted = Boolean(clean) || (read && !read.texts?.length);
+  const textLifted = (index) => (extraction ? isDone(`text${index + 1}`) : lifted);
 
   if (!read) {
     // Still reading the frame.
@@ -99,7 +111,7 @@ export function SplitCanvas({ job }) {
     <div className="pointer-events-none absolute inset-0">
       <div className="absolute inset-0 bg-black/35" />
       {plate || clean ? <img src={plate || clean} alt="" className="layerfx-fade absolute inset-0 h-full w-full object-cover" /> : null}
-      {subject ? (
+      {subject && !extraction ? (
         <img src={subject} alt="" className="layerfx-lift absolute inset-0 h-full w-full object-cover" />
       ) : null}
 
@@ -114,15 +126,31 @@ export function SplitCanvas({ job }) {
         </Label>
       </div>
 
+      {/* Every other object */}
+      {(read.parts || [])
+        .filter((part) => Number.isFinite(part.w))
+        .map((part, index) => (
+          <div
+            key={`${part.name}-${index}`}
+            className={cn('layerfx-box absolute', isDone(`part${index + 1}`) ? 'layerfx-box-solid border-[#8ee6c0]' : 'layerfx-ants')}
+            style={{ ...boxStyle(part), animationDelay: `${index * 120}ms` }}
+          >
+            <Label tone="blue" box={part}>
+              {isDone(`part${index + 1}`) ? <Check className="h-3 w-3" /> : null}
+              {part.name}
+            </Label>
+          </div>
+        ))}
+
       {/* Every line of copy */}
       {(read.texts || []).map((text, index) => (
         <div
           key={`${text.text}-${index}`}
-          className={cn('layerfx-box absolute', lifted ? 'layerfx-box-solid border-[#ffb199]' : 'layerfx-ants layerfx-ants-coral')}
+          className={cn('layerfx-box absolute', textLifted(index) ? 'layerfx-box-solid border-[#ffb199]' : 'layerfx-ants layerfx-ants-coral')}
           style={{ ...boxStyle(text), animationDelay: `${index * 120}ms` }}
         >
           <Label tone="coral" box={text}>
-            {lifted ? <Check className="h-3 w-3" /> : 'T'} {text.text.split('\n')[0].slice(0, 22)}
+            {textLifted(index) ? <Check className="h-3 w-3" /> : 'T'} {text.text.split('\n')[0].slice(0, 22)}
           </Label>
         </div>
       ))}

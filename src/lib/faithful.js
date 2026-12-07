@@ -1,15 +1,17 @@
 // Rebuilds a freshly split layer document from the original frame's pixels, so
-// splitting an ad into layers changes nothing you can see.
+// splitting an ad into layers changes nothing you can see and nothing in it is
+// redrawn.
 //
-// The models only fill in what was hidden: `clean` is the frame with its words
-// painted out, `plate` the frame without its subject, `subject` a cut-out. From
-// those and the original this makes:
-// - the background: the original, with the clean frame let in only under the
-//   words and the plate only under the subject;
-// - the subject: the original's own pixels inside the cut-out's outline;
-// - each block of type: the original pixels of those words (lifted off the
-//   background by comparing the original with the clean frame), shown until
-//   the text or its style is edited.
+// A split ("extract" mode) comes with a mask per element — the subject, each
+// object, each block of type — outlined on the original by a segmentation
+// model, and a heal plate of the scene behind them. From those this makes:
+// - each element: the original's own pixels inside its mask, cropped to it;
+// - the background: the original, with the heal plate let in only where an
+//   element was lifted off;
+// - each block of type: its original lettering, shown until its words or style
+//   are edited.
+// Splits made before extraction (a "clean" frame and a "plate") are rebuilt the
+// older way, further down.
 import { loadImage } from '@/lib/layers';
 
 const canvasOf = (w, h) => {
@@ -48,12 +50,24 @@ function boxMask(boxes, W, H, feather) {
   return mask;
 }
 
-// The cut-out's outline, grown a little so the plate covers the subject's edge.
+// An outline grown by `grow` pixels (stamped round a ring, so thin shapes like
+// lettering grow as much as big ones), with a soft edge.
 function grownMask(cut, W, H, grow) {
+  const hard = canvasOf(W, H);
+  const hctx = hard.getContext('2d');
+  hctx.drawImage(cut, 0, 0);
+  for (const r of [grow / 2, grow]) {
+    for (let k = 0; k < 12; k += 1) {
+      const t = (k / 12) * Math.PI * 2;
+      hctx.drawImage(cut, Math.round(Math.cos(t) * r), Math.round(Math.sin(t) * r));
+    }
+  }
   const mask = canvasOf(W, H);
   const ctx = mask.getContext('2d');
-  ctx.filter = `blur(${grow}px)`;
-  for (let i = 0; i < 4; i += 1) ctx.drawImage(cut, 0, 0);
+  ctx.filter = `blur(${Math.max(1, Math.round(grow / 3))}px)`;
+  ctx.drawImage(hard, 0, 0);
+  ctx.filter = 'none';
+  ctx.drawImage(cut, 0, 0);
   return mask;
 }
 
@@ -122,11 +136,134 @@ function liftText(original, clean, layer, W, H) {
 const pngOf = (canvas) =>
   new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Could not save a layer'))), 'image/png'));
 
+// --- Extraction: cutting the original's own pixels with a mask ---------------------
+
+// A mask's coverage per pixel (0–255): its transparency when it has any,
+// otherwise its brightness (white = keep).
+function coverage(mask) {
+  const data = mask.getContext('2d').getImageData(0, 0, mask.width, mask.height).data;
+  const out = new Uint8ClampedArray(data.length / 4);
+  let transparent = false;
+  for (let i = 3; i < data.length; i += 4 * 97) if (data[i] < 250) { transparent = true; break; }
+  for (let i = 0, j = 0; i < data.length; i += 4, j += 1) {
+    out[j] = transparent ? data[i + 3] : Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+  }
+  return out;
+}
+
+// `image` (W×H) cut with a mask of the same size, cropped to what the mask
+// keeps. Returns { canvas, box } with box in fractions of the frame, or null.
+export function cutWithMask(image, mask) {
+  const W = image.width;
+  const H = image.height;
+  const keep = coverage(mask);
+  let x0 = W;
+  let y0 = H;
+  let x1 = -1;
+  let y1 = -1;
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      if (keep[y * W + x] > 24) {
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+      }
+    }
+  }
+  if (x1 < 0) return null;
+  x0 = Math.max(0, x0 - 2);
+  y0 = Math.max(0, y0 - 2);
+  x1 = Math.min(W - 1, x1 + 2);
+  y1 = Math.min(H - 1, y1 + 2);
+  const w = x1 - x0 + 1;
+  const h = y1 - y0 + 1;
+  const pixels = image.getContext('2d').getImageData(x0, y0, w, h);
+  const p = pixels.data;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      const a = keep[(y + y0) * W + (x + x0)];
+      p[(y * w + x) * 4 + 3] = Math.round((p[(y * w + x) * 4 + 3] * a) / 255);
+    }
+  }
+  const canvas = canvasOf(w, h);
+  canvas.getContext('2d').putImageData(pixels, 0, 0);
+  return { canvas, box: { x: x0 / W, y: y0 / H, w: w / W, h: h / H } };
+}
+
+// Where elements were lifted off: the union of their masks, grown a little.
+function liftedMask(masks, W, H, grow) {
+  const union = canvasOf(W, H);
+  const ctx = union.getContext('2d');
+  const image = ctx.createImageData(W, H);
+  for (const mask of masks) {
+    const keep = coverage(mask);
+    for (let j = 0; j < keep.length; j += 1) {
+      if (keep[j] > image.data[j * 4 + 3]) {
+        image.data[j * 4] = 255;
+        image.data[j * 4 + 1] = 255;
+        image.data[j * 4 + 2] = 255;
+        image.data[j * 4 + 3] = keep[j];
+      }
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return grownMask(union, W, H, grow);
+}
+
+async function extractedDoc(doc, upload, name) {
+  const { fidelity } = doc;
+  const W = doc.width;
+  const H = doc.height;
+  const original = frameOf(await loadImage(fidelity.source), W, H);
+  const healImg = fidelity.heal ? await loadImage(fidelity.heal).catch(() => null) : null;
+  const heal = healImg ? frameOf(healImg, W, H) : null;
+  const stamp = Date.now();
+  const save = async (canvas, part) => upload(new File([await pngOf(canvas)], `${name}-${part}-${stamp}.png`, { type: 'image/png' }));
+
+  const masks = new Map();
+  await Promise.all(
+    doc.layers
+      .filter((layer) => layer.mask)
+      .map(async (layer) => {
+        const img = await loadImage(layer.mask).catch(() => null);
+        if (img) masks.set(layer.id, frameOf(img, W, H));
+      })
+  );
+
+  // The background: the original, with the heal plate let in only where an
+  // element was lifted off, so moving or hiding one leaves no hole.
+  const background = canvasOf(W, H);
+  background.getContext('2d').drawImage(original, 0, 0);
+  if (heal && masks.size) paintThrough(background, heal, liftedMask([...masks.values()], W, H, Math.max(6, Math.round(W * 0.016))));
+
+  const layers = await Promise.all(
+    doc.layers.map(async (layer, index) => {
+      if (layer.role === 'background' && layer.type === 'image') return { ...layer, src: await save(background, 'background') };
+      if (!('mask' in layer)) return layer;
+      const mask = masks.get(layer.id);
+      const cut = mask ? cutWithMask(original, mask) : null;
+      const rest = { ...layer };
+      delete rest.mask;
+      if (layer.type === 'text') {
+        if (cut) return { ...rest, ...cut.box, raster: await save(cut.canvas, `text-${index}`) };
+        // No outline came back: lift the words by comparing with the heal plate.
+        if (heal) return { ...rest, raster: await save(liftText(original, heal, layer, W, H), `text-${index}`) };
+        return null;
+      }
+      if (!cut) return null;
+      return { ...rest, ...cut.box, src: await save(cut.canvas, `${layer.role}-${index}`) };
+    })
+  );
+  return { ...doc, fidelity: { ...fidelity, done: true }, layers: layers.filter(Boolean) };
+}
+
 // Returns the document with every layer rebuilt from the original pixels, or
 // throws (the caller keeps the document as it came).
 export async function faithfulDoc(doc, upload, name = 'layer') {
   const fidelity = doc?.fidelity;
   if (!fidelity || fidelity.done || !fidelity.source) return doc;
+  if (fidelity.mode === 'extract') return extractedDoc(doc, upload, name);
   const W = doc.width;
   const H = doc.height;
   const [srcImg, cleanImg, plateImg, cutImg] = await Promise.all([
@@ -196,3 +333,35 @@ export async function faithfulDoc(doc, upload, name = 'layer') {
 // Changing what a block of type says or how it is set re-sets it as live text.
 export const TEXT_STYLE_KEYS = ['text', 'font', 'size', 'weight', 'color', 'align', 'uppercase', 'italic', 'letter', 'line', 'bg', 'stroke', 'strokeColor', 'shadow'];
 export const restyles = (patch) => TEXT_STYLE_KEYS.some((key) => key in (patch || {}));
+
+// The Extract tool: lift one object out of a layer with its mask. Returns the
+// lifted layer's picture and place, and the source layer's picture with the
+// heal plate let in only where the object was (or as it was, without a plate).
+export async function extractFromLayer(layer, maskUrl, healUrl, upload, name = 'extract') {
+  const img = await loadImage(layer.src);
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const original = canvasOf(W, H);
+  original.getContext('2d').drawImage(img, 0, 0);
+  const mask = frameOf(await loadImage(maskUrl), W, H);
+  const cut = cutWithMask(original, mask);
+  if (!cut) throw new Error('Nothing of that was found in the layer.');
+  const stamp = Date.now();
+  const save = async (canvas, part) => upload(new File([await pngOf(canvas)], `${name}-${part}-${stamp}.png`, { type: 'image/png' }));
+  let healed = '';
+  const healImg = healUrl ? await loadImage(healUrl).catch(() => null) : null;
+  if (healImg) {
+    const rest = canvasOf(W, H);
+    rest.getContext('2d').drawImage(original, 0, 0);
+    paintThrough(rest, frameOf(healImg, W, H), liftedMask([mask], W, H, Math.max(6, Math.round(W * 0.016))));
+    healed = await save(rest, 'healed');
+  }
+  return {
+    src: await save(cut.canvas, 'object'),
+    x: layer.x + cut.box.x * layer.w,
+    y: layer.y + cut.box.y * layer.h,
+    w: cut.box.w * layer.w,
+    h: cut.box.h * layer.h,
+    healed,
+  };
+}

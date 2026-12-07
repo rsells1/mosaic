@@ -4,6 +4,7 @@ import {
   advanceJob,
   brandFonts,
   buildJob,
+  imageSize,
   jobResult,
   readFrame,
   refundLayerCredits,
@@ -16,7 +17,7 @@ const STALE_MS = 6 * 60 * 1000;
 const OPS = ['decompose', 'edit', 'element', 'extract'];
 
 // The studio's layer engine. action "start" begins one operation on an ad —
-//   decompose: split the frame into background, subject and live text
+//   decompose: extract every element of the frame (subject, objects, type) onto its own layer
 //   edit:      change one layer from a prompt (other layers can be referenced)
 //   element:   generate a new cut-out element
 //   extract:   lift a named object out of a layer into its own layer
@@ -71,8 +72,12 @@ export default async function (req) {
         const brand = campaign?.brand_id ? await db.Brand.get(campaign.brand_id).catch(() => null) : null;
         fonts = brandFonts(brand);
       }
-      const read = op === 'decompose' ? await readFrame(client, String(data.src || creative.image_url), fonts) : null;
-      job = buildJob({ op, creative, params: { ...data, fonts }, read });
+      const frame = String(data.src || creative.image_url);
+      // The frame is read (what is in it, and where) while its size is looked up
+      // for the segmentation boxes.
+      const [read, size] =
+        op === 'decompose' ? await Promise.all([readFrame(client, frame, fonts), imageSize(frame)]) : [null, null];
+      job = buildJob({ op, creative, params: { ...data, fonts, size }, read });
       if (!unlimited) await reserveLayerCredits(db, creative, job);
       else job.credits = 0;
     } else if (!job) {
