@@ -54,7 +54,7 @@ export function layerAt(doc, fx, fy) {
       if (s.data) {
         // object-fit: cover inside the box.
         const scale = Math.max(bw / s.w, bh / s.h);
-        const px = Math.floor((lx + (s.w * scale) / 2) / scale);
+        const px = Math.floor(((layer.flip ? -lx : lx) + (s.w * scale) / 2) / scale);
         const py = Math.floor((ly + (s.h * scale) / 2) / scale);
         if (px >= 0 && py >= 0 && px < s.w && py < s.h) {
           const alpha = s.data[(py * s.w + px) * 4 + 3];

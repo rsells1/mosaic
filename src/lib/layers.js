@@ -118,6 +118,31 @@ export async function ensureFont(layer) {
   }
 }
 
+// --- Adjustments ---------------------------------------------------------------
+
+// The light and colour settings of a picture layer, and what "as it was" is.
+export const ADJUST_DEFAULTS = { brightness: 1, contrast: 1, saturate: 1, warmth: 0, blur: 0 };
+
+export const isAdjusted = (layer) => Object.entries(ADJUST_DEFAULTS).some(([key, value]) => (layer[key] ?? value) !== value);
+
+// A layer's adjustments as a CSS / canvas filter, for a frame frameW px wide.
+// Warmth tints toward amber (sepia) or blue (a hue turn with less sepia).
+export function filterOf(layer, frameW) {
+  const parts = [];
+  const b = layer.brightness ?? 1;
+  const c = layer.contrast ?? 1;
+  const s = layer.saturate ?? 1;
+  const warm = layer.warmth ?? 0;
+  const blur = layer.blur ?? 0;
+  if (warm > 0) parts.push(`sepia(${(warm * 0.45).toFixed(3)})`);
+  if (warm < 0) parts.push(`sepia(${(-warm * 0.3).toFixed(3)}) hue-rotate(${Math.round(-warm * 170)}deg)`);
+  if (b !== 1) parts.push(`brightness(${b})`);
+  if (c !== 1) parts.push(`contrast(${c})`);
+  if (s !== 1 || warm) parts.push(`saturate(${(s * (1 + Math.abs(warm) * 0.15)).toFixed(3)})`);
+  if (blur > 0) parts.push(`blur(${(blur * frameW * 0.012).toFixed(2)}px)`);
+  return parts.join(' ');
+}
+
 // --- Layer factories ----------------------------------------------------------
 
 const base = (patch) => ({
@@ -354,8 +379,15 @@ export async function composeDoc(doc, { scale = 1 } = {}) {
     ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
     ctx.translate(-bw / 2, -bh / 2);
 
+    if (layer.flip && layer.type === 'image') {
+      ctx.translate(bw, 0);
+      ctx.scale(-1, 1);
+    }
+
     if (layer.type === 'image') {
       const img = await loadImage(layer.src);
+      const filter = filterOf(layer, W);
+      if (filter) ctx.filter = filter;
       if (layer.shadow) {
         ctx.shadowColor = `rgba(0,0,0,${Math.min(0.8, layer.shadow)})`;
         ctx.shadowBlur = W * 0.03 * layer.shadow;

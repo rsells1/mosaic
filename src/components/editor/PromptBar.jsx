@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { ArrowUp, AtSign, Loader2, Scissors, Sparkles, Wand2 } from 'lucide-react';
+import { ArrowUp, AtSign, LayoutDashboard, Loader2, Scissors, Sparkles, Wand2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { mentionKey } from '@/lib/layers';
 
@@ -7,6 +7,7 @@ export const MODES = [
   { key: 'edit', label: 'Edit layer', icon: Wand2, hint: 'Change @a layer: "make @Background a neon city at night"', credits: 2 },
   { key: 'element', label: 'New element', icon: Sparkles, hint: 'Describe an element to add: "a splash of orange juice"', credits: 2 },
   { key: 'extract', label: 'Extract', icon: Scissors, hint: 'Lift an object onto its own layer: "the sunglasses from @Background"', credits: 3 },
+  { key: 'arrange', label: 'Arrange', icon: LayoutDashboard, hint: 'Make the ad make sense: "stand @Serum_bottle on the counter, headline over the sky"', credits: 1 },
 ];
 
 // Finds the layers a prompt names with @mentions, in the order they appear.
@@ -32,7 +33,7 @@ export default function PromptBar({ doc, selected, busy, status, onRun, modeRef 
 
   const mentioned = useMemo(() => parseMentions(text, doc.layers), [text, doc.layers]);
   const selectedLayer = doc.layers.find((layer) => layer.id === selected);
-  const target = mentioned[0] || (mode !== 'element' ? selectedLayer : null);
+  const target = mentioned[0] || (mode !== 'element' && mode !== 'arrange' ? selectedLayer : null);
 
   const options = useMemo(() => {
     if (!menu) return [];

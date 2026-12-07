@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import { AlignCenter, AlignLeft, AlignRight, Loader2, Sparkles, Upload } from 'lucide-react';
+import { AlignCenter, AlignLeft, AlignRight, FlipHorizontal2, Loader2, RotateCcw, Sparkles, Upload, Wand2 } from 'lucide-react';
 import { base44 } from '@/api/base44Client';
 import { cn } from '@/lib/utils';
-import { BLEND_MODES, FONTS, MATERIALS, SHAPES } from '@/lib/layers';
+import { ADJUST_DEFAULTS, BLEND_MODES, FONTS, MATERIALS, SHAPES, isAdjusted } from '@/lib/layers';
 
 export const DIRECTOR = 'claude_opus_5_5';
 
@@ -122,7 +122,7 @@ function Pills({ value, options, onChange }) {
   );
 }
 
-export default function Inspector({ editor, creative, onUpload }) {
+export default function Inspector({ editor, creative, onUpload, onFit, fitting = false }) {
   const { doc, selected, patchLayer, endGesture } = editor;
   const layer = doc.layers.find((item) => item.id === selected);
   const fileRef = useRef(null);
@@ -198,8 +198,24 @@ export default function Inspector({ editor, creative, onUpload }) {
 
       {layer.type === 'image' ? (
         <Section title="Image">
+          {onFit && layer.role !== 'background' ? (
+            <button
+              type="button"
+              disabled={fitting}
+              onClick={() => onFit(layer.id)}
+              title="The director places, scales, flips and re-lights this layer so it sits in the scene"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#7d97ff]/40 bg-[#2f5bff]/15 py-2 text-[12px] text-white hover:bg-[#2f5bff]/25 disabled:opacity-50"
+            >
+              {fitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />} Fit it into the scene · 1 credit
+            </button>
+          ) : null}
           <Row label="Shadow">
             <Slider value={layer.shadow || 0} min={0} max={1} onChange={(v) => live({ shadow: v })} onDone={endGesture} />
+          </Row>
+          <Row label="Flip">
+            <Toggle active={Boolean(layer.flip)} onClick={() => set({ flip: !layer.flip })}>
+              <FlipHorizontal2 className="h-3.5 w-3.5" />
+            </Toggle>
           </Row>
           <button
             type="button"
@@ -221,6 +237,31 @@ export default function Inspector({ editor, creative, onUpload }) {
               if (src) set({ src });
             }}
           />
+        </Section>
+      ) : null}
+
+      {layer.type === 'image' ? (
+        <Section title="Adjust">
+          <Row label="Bright">
+            <Slider value={layer.brightness ?? 1} min={0.4} max={1.8} onChange={(v) => live({ brightness: v })} onDone={endGesture} format={(v) => `${Math.round((v - 1) * 100)}`} />
+          </Row>
+          <Row label="Contrast">
+            <Slider value={layer.contrast ?? 1} min={0.4} max={1.8} onChange={(v) => live({ contrast: v })} onDone={endGesture} format={(v) => `${Math.round((v - 1) * 100)}`} />
+          </Row>
+          <Row label="Saturate">
+            <Slider value={layer.saturate ?? 1} min={0} max={2} onChange={(v) => live({ saturate: v })} onDone={endGesture} format={(v) => `${Math.round((v - 1) * 100)}`} />
+          </Row>
+          <Row label="Warmth">
+            <Slider value={layer.warmth ?? 0} min={-1} max={1} onChange={(v) => live({ warmth: v })} onDone={endGesture} format={(v) => `${Math.round(v * 100)}`} />
+          </Row>
+          <Row label="Blur">
+            <Slider value={layer.blur ?? 0} min={0} max={1} onChange={(v) => live({ blur: v })} onDone={endGesture} format={(v) => `${Math.round(v * 100)}`} />
+          </Row>
+          {isAdjusted(layer) ? (
+            <button type="button" onClick={() => set({ ...ADJUST_DEFAULTS })} className="flex items-center gap-1.5 text-[11px] text-white/55 hover:text-white">
+              <RotateCcw className="h-3 w-3" /> Reset adjustments
+            </button>
+          ) : null}
         </Section>
       ) : null}
 

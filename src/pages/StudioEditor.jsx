@@ -6,6 +6,7 @@ import {
   Check,
   Clapperboard,
   Download,
+  LayoutDashboard,
   Layers3,
   Loader2,
   Redo2,
@@ -100,6 +101,47 @@ Return only the settings that should change. Keep copy short and conversion-focu
 
 const plain = (prompt, layers) =>
   layers.reduce((text, layer) => text.split(mentionKey(layer)).join(`the ${layer.name}`), prompt).trim();
+
+// The composed frame, dimmed, with every layer's box outlined and numbered
+// (back to front, as the director's list numbers them).
+function layerMap(frame, doc) {
+  const canvas = document.createElement('canvas');
+  canvas.width = frame.width;
+  canvas.height = frame.height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(frame, 0, 0);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const W = canvas.width;
+  const H = canvas.height;
+  const hues = ['#ff4d4d', '#ffd23f', '#3fd2ff', '#7dff6b', '#ff7ad9', '#ffa14d', '#a58bff', '#4dffc3'];
+  doc.layers.forEach((layer, index) => {
+    if (!layer.visible) return;
+    const color = hues[index % hues.length];
+    const x = layer.x * W;
+    const y = layer.y * H;
+    const w = layer.w * W;
+    const h = layer.h * H;
+    ctx.save();
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.rotate(((layer.rotation || 0) * Math.PI) / 180);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(2, W * 0.004);
+    ctx.setLineDash(layer.role === 'background' ? [W * 0.02, W * 0.012] : []);
+    ctx.strokeRect(-w / 2, -h / 2, w, h);
+    ctx.restore();
+    const label = String(index + 1);
+    const size = Math.max(16, Math.round(W * 0.03));
+    ctx.font = `700 ${size}px sans-serif`;
+    const lx = Math.min(Math.max(x + 4, 4), W - size * 1.6);
+    const ly = Math.min(Math.max(y + 4, 4), H - size * 1.4);
+    ctx.fillStyle = color;
+    ctx.fillRect(lx, ly, ctx.measureText(label).width + size * 0.6, size * 1.25);
+    ctx.fillStyle = '#000';
+    ctx.fillText(label, lx + size * 0.3, ly + size);
+  });
+  return canvas;
+}
 
 async function upload(file) {
   const { file_url } = await base44.integrations.Core.UploadPublicFile({ file });
@@ -435,11 +477,72 @@ function Editor({ creative, campaignId, refetch }) {
     start({ op: 'decompose', src: src || creative.image_url });
   };
 
+  // --- Make it fit ---------------------------------------------------------------
+  // The director sees the ad as composed (and a numbered map of its layers)
+  // and returns setting changes — place, scale, flip, light, shadow, order —
+  // applied as one undoable step. No layer is redrawn.
+  const arrange = async ({ layerId = '', prompt = '' } = {}) => {
+    const current = getDoc();
+    if (current.flat || current.layers.length < 2) {
+      toast({ title: 'Split into layers first', description: 'There is nothing to arrange in a flat picture.' });
+      return;
+    }
+    const focus = current.layers.find((layer) => layer.id === layerId);
+    setThinking(focus ? `Fitting ${focus.name} into the scene` : 'Arranging the layers');
+    setFx(null);
+    setPending({ op: 'arrange', layer_id: layerId });
+    try {
+      const scale = Math.min(1, 1080 / Math.max(current.width, current.height));
+      const frame = await composeDoc(current, { scale });
+      const map = layerMap(frame, current);
+      const [frameUrl, mapUrl] = await Promise.all(
+        [frame, map].map(async (canvas, index) => upload(new File([await canvasBlob(canvas, 'image/jpeg')], `${creative.id}-${index ? 'map' : 'frame'}.jpg`, { type: 'image/jpeg' })))
+      );
+      const res = await invoke('studioLayers', {
+        action: 'arrange',
+        creative_id: creative.id,
+        frame_url: frameUrl,
+        map_url: mapUrl,
+        width: current.width,
+        height: current.height,
+        layer_id: layerId,
+        prompt,
+        layers: current.layers.map((layer) => Object.fromEntries(Object.entries(layer).filter(([key]) => !['src', 'raster', 'mask', 'focus'].includes(key)))),
+      });
+      if (res?.error) throw new Error(res.error);
+      const { changes = [], order = null, verdict = '' } = res.arrange || {};
+      const latest = getDoc();
+      if (!changes.length && !order) {
+        toast({ title: 'It already fits', description: verdict || 'The director would not change anything.' });
+        return;
+      }
+      const byId = new Map(changes.map((change) => [change.id, change.patch]));
+      let layers = latest.layers.map((layer) => (byId.has(layer.id) ? { ...layer, ...byId.get(layer.id) } : layer));
+      if (order) layers = order.map((id) => layers.find((layer) => layer.id === id)).filter(Boolean);
+      commit({ ...latest, layers });
+      if (focus) {
+        setSelected(focus.id);
+        setFx({ kind: 'applied', id: focus.id, at: Date.now() });
+      }
+      toast({ title: `${changes.length} layer${changes.length === 1 ? '' : 's'} adjusted`, description: `${verdict} Undo to go back.`.trim() });
+    } catch (error) {
+      fail(error, 'The director could not arrange the layers');
+    } finally {
+      setThinking('');
+      setPending(null);
+    }
+  };
+
   // --- The prompt bar ----------------------------------------------------------
   const run = async ({ mode, prompt, target, refs, mentioned }) => {
     const words = plain(prompt, mentioned);
     if (mode === 'element') {
       start({ op: 'element', prompt: words, refs: refs.map((layer) => layer.src) });
+      return;
+    }
+    if (mode === 'arrange') {
+      // One layer when the prompt names exactly one; otherwise the whole frame.
+      await arrange({ layerId: mentioned.length === 1 ? mentioned[0].id : '', prompt: words });
       return;
     }
     if (!target) {
@@ -596,7 +699,7 @@ function Editor({ creative, campaignId, refetch }) {
   if (splitting) stageFx = <SplitCanvas job={running} />;
   else if (focusLayer) {
     stageFx = (
-      <EditFocus layer={focusLayer} phase={pending?.op === 'direct' ? 'direct' : running ? 'running' : 'init'} job={running} label={focusLayer.name} />
+      <EditFocus layer={focusLayer} phase={pending?.op === 'direct' || pending?.op === 'arrange' ? 'direct' : running ? 'running' : 'init'} job={running} label={focusLayer.name} />
     );
   } else if (fx?.kind === 'finalize') stageFx = <FinalizeCanvas key={fx.at} layers={doc.layers.filter((layer) => fx.ids.includes(layer.id))} />;
   else if (landed) stageFx = <EditFocus key={fx.at} layer={landed} phase="applied" label={landed.name} />;
@@ -654,6 +757,17 @@ function Editor({ creative, campaignId, refetch }) {
               className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-white/60 hover:bg-white/5 hover:text-white disabled:opacity-40"
             >
               <Wand2 className="h-3.5 w-3.5" /> Re-split
+            </button>
+          )}
+          {doc.flat || doc.layers.length <= 1 ? null : (
+            <button
+              type="button"
+              onClick={() => arrange()}
+              disabled={busy || Boolean(pending)}
+              title="The director moves, scales, flips and re-lights the layers so the ad reads as one scene · 1 credit"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] text-white/60 hover:bg-white/5 hover:text-white disabled:opacity-40"
+            >
+              {pending?.op === 'arrange' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LayoutDashboard className="h-3.5 w-3.5" />} Make it fit
             </button>
           )}
           <button
@@ -780,7 +894,13 @@ function Editor({ creative, campaignId, refetch }) {
 
         {/* Inspector */}
         <aside className="relative z-10 w-[300px] shrink-0 overflow-y-auto border-l border-white/[0.06] bg-[#0a0a10]/80 backdrop-blur-xl">
-          <Inspector editor={editor} creative={creative} onUpload={upload} />
+          <Inspector
+            editor={editor}
+            creative={creative}
+            onUpload={upload}
+            onFit={(id) => arrange({ layerId: id })}
+            fitting={pending?.op === 'arrange'}
+          />
         </aside>
       </div>
     </div>

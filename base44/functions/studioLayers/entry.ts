@@ -11,6 +11,8 @@ import {
   reserveLayerCredits,
 } from '../../shared/studioLayers.ts';
 import { getBalance, isUnlimited } from '../../shared/credits.ts';
+import { ARRANGE_CREDITS, arrangeLayers } from '../../shared/studioArrange.ts';
+import { sceneBrief } from '../../shared/studioScene.ts';
 
 const BUDGET_MS = 40000;
 const STALE_MS = 6 * 60 * 1000;
@@ -22,7 +24,9 @@ const OPS = ['decompose', 'edit', 'element', 'extract', 'backdrop'];
 //   element:   generate a new cut-out element
 //   extract:   lift a named object out of a layer into its own layer
 //   backdrop:  generate an empty, on-brand background for the ad's shape
-// — and action "poll" moves the running job forward and returns it.
+// — action "poll" moves the running job forward and returns it, and action
+// "arrange" has the director adjust the layers (place, scale, light, order) so
+// the composed ad makes sense, returning the changes for the editor to apply.
 export default async function (req) {
   try {
     const data = await req.json().catch(() => ({}));
@@ -37,6 +41,46 @@ export default async function (req) {
     const creative = await db.AdCreative.get(String(data.creative_id || '')).catch(() => null);
     if (!creative || creative.created_by_id !== user.id) {
       return Response.json({ error: 'Ad not found.' }, { status: 404 });
+    }
+
+    if (data.action === 'arrange') {
+      const unlimited = isUnlimited(user);
+      if (!unlimited && (await getBalance(client)) < ARRANGE_CREDITS) {
+        return Response.json({ error: `You need ${ARRANGE_CREDITS} credit for that.` }, { status: 402 });
+      }
+      if (!data.frame_url || !Array.isArray(data.layers)) {
+        return Response.json({ error: 'Send the composed frame and its layers.' }, { status: 400 });
+      }
+      const campaign = creative.campaign_id ? await db.AdCampaign.get(creative.campaign_id).catch(() => null) : null;
+      const brief = [
+        sceneBrief(creative, campaign),
+        creative.headline ? `Headline: "${creative.headline}".` : '',
+        creative.cta ? `Call to action: "${creative.cta}".` : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const key = `${creative.id}:arrange:${Date.now()}`;
+      if (!unlimited) {
+        await db.CreditLedger.create({ delta: -ARRANGE_CREDITS, reason: 'reserve', job_id: key, note: 'Ad Studio: make the layers fit' });
+      }
+      try {
+        const result = await arrangeLayers(client, {
+          frameUrl: String(data.frame_url),
+          mapUrl: data.map_url ? String(data.map_url) : '',
+          layers: data.layers,
+          width: Number(data.width) || 1080,
+          height: Number(data.height) || 1080,
+          brief,
+          focus: data.layer_id ? String(data.layer_id) : '',
+          ask: String(data.prompt || ''),
+        });
+        return Response.json({ arrange: result });
+      } catch (error) {
+        if (!unlimited) {
+          await db.CreditLedger.create({ delta: ARRANGE_CREDITS, reason: 'refund', job_id: key, note: 'Ad Studio: refund, the layers could not be arranged' }).catch(() => {});
+        }
+        return Response.json({ error: `Could not arrange the layers: ${error.message}` }, { status: 502 });
+      }
     }
 
     let job = creative.layer_job && creative.layer_job.id ? creative.layer_job : null;

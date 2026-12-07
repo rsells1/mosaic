@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import TextCanvas from '@/components/editor/TextCanvas';
 import Layer3D from '@/components/editor/Layer3D';
+import { filterOf } from '@/lib/layers';
 import { layerAt, warmSamplers } from '@/components/editor/hitTest';
 
 const SNAP = 0.012;
@@ -31,11 +32,16 @@ function LayerNode({ layer, frameW, frameH }) {
           crossOrigin="anonymous"
           draggable={false}
           className="h-full w-full select-none object-cover"
-          style={
-            layer.shadow
-              ? { filter: `drop-shadow(0 ${frameW * 0.012 * layer.shadow}px ${frameW * 0.03 * layer.shadow}px rgba(0,0,0,${Math.min(0.8, layer.shadow)}))` }
-              : undefined
-          }
+          style={{
+            filter:
+              [
+                filterOf(layer, frameW),
+                layer.shadow ? `drop-shadow(0 ${frameW * 0.012 * layer.shadow}px ${frameW * 0.03 * layer.shadow}px rgba(0,0,0,${Math.min(0.8, layer.shadow)}))` : '',
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined,
+            transform: layer.flip ? 'scaleX(-1)' : undefined,
+          }}
         />
       </div>
     );
