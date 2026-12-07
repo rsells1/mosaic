@@ -16,7 +16,7 @@ export default function AdStudio() {
   const sorted = [...campaigns].sort((a, b) => String(b.created_date || '').localeCompare(String(a.created_date || '')));
 
   return (
-    <div className="mx-auto max-w-[120rem] space-y-16 px-1 py-6 md:space-y-24 md:py-10">
+    <div className="space-y-10">
       <StudioHeader latest={sorted[0]} />
       <CampaignLedger campaigns={sorted} isLoading={isLoading} />
       <StudioSteps />

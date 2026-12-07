@@ -97,7 +97,6 @@ module.exports = {
   			heading: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
   			body: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
   			display: ['"Inter Tight"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-  			serif: ['"Instrument Serif"', 'Georgia', 'serif'],
   			mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
   		},
   		keyframes: {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, Rocket } from 'lucide-react';
+import Btn from '@/components/Btn';
 import CampaignRow from './CampaignRow';
 
 const LIVE = ['planning', 'rendering'];
@@ -13,7 +14,7 @@ const TABS = [
 ];
 
 const Divider = ({ children }) => (
-  <p className="pb-1 pt-6 text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">{children}</p>
+  <p className="border-b border-line bg-canvas px-4 py-2 t-caption text-ink-muted">{children}</p>
 );
 
 export default function CampaignLedger({ campaigns, isLoading }) {
@@ -26,14 +27,13 @@ export default function CampaignLedger({ campaigns, isLoading }) {
 
   return (
     <section>
-      <div className="flex items-end justify-between gap-4 border-b border-line pb-4">
-        <h2 className="font-serif text-[2rem] leading-none text-ink">
-          Campaigns
-          {campaigns.length ? <sup className="ml-1 font-sans text-[13px] text-ink-muted">{campaigns.length}</sup> : null}
+      <div className="flex items-end justify-between gap-4">
+        <h2 className="t-h2 text-ink">
+          Campaigns {campaigns.length ? <span className="t-body text-ink-muted">{campaigns.length}</span> : null}
         </h2>
-        <Link to="/studio/new" className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line px-4 t-label text-ink transition-colors hover:bg-raised">
+        <Btn as={Link} to="/studio/new" variant="secondary" size="sm">
           <Plus size={15} /> New
-        </Link>
+        </Btn>
       </div>
 
       {isLoading ? (
@@ -47,16 +47,17 @@ export default function CampaignLedger({ campaigns, isLoading }) {
           ))}
         </div>
       ) : campaigns.length === 0 ? (
-        <div className="mt-8 rounded-[20px] border border-dashed border-line px-8 py-20">
-          <p className="max-w-[18ch] font-serif text-[2.5rem] leading-tight text-ink">Your first campaign starts with a brief.</p>
-          <p className="mt-3 t-body text-ink-muted">Start with a test batch of 12 and scale what wins.</p>
-          <Link to="/studio/new" className="mt-8 inline-flex h-[52px] items-center gap-2 rounded-full bg-brand px-7 text-[15px] font-semibold text-white transition-colors hover:bg-brand-hover">
-            <Rocket size={17} /> Start a campaign
-          </Link>
+        <div className="mt-6 rounded-panel border border-line bg-raised px-6 py-16 text-center">
+          <Rocket size={22} className="mx-auto text-ink-muted" />
+          <h3 className="mt-4 t-h3 text-ink">Your first campaign is one brief away</h3>
+          <p className="mt-1 t-body-sm text-ink-muted">Start with a test batch of 12 and scale what wins.</p>
+          <Btn as={Link} to="/studio/new" className="mt-6">
+            <Rocket size={16} /> Start a campaign
+          </Btn>
         </div>
       ) : (
         <>
-          <div className="no-scrollbar flex gap-6 overflow-x-auto pt-5">
+          <div className="no-scrollbar mt-4 flex gap-6 overflow-x-auto border-b border-line">
             {tabs.map((t) => {
               const count = campaigns.filter(t.test).length;
               const on = t.key === tab;
@@ -68,9 +69,9 @@ export default function CampaignLedger({ campaigns, isLoading }) {
               );
             })}
           </div>
-          <div key={tab} className="animate-fade-in">
+          <div key={tab} className="mt-4 overflow-hidden rounded-card border border-line bg-raised animate-fade-in [&>*:last-child_a]:border-b-0">
             {rows.length === 0 ? (
-              <p className="py-12 t-body-sm text-ink-muted">Nothing here yet.</p>
+              <p className="px-4 py-12 text-center t-body-sm text-ink-muted">Nothing here yet.</p>
             ) : (
               <>
                 {live.length ? <Divider>In progress</Divider> : null}

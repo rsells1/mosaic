@@ -37,24 +37,24 @@ export default function CampaignRow({ campaign, index = 0 }) {
     <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.4, delay: Math.min(index, 8) * 0.05 }}>
       <Link
         to={`/studio/${campaign.id}`}
-        className="group relative -mx-3 grid grid-cols-[88px_1fr] items-center gap-4 rounded-[14px] border-b border-line px-3 py-5 transition-colors hover:bg-raised md:grid-cols-[120px_1fr_240px_90px] md:gap-6 xl:grid-cols-[120px_1fr_160px_240px_90px]"
+        className="group relative grid grid-cols-[88px_1fr] items-center gap-4 border-b border-line px-4 py-4 transition-colors hover:bg-tint md:grid-cols-[120px_1fr_240px_90px] md:gap-6 xl:grid-cols-[120px_1fr_160px_240px_90px]"
       >
         <div className="aspect-square overflow-hidden rounded-[10px] bg-tint-strong md:aspect-[4/3]">
           {campaign.cover_url ? (
             <img src={campaign.cover_url} alt="" loading="lazy" className="h-full w-full object-cover" />
           ) : (
-            <div className="grid h-full place-items-center font-serif text-[2.5rem] text-ink-muted">
+            <div className="grid h-full place-items-center t-h2 text-ink-muted">
               {(campaign.name || '?').charAt(0).toUpperCase()}
             </div>
           )}
         </div>
 
         <div className="min-w-0">
-          <p className="truncate font-serif text-[1.4rem] leading-tight text-ink md:text-[1.75rem]">{campaign.name || 'Untitled campaign'}</p>
+          <p className="truncate t-h3 text-ink">{campaign.name || 'Untitled campaign'}</p>
           {idea ? (
             <p className="mt-1 line-clamp-1 t-body-sm text-ink-muted md:line-clamp-2">{idea}</p>
           ) : platforms.length ? (
-            <p className="mt-1.5 truncate text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">{platforms.join(' · ')}</p>
+            <p className="mt-1 truncate t-caption text-ink-muted">{platforms.join(' · ')}</p>
           ) : null}
           <p className="mt-1 t-caption text-ink-muted xl:hidden">
             {campaign.image_count || 0} images · {campaign.video_count || 0} videos
