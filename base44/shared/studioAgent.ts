@@ -22,6 +22,7 @@ import { storeBlob } from './fal.ts';
 import { VOICES, voiceFor } from './render.ts';
 import { ASPECT_SPECS, DIRECTIONS, IMAGE_MODELS, VIDEO_MODELS } from './studioModels.ts';
 import { kitColours, kitFonts, kitLogos } from './brandKit.ts';
+import { templateBrief, templateFor } from './brandTemplates.ts';
 import { reviewLock } from './studioProducts.ts';
 import { SCENE_CHECK, sceneBrief } from './studioScene.ts';
 
@@ -406,6 +407,12 @@ function briefFor(group, ctx, refs) {
     text += `- Brand imagery to match the look of (the look only — never show the products in it):\n${mounted('style').map((ref) => `  - ${ref.mount}\n`).join('')}`;
   }
 
+  const template = lead.render?.reframe_from ? null : templateFor(lead, ctx.campaign, brand);
+  if (template) {
+    text += `\n# The brand template (the layout every still of this set is built on)\n`;
+    text += `${templateBrief(template, mounted('template')[0]?.mount || '')}\n`;
+  }
+
   if (creator) {
     text += `\n# The creator (the same person in every shot)\n`;
     text += line('Name', creator.name);
@@ -573,6 +580,10 @@ function refsWanted(creative, ctx) {
     .forEach((image, i) =>
       wanted.push({ url: image.url, name: `brand/style-${i + 1}`, brand: 'style', label: 'brand imagery — for the look only; any product in it is not this ad\'s product' })
     );
+  const template = creative.render?.reframe_from ? null : templateFor(creative, ctx.campaign, brand);
+  if (template) {
+    wanted.push({ url: template.url, name: 'brand/template', brand: 'template', label: 'the brand template this ad is built on — its layout only; its photo, words and product are not this ad\'s' });
+  }
   if (creative.render?.from_still && creative.image_url) wanted.push({ url: creative.image_url, name: 'approved-still', label: 'the approved still to animate' });
   const parent = creative.render?.reframe_from;
   if (parent) wanted.push({ url: parent, name: 'original-ad', label: 'the original ad to resize' });

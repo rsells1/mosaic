@@ -107,6 +107,19 @@
       "title": "Creative directions",
       "description": "Empty means the director chooses"
     },
+    "template_mode": {
+      "type": "string",
+      "enum": ["auto", "off"],
+      "default": "auto",
+      "title": "Brand templates",
+      "description": "auto: the director builds stills on the brand's templates; off: it does not"
+    },
+    "template_ids": {
+      "type": "array",
+      "items": { "type": "string" },
+      "title": "Templates to build on",
+      "description": "Empty means every template in the brand kit"
+    },
     "video_review": {
       "type": "boolean",
       "default": true,

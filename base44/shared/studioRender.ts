@@ -21,6 +21,7 @@ import {
   videoRequest,
 } from './studioModels.ts';
 import { framePrompt, frameRefs, motionPrompt } from './studioDirector.ts';
+import { templateFor } from './brandTemplates.ts';
 import {
   MAX_FRAME_TAKES,
   REVIEW_MIN_MS,
@@ -171,8 +172,9 @@ export async function queueCreatives({ client, db, unlimited, creatives }) {
 
 function submitStill(creative, ctx, model, tried) {
   const creator = ctx.creators.get(creative.creator_id) || null;
-  const refs = frameRefs({ creative, product: ctx.product, creator });
-  const prompt = framePrompt({ creative, product: ctx.product, brand: ctx.brand, creator, refs, campaign: ctx.campaign });
+  const template = templateFor(creative, ctx.campaign, ctx.brand);
+  const refs = frameRefs({ creative, product: ctx.product, creator, template });
+  const prompt = framePrompt({ creative, product: ctx.product, brand: ctx.brand, creator, refs, campaign: ctx.campaign, template });
 
   let key = model;
   const seen = [...tried];

@@ -11,6 +11,7 @@ import SectionHead from '@/components/studio/SectionHead';
 import BriefDrop from '@/components/studio/BriefDrop';
 import ProductPicker from '@/components/studio/ProductPicker';
 import BrandKitPicker from '@/components/studio/BrandKitPicker';
+import TemplatePicker from '@/components/studio/TemplatePicker';
 import VolumeControl from '@/components/studio/VolumeControl';
 import FormatPicker from '@/components/studio/FormatPicker';
 import DirectionGrid from '@/components/studio/DirectionGrid';
@@ -184,12 +185,14 @@ export default function StudioNew() {
     videoModel: 'auto',
     autopilot: true,
     videoReview: true,
+    templateMode: 'auto',
+    templateIds: [],
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const set = (patch) => setState((prev) => ({ ...prev, ...patch }));
-  const setBrand = useCallback((brandId) => setState((prev) => ({ ...prev, brandId })), []);
+  const setBrand = useCallback((brandId) => setState((prev) => ({ ...prev, brandId, templateIds: prev.brandId === brandId ? prev.templateIds : [] })), []);
 
   // The same lists the pickers show: the product's own kit is picked for it, and
   // a batch cannot start without a complete kit.
@@ -257,6 +260,8 @@ export default function StudioNew() {
         video_model: state.videoModel,
         autopilot: state.autopilot,
         video_review: state.videoReview,
+        template_mode: state.templateMode,
+        template_ids: state.templateIds,
       });
       if (!out?.campaign?.id) throw new Error(out?.error || 'The director did not start. Try again.');
       queryClient.invalidateQueries({ queryKey: ['studio-campaigns'] });
@@ -338,6 +343,16 @@ export default function StudioNew() {
                   productBrandId={products.find((product) => product.id === state.productIds[0])?.brand_id || ''}
                 />
               </div>
+              {kit ? (
+                <div className="mt-6">
+                  <TemplatePicker
+                    kit={kit}
+                    mode={state.templateMode}
+                    ids={state.templateIds}
+                    onChange={({ mode, ids }) => set({ templateMode: mode, templateIds: ids })}
+                  />
+                </div>
+              ) : null}
             </Section>
 
             <Section>

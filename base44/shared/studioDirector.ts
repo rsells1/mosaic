@@ -23,6 +23,7 @@ import { agentReady } from './studioAgent.ts';
 import { askOpus } from './opus.ts';
 import { pictureLock, productName, productPhotos, productSheet } from './studioProducts.ts';
 import { SCENE_RULE, scenePicture } from './studioScene.ts';
+import { TEMPLATE_PLAN_RULE, templateFrameLine, templateSheet } from './brandTemplates.ts';
 
 export const DIRECTOR_MODEL = 'claude_opus_5_5';
 
@@ -264,7 +265,7 @@ function benchSheet(campaign) {
 
 // --- Strategy ---------------------------------------------------------------
 
-export function strategySchema(directions, productIds = []) {
+export function strategySchema(directions, productIds = [], templateIds = []) {
   const several = productIds.length > 1;
   return {
     type: 'object',
@@ -300,6 +301,7 @@ export function strategySchema(directions, productIds = []) {
             scene_logic: { type: 'string' },
             creator_id: { type: 'string' },
             ...(several ? { product_id: { type: 'string', enum: productIds } } : {}),
+            ...(templateIds.length ? { template_id: { type: 'string', enum: ['', ...templateIds] } } : {}),
             why: { type: 'string' },
           },
           required: ['name', 'direction', 'angle', 'hook', 'visual_world', 'scene', ...(several ? ['product_id'] : [])],
@@ -346,6 +348,7 @@ export function strategyPrompt(ctx) {
       ? `Every concept sells exactly one product: set its product_id from the PRODUCTS list. Give every product at least one concept, and write each concept's hook, angle and visual_world about that product alone — never two products in one concept.`
       : '',
     SCENE_RULE,
+    ...(ctx.templates?.length ? ['', templateSheet(ctx.templates), TEMPLATE_PLAN_RULE] : []),
     'Never invent claims, prices, numbers, reviews, awards or results. Respect every guardrail.',
   ].join('\n');
 }
@@ -378,7 +381,7 @@ export function assignProducts(concepts, productIds = []) {
   });
 }
 
-export function normaliseStrategy(raw, campaign, productIds = []) {
+export function normaliseStrategy(raw, campaign, productIds = [], templateIds = []) {
   const directions = allowedDirections(campaign);
   const strategy = raw?.strategy || {};
   const concepts = (Array.isArray(raw?.concepts) ? raw.concepts : [])
@@ -394,6 +397,7 @@ export function normaliseStrategy(raw, campaign, productIds = []) {
       scene_logic: clip(concept?.scene_logic, 240),
       creator_id: clip(concept?.creator_id, 64),
       product_id: clip(concept?.product_id, 64),
+      template_id: templateIds.includes(String(concept?.template_id || '')) ? String(concept.template_id) : '',
       why: clip(concept?.why, 240),
     }))
     .slice(0, 12);
@@ -695,7 +699,7 @@ const SAFE_ZONE = {
 // photos (two angles at most, so the model sees the object, not one picture of
 // it), then — for a resize — the finished ad. Only the ad's own product is ever
 // passed: another product's photo in the references is how a model strays.
-export function frameRefs({ creative, product, creator, stillUrl }) {
+export function frameRefs({ creative, product, creator, stillUrl, template = null }) {
   if (stillUrl) return [];
   const refs = [];
   const person = creator?.avatar_image || '';
@@ -704,10 +708,13 @@ export function frameRefs({ creative, product, creator, stillUrl }) {
   // A resize of a finished ad keeps its look: the original frame rides along.
   const reframe = creative.render?.reframe_from || '';
   if (reframe && /^https?:/.test(reframe) && !refs.includes(reframe)) refs.push(reframe);
+  // The brand template the still is built on, last: a layout to follow, never
+  // a source of product, words or people. A resize follows its original instead.
+  else if (template?.url && creative.kind !== 'video' && !refs.includes(template.url)) refs.push(template.url);
   return refs;
 }
 
-export function framePrompt({ creative, product, brand, creator, refs, campaign = null }) {
+export function framePrompt({ creative, product, brand, creator, refs, campaign = null, template = null }) {
   const palette = Array.isArray(brand?.palette)
     ? brand.palette.map((item) => item?.hex).filter(Boolean).slice(0, 4)
     : [];
@@ -736,6 +743,7 @@ export function framePrompt({ creative, product, brand, creator, refs, campaign 
         ? `The product is ${name}${product?.description ? ` — ${clip(product.description, 160)}` : ''}.`
         : '',
     name || productAt.length ? pictureLock(product) : '',
+    template && refs.includes(template.url) ? templateFrameLine(template, refs.indexOf(template.url) + 1) : '',
     reframe
       ? `Reference image ${refs.indexOf(reframe) + 1} is this same ad already made in another format. Recreate it for a ${creative.aspect_ratio} frame: the same scene, people, product, wardrobe, light, colour and words, recomposed to fill the new shape naturally — not stretched, letterboxed or cropped.`
       : '',

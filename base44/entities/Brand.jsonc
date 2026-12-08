@@ -199,6 +199,28 @@
         }
       }
     },
+    "templates": {
+      "type": "array",
+      "title": "Ad templates",
+      "description": "The brand's own ad layouts (Photoshop, PDF, image or Figma), read into a layout system Ad Studio builds on",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "url": { "type": "string", "description": "Picture of the template" },
+          "source_url": { "type": "string", "description": "The original file or Figma link" },
+          "format": { "type": "string", "enum": ["psd", "pdf", "figma", "image"] },
+          "width": { "type": "number" },
+          "height": { "type": "number" },
+          "aspect": { "type": "string" },
+          "layout": { "type": "object", "description": "Text and layer boxes from the source file" },
+          "spec": { "type": "object", "description": "The layout system the director read from it" },
+          "status": { "type": "string", "enum": ["reading", "ready", "failed"] },
+          "added_at": { "type": "string" }
+        }
+      }
+    },
     "images": {
       "type": "array",
       "title": "Brand images",

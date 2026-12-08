@@ -16,6 +16,7 @@ import { ASPECTS, DIRECTIONS, PLATFORMS, imageModel, videoModel } from '../../sh
 import { logLine } from '../../shared/studioRender.ts';
 import { kitGaps } from '../../shared/brandKit.ts';
 import { MAX_PRODUCTS, loadProducts } from '../../shared/studioProducts.ts';
+import { campaignTemplates, templatesOf } from '../../shared/brandTemplates.ts';
 
 const OBJECTIVES = ['conversions', 'awareness', 'traffic', 'app_installs', 'leads', 'retargeting'];
 const listOf = (res) => (Array.isArray(res) ? res : res?.items || []);
@@ -148,6 +149,8 @@ export default async function (req) {
       aspect_ratios: strings(data.aspect_ratios, ASPECTS, ASPECTS.length).length ? strings(data.aspect_ratios, ASPECTS, ASPECTS.length) : ['9:16'],
       platforms: strings(data.platforms, PLATFORMS, PLATFORMS.length).length ? strings(data.platforms, PLATFORMS, PLATFORMS.length) : ['Meta', 'TikTok'],
       directions: strings(data.directions, Object.keys(DIRECTIONS), 13),
+      template_mode: data.template_mode === 'off' ? 'off' : 'auto',
+      template_ids: strings(data.template_ids, templatesOf(ownBrand).map((template) => template.id), 40),
       creator_ids: creators.map((creator) => creator.id),
       image_model: imageModel(data.image_model) ? data.image_model : 'auto',
       video_model: videoModel(data.video_model) ? data.video_model : 'auto',
@@ -170,7 +173,10 @@ export default async function (req) {
       ],
     });
 
-    const ctx = { campaign, product, products, brand: ownBrand, creators };
+    // The brand's own ad templates the stills may be built on (read ones only).
+    const templates = campaignTemplates(campaign, ownBrand).filter((template) => template.spec?.layout);
+    const ctx = { campaign, product, products, brand: ownBrand, creators, templates };
+    const templateIds = templates.map((template) => template.id);
     const ids = products.map((item) => item.id);
 
     let strategy = { campaign_name: '', strategy: {}, concepts: [] };
@@ -179,7 +185,7 @@ export default async function (req) {
       const directions = allowedDirections(campaign);
       const result = await direct(client, {
         prompt: strategyPrompt(ctx),
-        schema: strategySchema(directions, ids),
+        schema: strategySchema(directions, ids, templateIds),
         // The brand's own photography shows the planner its world: the places,
         // light and palette every scene is set in.
         fileUrls: [
@@ -192,7 +198,7 @@ export default async function (req) {
         ],
       });
       usedModel = result.model;
-      strategy = normaliseStrategy(result.out, campaign, ids);
+      strategy = normaliseStrategy(result.out, campaign, ids, templateIds);
     } catch (error) {
       strategy = { campaign_name: '', strategy: {}, concepts: [] };
     }

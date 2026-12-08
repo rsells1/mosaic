@@ -29,6 +29,7 @@ import AssetCard from '@/components/brand/AssetCard';
 import AssetWheel from '@/components/brand/AssetWheel';
 import BrandKitEditor from '@/components/brand/BrandKitEditor';
 import ProductPages from '@/components/brand/ProductPages';
+import BrandTemplates from '@/components/brand/BrandTemplates';
 import { useAssetWheel } from '@/components/brand/useAssetWheel';
 
 const FILTERS = [
@@ -508,6 +509,8 @@ function KitView({ brand, scanning, scanError, onSync, refresh }) {
       )}
 
       {actionError ? <p className="t-body-sm text-danger">{actionError}</p> : null}
+
+      <BrandTemplates brand={brand} refresh={refresh} />
 
       <section aria-label="Where these assets came from" className="space-y-3">
         <h2 className="t-h3 text-ink">Pulled in from</h2>
