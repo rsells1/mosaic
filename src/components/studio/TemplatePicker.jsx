@@ -27,13 +27,13 @@ export default function TemplatePicker({ kit, mode, ids, onChange }) {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="t-label text-ink">Build stills on your templates</p>
+          <p className="t-label text-ink">Use your templates' layouts</p>
           <p className="mt-0.5 t-caption text-ink-muted">
             {!on
               ? 'Off: the director designs every layout from scratch.'
               : picked.length
-                ? `Only the ${picked.length} you picked. The director matches one to each concept.`
-                : `All ${ready.length} read templates. The director matches one to each concept.`}
+                ? `Only the ${picked.length} you picked. The director borrows the composition of one per concept.`
+                : `All ${ready.length} read templates. The director borrows the composition of one per concept.`}
             {templates.length > ready.length ? ` ${templates.length - ready.length} still being read.` : ''}
           </p>
         </div>
@@ -41,7 +41,7 @@ export default function TemplatePicker({ kit, mode, ids, onChange }) {
           type="button"
           role="switch"
           aria-checked={on}
-          aria-label="Build stills on your templates"
+          aria-label="Use your templates' layouts"
           onClick={() => onChange({ mode: on ? 'off' : 'auto', ids: picked })}
           className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-brand' : 'bg-line'}`}
         >

@@ -708,9 +708,8 @@ export function frameRefs({ creative, product, creator, stillUrl, template = nul
   // A resize of a finished ad keeps its look: the original frame rides along.
   const reframe = creative.render?.reframe_from || '';
   if (reframe && /^https?:/.test(reframe) && !refs.includes(reframe)) refs.push(reframe);
-  // The brand template the still is built on, last: a layout to follow, never
-  // a source of product, words or people. A resize follows its original instead.
-  else if (template?.url && creative.kind !== 'video' && !refs.includes(template.url)) refs.push(template.url);
+  // A brand template is never passed as a picture: the model copies what it
+  // sees. framePrompt describes its composition in words instead.
   return refs;
 }
 
@@ -743,7 +742,7 @@ export function framePrompt({ creative, product, brand, creator, refs, campaign 
         ? `The product is ${name}${product?.description ? ` — ${clip(product.description, 160)}` : ''}.`
         : '',
     name || productAt.length ? pictureLock(product) : '',
-    template && refs.includes(template.url) ? templateFrameLine(template, refs.indexOf(template.url) + 1) : '',
+    template && creative.kind !== 'video' && !reframe ? templateFrameLine(template) : '',
     reframe
       ? `Reference image ${refs.indexOf(reframe) + 1} is this same ad already made in another format. Recreate it for a ${creative.aspect_ratio} frame: the same scene, people, product, wardrobe, light, colour and words, recomposed to fill the new shape naturally — not stretched, letterboxed or cropped.`
       : '',

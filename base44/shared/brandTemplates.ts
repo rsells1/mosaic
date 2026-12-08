@@ -83,7 +83,7 @@ export function templateReadPrompt(template) {
     `It is ${template.width && template.height ? `${template.width}×${template.height}px` : 'a'} ${template.format === 'psd' ? 'Photoshop file' : template.format === 'figma' ? 'Figma frame' : template.format === 'pdf' ? 'PDF page' : 'image'}${template.name ? ` named "${clip(template.name, 80)}"` : ''}.`,
     text.length ? `Its text layers, as the file records them (boxes are fractions of the frame: x, y, w, h):\n${text.join('\n')}` : '',
     layers.length ? `Its other layers:\n${layers.join('\n')}` : '',
-    'Describe it as a reusable layout system that another designer could follow to build a NEW ad for a different product shot, scene and words, and have it look like it came from the same brand system.',
+    'Above all describe its COMPOSITION — where each element sits and how big, the reading order, balance and margins — which is what new ads will take from it. Describe it as a reusable layout system that another designer could follow to build a NEW ad for a different product shot, scene and words, and have it look like it came from the same brand system.',
     'Be concrete and spatial: give positions and sizes as fractions of the frame, name colours as hex where you can read them, and say what each element does. Describe the system, not this instance: do not describe the specific product, photo or words in it except as examples of the slots they fill.',
   ]
     .filter(Boolean)
@@ -127,43 +127,48 @@ export function templateSheet(templates) {
 export const TEMPLATE_PLAN_RULE =
   'For every concept, set template_id to the brand template whose layout best carries that concept\'s message (its static ads are built on that layout); use the brand\'s templates for most concepts — they are how this brand\'s ads look — and spread them across concepts when several fit. Leave it empty only when no template suits the concept at all.';
 
-// What the layout system says, as one paragraph.
-export function templateSystem(template) {
+// What a template lends an ad: its composition only — where things sit, how
+// big, in what order — never its colours, typefaces, graphic devices or
+// picture. Those come from the brand kit and this ad's own content.
+const COMPOSITION_ONLY =
+  'Take only its composition from it: the placement and proportions of the picture, the headline, supporting copy, logo and call to action, the reading order and hierarchy, the balance, spacing and margins. Do NOT copy it literally: not its colours, typefaces, badges, stickers, pills, panels, shapes, textures, photo, words, product or people. Colours and type come from the brand kit; the picture, product and words are this ad\'s own.';
+
+export function templateComposition(template) {
   const spec = template?.spec || {};
   return [
-    sentence(spec.summary, 300),
-    spec.layout ? `Layout: ${sentence(spec.layout, 900)}` : '',
-    spec.type ? `Type: ${sentence(spec.type, 600)}` : '',
-    spec.devices ? `Graphic devices: ${sentence(spec.devices, 600)}` : '',
-    spec.photo ? `Picture: ${sentence(spec.photo, 400)}` : '',
+    spec.layout ? `Composition: ${sentence(spec.layout, 900)}` : '',
+    spec.photo ? `How the picture sits in the frame: ${sentence(spec.photo, 300)}` : '',
     spec.copy ? `Copy slots: ${sentence(spec.copy, 300)}` : '',
   ]
     .filter(Boolean)
     .join(' ');
 }
 
-// For the image model, given the template's picture as reference image `at`.
-export function templateFrameLine(template, at) {
+// For the image model: the template as words only. Its picture is never
+// passed as a reference, so the model cannot copy it.
+export function templateFrameLine(template) {
+  const composition = templateComposition(template);
+  if (!composition) return '';
   return [
-    `Reference image ${at} is one of the brand's own ad templates. Build this ad on its layout system: the same placement and proportions of picture, headline, supporting copy, badges, logo area and call to action, the same type hierarchy and style, the same graphic devices, colour blocking and margins.`,
-    templateSystem(template) ? `(${clip(templateSystem(template), 900)})` : '',
-    'Flat colour panels, blocks and badges in the template are design elements of the layout, set on or beside the photograph; the photograph itself is still one real place.',
-    'Fill it with THIS ad\'s scene, product and words. Never copy the template\'s photo, its words, or any product, person or logo shown in it — the template\'s product is not this ad\'s product.',
-    'If the template is a different shape from this ad, adapt its layout to this frame rather than cropping or stretching it.',
-  ]
-    .filter(Boolean)
-    .join(' ');
+    'Lay this ad out on the composition of one of the brand\'s own ad layouts —',
+    `${clip(composition, 1000)}`,
+    'Follow that arrangement loosely, as a layout guide: the scene, product, colours and words are this ad\'s own, and the picture stays one real, natural photograph. Do not add badges, stickers, pills, boxes or panels because a layout mentions a slot; leave the space clean.',
+    'If the layout was made for a different shape, adapt its arrangement to this frame.',
+  ].join(' ');
 }
 
-// For the director agent's brief: the template, its system and its type.
+// For the director agent's brief: the template as a composition guide.
 export function templateBrief(template, mount = '') {
-  const text = textFacts(template);
+  const boxes = list(template?.layout?.text)
+    .slice(0, 30)
+    .map((item) => `- a text slot at ${['x', 'y', 'w', 'h'].map((key) => Number(item?.[key] || 0).toFixed(2)).join(', ')}${item?.size ? ` · ${Math.round(item.size)}px in a ${template.height || '?'}px-tall frame` : ''}`);
   return [
-    `This ad is built on the brand's template "${clip(template.name, 80)}"${mount ? ` (picture: ${mount})` : ''}${template.width && template.height ? `, ${template.width}×${template.height}px` : ''}.`,
-    templateSystem(template),
-    text.length ? `Its type, as the source file sets it (boxes are fractions of the frame):\n${text.join('\n')}` : '',
-    'The template\'s flat colour panels, badges and shapes are layout you draw; where it places a cut-out product on a panel, cut out the real product photo cleanly with a soft contact shadow — that is this brand\'s layout, not a generated backdrop.',
-    'Compose the ad on this layout system with Pillow — same positions and proportions, type hierarchy, graphic devices and colour blocking, adapted to the delivery size — filled with this ad\'s own picture, product and words. Never reuse the template\'s photo, words, product or people.',
+    `Compose this ad on the layout of the brand's template "${clip(template.name, 80)}"${mount ? ` (picture: ${mount} — look at it for its composition only)` : ''}${template.width && template.height ? `, ${template.width}×${template.height}px` : ''}.`,
+    COMPOSITION_ONLY,
+    templateComposition(template),
+    template?.spec?.type ? `Its type hierarchy, for relative sizes and order only (set the words in the brand kit's fonts and colours): ${sentence(template.spec.type, 400)}` : '',
+    boxes.length ? `Where its text sits (boxes are fractions of the frame: x, y, w, h):\n${boxes.join('\n')}` : '',
+    'Treat it as a sketch of where things go, adapted to the delivery size and to this ad\'s picture: a new ad that shares its structure, not a copy of it with the photo swapped. If following it would cover the product or crowd the picture, let the picture win.',
   ]
     .filter(Boolean)
     .join('\n');
