@@ -26,6 +26,13 @@ import AdStudio from '@/pages/AdStudio';
 import StudioNew from '@/pages/StudioNew';
 import StudioCampaign from '@/pages/StudioCampaign';
 import { lazy, Suspense } from 'react';
+import { Navigate } from 'react-router-dom';
+import ProtectedRoute from '@/components/ProtectedRoute';
+import Login from '@/pages/Login';
+import Register from '@/pages/Register';
+import ForgotPassword from '@/pages/ForgotPassword';
+import ResetPassword from '@/pages/ResetPassword';
+import Mfa from '@/pages/Mfa';
 
 // The layer studio carries three.js, so it loads only when opened.
 const StudioEditor = lazy(() => import('@/pages/StudioEditor'));
@@ -60,6 +67,12 @@ const AuthenticatedApp = () => {
       {/* Add your page Route elements here */}
       <Route path="/" element={<Landing />} />
       <Route path="/pricing" element={<Pricing />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/mfa" element={<Mfa />} />
+      <Route element={<ProtectedRoute unauthenticatedElement={<Navigate to={`/login?returnTo=${encodeURIComponent(window.location.pathname + window.location.search)}`} replace />} />}>
       <Route
         path="/studio/:id/edit/:creativeId"
         element={
@@ -84,6 +97,7 @@ const AuthenticatedApp = () => {
         <Route path="/script-editor" element={<ScriptEditor />} />
         <Route path="/credits" element={<Credits />} />
         <Route path="/settings" element={<Settings />} />
+      </Route>
       </Route>
       <Route path="*" element={<PageNotFound />} />
     </Routes>
