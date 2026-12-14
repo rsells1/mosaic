@@ -18,7 +18,7 @@ export default function MarketingHeader() {
             Pricing
           </Link>
           <Link
-            to="/projects"
+            to="/login?returnTo=%2Fprojects"
             className="hidden rounded-btn px-3 py-2 t-label text-ink-muted transition-colors hover:text-ink sm:block"
           >
             Sign in
