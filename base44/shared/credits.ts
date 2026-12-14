@@ -6,7 +6,12 @@ export const FREE_CREDITS = 30;
 // written to the ledger.
 export const UNLIMITED_EMAILS = ['sellsronald@gmail.com'];
 
+// Credits are switched off for now: every signed-in user builds without a
+// balance. Set this back to false to turn credits on again.
+export const CREDITS_DISABLED = true;
+
 export function isUnlimited(user) {
+  if (CREDITS_DISABLED) return true;
   const email = String(user?.email || '').trim().toLowerCase();
   return email !== '' && UNLIMITED_EMAILS.includes(email);
 }
