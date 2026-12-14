@@ -389,7 +389,7 @@ function Editor({ creative, campaignId, refetch }) {
           // The object's own pixels, cut with its outline; the layer it came
           // from is healed only where the object was.
           try {
-            const cut = await extractFromLayer(source, result.mask, result.heal, upload, creative.id);
+            const cut = await extractFromLayer(source, result.mask, result.heal, upload, creative.id, Array.isArray(result.masks) ? result.masks : []);
             lifted = imageLayer({ src: cut.src, name: String(result.name || 'Object').slice(0, 24), role: 'extract', x: cut.x, y: cut.y, w: cut.w, h: cut.h });
             healed = cut.healed;
           } catch (error) {

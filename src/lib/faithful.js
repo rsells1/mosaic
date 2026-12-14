@@ -191,24 +191,189 @@ export function cutWithMask(image, mask) {
   return { canvas, box: { x: x0 / W, y: y0 / H, w: w / W, h: h / H } };
 }
 
-// Where elements were lifted off: the union of their masks, grown a little.
-function liftedMask(masks, W, H, grow) {
-  const union = canvasOf(W, H);
-  const ctx = union.getContext('2d');
-  const image = ctx.createImageData(W, H);
-  for (const mask of masks) {
-    const keep = coverage(mask);
-    for (let j = 0; j < keep.length; j += 1) {
-      if (keep[j] > image.data[j * 4 + 3]) {
-        image.data[j * 4] = 255;
-        image.data[j * 4 + 1] = 255;
-        image.data[j * 4 + 2] = 255;
-        image.data[j * 4 + 3] = keep[j];
+// --- Making masks reliable ------------------------------------------------------------
+//
+// A segmentation model can return several matches for one name (every "text"
+// in the frame, both cups), hard pixel edges that sit just inside the object,
+// and outlines that overlap each other. These turn that into one clean,
+// exclusive mask per element.
+
+const blank = (W, H) => new Uint8ClampedArray(W * H);
+
+// Bounding box and area of what a coverage array keeps.
+function extent(keep, W, H) {
+  let x0 = W;
+  let y0 = H;
+  let x1 = -1;
+  let y1 = -1;
+  let area = 0;
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      if (keep[y * W + x] > 24) {
+        area += 1;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
       }
     }
   }
+  return x1 < 0 ? null : { x0, y0, x1, y1, area };
+}
+
+const nearPx = (near, W, H, pad) =>
+  near
+    ? {
+        x0: Math.max(0, Math.floor((near.x - pad) * W)),
+        y0: Math.max(0, Math.floor((near.y - pad) * H)),
+        x1: Math.min(W - 1, Math.ceil((near.x + near.w + pad) * W)),
+        y1: Math.min(H - 1, Math.ceil((near.y + near.h + pad) * H)),
+      }
+    : null;
+
+// How much of `keep` lies inside `box`.
+function inside(keep, W, box) {
+  let n = 0;
+  for (let y = box.y0; y <= box.y1; y += 1) for (let x = box.x0; x <= box.x1; x += 1) if (keep[y * W + x] > 24) n += 1;
+  return n;
+}
+
+// The matches that belong to the element: those lying mostly where the frame
+// read placed it (or covering most of that place), merged. With no place
+// known, all of them. A single match that spreads far beyond the place (one
+// mask of every word in the frame) is trimmed to a generous margin round it;
+// a subject never is, so a person or product is never cut short.
+export function pickMasks(coverages, near, W, H, { trim = true } = {}) {
+  const items = coverages.map((keep) => ({ keep, ext: extent(keep, W, H) })).filter((item) => item.ext);
+  if (!items.length) return null;
+  const box = nearPx(near, W, H, 0.02);
+  let chosen = items;
+  if (box) {
+    const boxArea = (box.x1 - box.x0 + 1) * (box.y1 - box.y0 + 1);
+    const scored = items.map((item) => {
+      const hit = inside(item.keep, W, box);
+      return { ...item, hit, share: hit / item.ext.area, fill: hit / boxArea };
+    });
+    chosen = scored.filter((item) => item.share >= 0.35 || item.fill >= 0.25);
+    if (!chosen.length) {
+      const best = scored.reduce((a, b) => (b.hit > a.hit ? b : a));
+      chosen = best.hit > 0 ? [best] : [];
+    }
+  }
+  if (!chosen.length) return null;
+  const merged = blank(W, H);
+  for (const { keep } of chosen) for (let j = 0; j < keep.length; j += 1) if (keep[j] > merged[j]) merged[j] = keep[j];
+  if (trim && box) {
+    const ext = extent(merged, W, H);
+    const wide = nearPx(near, W, H, 0.05);
+    const spread = ((ext.x1 - ext.x0 + 1) * (ext.y1 - ext.y0 + 1)) / ((wide.x1 - wide.x0 + 1) * (wide.y1 - wide.y0 + 1));
+    if (spread > 2.5) {
+      for (let y = 0; y < H; y += 1) {
+        for (let x = 0; x < W; x += 1) if (x < wide.x0 || x > wide.x1 || y < wide.y0 || y > wide.y1) merged[y * W + x] = 0;
+      }
+    }
+  }
+  return merged;
+}
+
+// Grows a mask by `r` pixels (a square max filter, done in two passes), so the
+// soft edge pixels of the original — anti-aliased lettering, hair, a bottle's
+// rim — stay with the element instead of being shaved off.
+export function grow(keep, W, H, r) {
+  if (r < 1) return keep;
+  const row = blank(W, H);
+  for (let y = 0; y < H; y += 1) {
+    for (let x = 0; x < W; x += 1) {
+      let m = 0;
+      for (let k = Math.max(0, x - r); k <= Math.min(W - 1, x + r); k += 1) if (keep[y * W + k] > m) m = keep[y * W + k];
+      row[y * W + x] = m;
+    }
+  }
+  const out = blank(W, H);
+  for (let x = 0; x < W; x += 1) {
+    for (let y = 0; y < H; y += 1) {
+      let m = 0;
+      for (let k = Math.max(0, y - r); k <= Math.min(H - 1, y + r); k += 1) if (row[k * W + x] > m) m = row[k * W + x];
+      out[y * W + x] = m;
+    }
+  }
+  return out;
+}
+
+// `keep` minus what `over` takes (an element on top owns its pixels).
+function minus(keep, over) {
+  const out = new Uint8ClampedArray(keep);
+  for (let j = 0; j < out.length; j += 1) if (over[j]) out[j] = Math.round((out[j] * (255 - over[j])) / 255);
+  return out;
+}
+
+const maskCanvas = (keep, W, H) => {
+  const canvas = canvasOf(W, H);
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(W, H);
+  for (let j = 0; j < keep.length; j += 1) {
+    image.data[j * 4] = 255;
+    image.data[j * 4 + 1] = 255;
+    image.data[j * 4 + 2] = 255;
+    image.data[j * 4 + 3] = keep[j];
+  }
   ctx.putImageData(image, 0, 0);
-  return grownMask(union, W, H, grow);
+  return canvas;
+};
+
+// Where elements were lifted off: the union of their masks, grown a little.
+function liftedMask(masks, W, H, grown) {
+  const union = blank(W, H);
+  for (const mask of masks) {
+    const keep = mask instanceof Uint8ClampedArray ? mask : coverage(mask);
+    for (let j = 0; j < keep.length; j += 1) if (keep[j] > union[j]) union[j] = keep[j];
+  }
+  return grownMask(maskCanvas(union, W, H), W, H, grown);
+}
+
+// The heal plate is a re-render and can come back nudged a few pixels, which
+// shows as a seam where it is let in. Finds the shift that best lines it up
+// with the original away from the lifted elements, and applies it.
+export function alignPlate(original, plate, lifted) {
+  const W = original.width;
+  const H = original.height;
+  const step = Math.max(2, Math.round(Math.min(W, H) / 270));
+  const a = original.getContext('2d').getImageData(0, 0, W, H).data;
+  const b = plate.getContext('2d').getImageData(0, 0, W, H).data;
+  const lum = (d, i) => d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+  const margin = 16;
+  const cost = (dx, dy) => {
+    let sum = 0;
+    let n = 0;
+    for (let y = margin; y < H - margin; y += step) {
+      for (let x = margin; x < W - margin; x += step) {
+        const j = y * W + x;
+        if (lifted[j] > 0) continue;
+        sum += Math.abs(lum(a, j * 4) - lum(b, ((y + dy) * W + (x + dx)) * 4));
+        n += 1;
+      }
+    }
+    return n ? sum / n : Infinity;
+  };
+  let best = { dx: 0, dy: 0, c: cost(0, 0) };
+  for (const stride of [4, 1]) {
+    const cx = best.dx;
+    const cy = best.dy;
+    const reach = stride === 4 ? 12 : 3;
+    for (let dy = cy - reach; dy <= cy + reach; dy += stride) {
+      for (let dx = cx - reach; dx <= cx + reach; dx += stride) {
+        if (Math.abs(dx) > margin || Math.abs(dy) > margin || (dx === best.dx && dy === best.dy)) continue;
+        const c = cost(dx, dy);
+        if (c < best.c - 0.05) best = { dx, dy, c };
+      }
+    }
+  }
+  if (!best.dx && !best.dy) return plate;
+  const out = canvasOf(W, H);
+  const ctx = out.getContext('2d');
+  ctx.drawImage(plate, 0, 0);
+  ctx.drawImage(plate, -best.dx, -best.dy);
+  return out;
 }
 
 async function extractedDoc(doc, upload, name) {
@@ -217,34 +382,74 @@ async function extractedDoc(doc, upload, name) {
   const H = doc.height;
   const original = frameOf(await loadImage(fidelity.source), W, H);
   const healImg = fidelity.heal ? await loadImage(fidelity.heal).catch(() => null) : null;
-  const heal = healImg ? frameOf(healImg, W, H) : null;
+  let heal = healImg ? frameOf(healImg, W, H) : null;
   const stamp = Date.now();
   const save = async (canvas, part) => upload(new File([await pngOf(canvas)], `${name}-${part}-${stamp}.png`, { type: 'image/png' }));
 
-  const masks = new Map();
+  // Every match the model returned for each element, picked and merged.
+  const picked = new Map();
   await Promise.all(
     doc.layers
-      .filter((layer) => layer.mask)
+      .filter((layer) => layer.mask || layer.masks?.length)
       .map(async (layer) => {
-        const img = await loadImage(layer.mask).catch(() => null);
-        if (img) masks.set(layer.id, frameOf(img, W, H));
+        const urls = layer.masks?.length ? layer.masks : [layer.mask];
+        const imgs = await Promise.all(urls.map((url) => loadImage(url).catch(() => null)));
+        const coverages = imgs.filter(Boolean).map((img) => coverage(frameOf(img, W, H)));
+        const keep = coverages.length ? pickMasks(coverages, layer.near, W, H, { trim: layer.role !== 'subject' }) : null;
+        if (keep) picked.set(layer.id, keep);
       })
   );
 
-  // The background: the original, with the heal plate let in only where an
-  // element was lifted off, so moving or hiding one leaves no hole.
+  // Soft edges kept: type grows a touch more (its anti-aliasing is wide).
+  const r = Math.max(1, Math.round(W / 900));
+  const grown = new Map([...picked].map(([layerId, keep]) => {
+    const layer = doc.layers.find((item) => item.id === layerId);
+    return [layerId, grow(keep, W, H, layer?.type === 'text' ? r * 2 : r)];
+  }));
+
+  // Each pixel belongs to one element: type over objects over the subject, so
+  // moving a person never drags a headline (or the cup in their hand) along.
+  const ids = (test) => doc.layers.filter((layer) => grown.has(layer.id) && test(layer)).map((layer) => layer.id);
+  const textIds = ids((layer) => layer.type === 'text');
+  const partIds = ids((layer) => layer.type !== 'text' && layer.role !== 'subject');
+  const owned = new Map(grown);
+  const unionOf = (list) => {
+    const union = blank(W, H);
+    for (const layerId of list) {
+      const keep = grown.get(layerId);
+      for (let j = 0; j < keep.length; j += 1) if (keep[j] > union[j]) union[j] = keep[j];
+    }
+    return union;
+  };
+  if (textIds.length) {
+    const type = unionOf(textIds);
+    for (const layerId of [...partIds, ...ids((layer) => layer.role === 'subject')]) owned.set(layerId, minus(owned.get(layerId), type));
+  }
+  if (partIds.length) {
+    const things = unionOf(partIds);
+    for (const layerId of ids((layer) => layer.role === 'subject')) owned.set(layerId, minus(owned.get(layerId), things));
+  }
+
+  // The background: the original, with the heal plate (lined up first) let in
+  // only where an element was lifted off, so moving or hiding one leaves no hole.
   const background = canvasOf(W, H);
   background.getContext('2d').drawImage(original, 0, 0);
-  if (heal && masks.size) paintThrough(background, heal, liftedMask([...masks.values()], W, H, Math.max(6, Math.round(W * 0.016))));
+  if (heal && grown.size) {
+    const lifted = unionOf([...grown.keys()]);
+    heal = alignPlate(original, heal, grow(lifted, W, H, Math.max(8, Math.round(W * 0.02))));
+    paintThrough(background, heal, liftedMask([lifted], W, H, Math.max(6, Math.round(W * 0.016))));
+  }
 
   const layers = await Promise.all(
     doc.layers.map(async (layer, index) => {
       if (layer.role === 'background' && layer.type === 'image') return { ...layer, src: await save(background, 'background') };
-      if (!('mask' in layer)) return layer;
-      const mask = masks.get(layer.id);
-      const cut = mask ? cutWithMask(original, mask) : null;
+      if (!('mask' in layer) && !('masks' in layer)) return layer;
+      const keep = owned.get(layer.id);
+      const cut = keep ? cutWithMask(original, maskCanvas(keep, W, H)) : null;
       const rest = { ...layer };
       delete rest.mask;
+      delete rest.masks;
+      delete rest.near;
       if (layer.type === 'text') {
         if (cut) return { ...rest, ...cut.box, raster: await save(cut.canvas, `text-${index}`) };
         // No outline came back: lift the words by comparing with the heal plate.
@@ -337,13 +542,18 @@ export const restyles = (patch) => TEXT_STYLE_KEYS.some((key) => key in (patch |
 // The Extract tool: lift one object out of a layer with its mask. Returns the
 // lifted layer's picture and place, and the source layer's picture with the
 // heal plate let in only where the object was (or as it was, without a plate).
-export async function extractFromLayer(layer, maskUrl, healUrl, upload, name = 'extract') {
+export async function extractFromLayer(layer, maskUrl, healUrl, upload, name = 'extract', maskUrls = []) {
   const img = await loadImage(layer.src);
   const W = img.naturalWidth;
   const H = img.naturalHeight;
   const original = canvasOf(W, H);
   original.getContext('2d').drawImage(img, 0, 0);
-  const mask = frameOf(await loadImage(maskUrl), W, H);
+  const urls = maskUrls.length ? maskUrls : [maskUrl];
+  const imgs = (await Promise.all(urls.map((url) => loadImage(url).catch(() => null)))).filter(Boolean);
+  const merged = pickMasks(imgs.map((item) => coverage(frameOf(item, W, H))), null, W, H);
+  if (!merged) throw new Error('Nothing of that was found in the layer.');
+  const keep = grow(merged, W, H, Math.max(1, Math.round(W / 900)));
+  const mask = maskCanvas(keep, W, H);
   const cut = cutWithMask(original, mask);
   if (!cut) throw new Error('Nothing of that was found in the layer.');
   const stamp = Date.now();
@@ -353,7 +563,8 @@ export async function extractFromLayer(layer, maskUrl, healUrl, upload, name = '
   if (healImg) {
     const rest = canvasOf(W, H);
     rest.getContext('2d').drawImage(original, 0, 0);
-    paintThrough(rest, frameOf(healImg, W, H), liftedMask([mask], W, H, Math.max(6, Math.round(W * 0.016))));
+    const plate = alignPlate(original, frameOf(healImg, W, H), grow(keep, W, H, Math.max(8, Math.round(W * 0.02))));
+    paintThrough(rest, plate, liftedMask([keep], W, H, Math.max(6, Math.round(W * 0.016))));
     healed = await save(rest, 'healed');
   }
   return {

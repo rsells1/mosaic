@@ -39,22 +39,39 @@ const CUTOUT_CHAIN = [
   { id: 'fal-ai/bria/background/remove', input: (url) => ({ image_url: url }) },
 ];
 
-// Outlines an element on the original frame. SAM 3 takes the element's name and
-// its box; EVF-SAM takes the name alone. Both return a mask, never new pixels.
+// Outlines an element on the original frame; every model returns masks, never
+// new pixels. First SAM 3 by name alone, every match it finds: a box from the
+// frame read is only a rough guess, and a box prompt clips the outline to it,
+// which is how elements came out with pieces cut off. The editor picks the
+// matches that belong to the element by where they sit. Then SAM 3 with a
+// generous box, then EVF-SAM by name.
 const SEGMENT_CHAIN = [
+  {
+    id: 'fal-ai/sam-3/image',
+    input: (url, item) => ({ image_url: url, prompt: item.prompt, apply_mask: false, return_multiple_masks: true, max_masks: 8, output_format: 'png' }),
+  },
   {
     id: 'fal-ai/sam-3/image',
     input: (url, item) => ({
       image_url: url,
       prompt: item.prompt,
-      ...(item.box ? { box_prompts: [item.box] } : {}),
+      ...(item.wide ? { box_prompts: [item.wide] } : {}),
       apply_mask: false,
       output_format: 'png',
     }),
   },
   { id: 'fal-ai/evf-sam', input: (url, item) => ({ image_url: url, prompt: item.prompt, mask_only: true, fill_holes: true }) },
 ];
-const maskOf = (data) => data?.masks?.[0]?.url || data?.image?.url || '';
+const MAX_MASKS = 8;
+// Every mask a segmentation result holds, whatever shape the model returns.
+export const masksOf = (data) => {
+  const found = [
+    ...listOf(data?.masks).map((mask) => (typeof mask === 'string' ? mask : mask?.url)),
+    data?.mask?.url,
+    listOf(data?.masks).length ? '' : data?.image?.url,
+  ].filter((url) => httpUrl(url));
+  return [...new Set(found)].slice(0, MAX_MASKS);
+};
 
 const GREEN =
   'on a perfectly flat, plain chroma-key green (#00b140) background that fills the rest of the frame, with no shadow, no floor, no reflection and no text';
@@ -238,7 +255,7 @@ export async function imageSize(url) {
 // What a split extracts, in stacking order (bottom first): objects, the subject,
 // then the type. Each gets a SAM prompt and, when the frame's size is known, a box.
 export function splitElements(read, size = { w: 0, h: 0 }) {
-  const box = (item, pad = 0.01) =>
+  const box = (item, pad) =>
     size?.w && size?.h && Number.isFinite(item?.w)
       ? {
           x_min: Math.max(0, Math.round((item.x - pad) * size.w)),
@@ -247,9 +264,12 @@ export function splitElements(read, size = { w: 0, h: 0 }) {
           y_max: Math.min(size.h, Math.round((item.y + item.h + pad) * size.h)),
         }
       : null;
-  const parts = (read.parts || []).map((part, i) => ({ key: `part${i + 1}`, kind: 'object', name: part.name, prompt: part.name, box: box(part) }));
+  // `near`: where the frame read put it (fractions), to pick the right matches.
+  // `wide`: a generous box in pixels, only for the fallback that needs one.
+  const near = (item) => (Number.isFinite(item?.w) ? { x: item.x, y: item.y, w: item.w, h: item.h } : null);
+  const parts = (read.parts || []).map((part, i) => ({ key: `part${i + 1}`, kind: 'object', name: part.name, prompt: part.name, near: near(part), wide: box(part, 0.06) }));
   const subject = read.subject?.name
-    ? [{ key: 'subject', kind: 'subject', name: read.subject.name, prompt: read.subject.name, box: box(read.subject, 0.02) }]
+    ? [{ key: 'subject', kind: 'subject', name: read.subject.name, prompt: read.subject.name, near: near(read.subject), wide: box(read.subject, 0.08) }]
     : [];
   const texts = (read.texts || []).map((text, i) => ({
     key: `text${i + 1}`,
@@ -257,7 +277,8 @@ export function splitElements(read, size = { w: 0, h: 0 }) {
     index: i,
     name: text.text.split('\n')[0].slice(0, 24),
     prompt: text.background ? 'button' : 'text',
-    box: box(text, 0.006),
+    near: near(text),
+    wide: box(text, 0.03),
   }));
   return [...parts, ...subject, ...texts];
 }
@@ -282,7 +303,7 @@ export function buildJob({ op, creative, params, read }) {
     const elements = splitElements(read, params.size);
     // Every element is outlined on the original; nothing is redrawn.
     const steps = elements.map((item) =>
-      step(item.key, 'segment', { from: [source], optional: true, segment: { prompt: item.prompt, box: item.box } })
+      step(item.key, 'segment', { from: [source], optional: true, segment: { prompt: item.prompt, wide: item.wide } })
     );
     // The scene behind them, shown only where an element used to be.
     const gone = [
@@ -357,7 +378,7 @@ export function buildJob({ op, creative, params, read }) {
       params: { object, layer_id: clip(params.layer_id, 40) },
       steps: [
         // Outlined on the layer's own pixels: the object is cut, not redrawn.
-        step('mask', 'segment', { from: [source], segment: { prompt: object, box: null } }),
+        step('mask', 'segment', { from: [source], segment: { prompt: object, wide: null } }),
         step('heal', 'edit', {
           from: [source],
           aspect,
@@ -482,9 +503,11 @@ export async function advanceJob({ client, job, deadline, name }) {
             pending += 1;
             return;
           }
-          const found = item.kind === 'segment' ? maskOf(polled.data) : polled.url;
-          if (!found) throw new Error(item.kind === 'segment' ? 'found nothing to cut out' : 'came back empty');
-          item.url = await storeFile(client, found, `${name}-${item.key}`, 'png');
+          const found = item.kind === 'segment' ? masksOf(polled.data) : [polled.url].filter(Boolean);
+          if (!found.length) throw new Error(item.kind === 'segment' ? 'found nothing to cut out' : 'came back empty');
+          const stored = await Promise.all(found.map((url, i) => storeFile(client, url, `${name}-${item.key}${i ? `-${i}` : ''}`, 'png')));
+          item.url = stored[0];
+          if (item.kind === 'segment') item.urls = stored;
           item.status = 'done';
           item.req = null;
           moved = true;
@@ -514,6 +537,10 @@ export async function advanceJob({ client, job, deadline, name }) {
 // --- Results ----------------------------------------------------------------
 
 const out = (job, key) => job.steps.find((item) => item.key === key && item.status === 'done')?.url || '';
+const outAll = (job, key) => {
+  const done = job.steps.find((item) => item.key === key && item.status === 'done');
+  return done ? (Array.isArray(done.urls) && done.urls.length ? done.urls : [done.url].filter(Boolean)) : [];
+};
 
 export function decomposedDoc(job, creative) {
   const read = job.params.read || { texts: [], subject: {} };
@@ -531,7 +558,7 @@ export function decomposedDoc(job, creative) {
     if (item.kind !== 'text') {
       if (!mask) continue;
       // Full frame until the editor cuts the original with the mask and crops it.
-      layers.push({ ...base, id: `${item.kind}-${id()}`, name: title(item.name) || 'Object', type: 'image', role: item.kind === 'subject' ? 'subject' : 'extract', src: '', mask, x: 0, y: 0, w: 1, h: 1, shadow: 0 });
+      layers.push({ ...base, id: `${item.kind}-${id()}`, name: title(item.name) || 'Object', type: 'image', role: item.kind === 'subject' ? 'subject' : 'extract', src: '', mask, masks: outAll(job, item.key), near: item.near || null, x: 0, y: 0, w: 1, h: 1, shadow: 0 });
       continue;
     }
     const text = read.texts[item.index];
@@ -564,6 +591,8 @@ export function decomposedDoc(job, creative) {
       // The original lettering, cut out by the editor, shown until the words or
       // their style change.
       mask,
+      masks: outAll(job, item.key),
+      near: item.near || null,
       raster: '',
     });
   }
@@ -595,6 +624,7 @@ export function jobResult(job, creative) {
     // The editor cuts the layer's own pixels with the mask.
     return {
       mask: out(job, 'mask'),
+      masks: outAll(job, 'mask'),
       heal: out(job, 'heal'),
       layer_id: job.params.layer_id,
       name: job.params.object,
